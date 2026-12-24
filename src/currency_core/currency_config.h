@@ -9,7 +9,7 @@
 
 #ifdef FORK_DEVNET
 #include "fork_devnet_build_config.h"
-#define CURRENCY_FORMATION_VERSION                      201
+#define CURRENCY_FORMATION_VERSION                      110 // 2 * formation version + 20 must fit Boost's 8-bit class version
 #elif !defined(TESTNET)
 #define CURRENCY_FORMATION_VERSION                      84
 #else
@@ -149,6 +149,7 @@
 #define STRATUM_DEFAULT_PORT                            25123
 #define P2P_NETWORK_ID_TESTNET_FLAG                     0
 #define P2P_MAINTAINERS_PUB_KEY                         "0000000000000000000000000000000000000000000000000000000000000000"
+#define DIFFICULTY_POS_STARTER                          1
 #elif !defined(TESTNET)
 #define P2P_DEFAULT_PORT                                11121
 #define RPC_DEFAULT_PORT                                11211
@@ -355,6 +356,10 @@ static_assert(CURRENCY_FORMATION_VERSION == 103);
 
 
 #define BC_OFFERS_CURRENT_OFFERS_SERVICE_ARCHIVE_VER    CURRENCY_FORMATION_VERSION + BLOCKCHAIN_STORAGE_MAJOR_COMPATIBILITY_VERSION + 9
+#ifdef FORK_DEVNET
+static_assert(DIFFICULTY_POS_STARTER > 0, "Devnet starter PoS difficulty must be positive");
+static_assert((BC_OFFERS_CURRENT_OFFERS_SERVICE_ARCHIVE_VER) < 256, "Boost offer-service class version must fit in 8 bits");
+#endif
 #define BC_OFFERS_CURRENCY_MARKET_FILENAME              "market.bin"
 
 
