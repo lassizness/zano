@@ -4349,7 +4349,7 @@ namespace currency
 #ifdef FORK_DEVNET
     CHECK_AND_ASSERT_MES(FORK_DEVNET_HAS_GENESIS, false, "Devnet genesis report required");
     blobdata tx_bl;
-    CHECK_AND_ASSERT_MES(epee::string_tools::parse_hexstr_to_binbuff(FORK_DEVNET_GENESIS_TX_HEX, tx_bl), false, "Invalid devnet genesis blob");
+    CHECK_AND_ASSERT_MES(epee::string_tools::parse_hexstr_to_binbuff(std::string(FORK_DEVNET_GENESIS_TX_HEX), tx_bl), false, "Invalid devnet genesis blob");
 #else
     blobdata tx_bl((const char*)&ggenesis_tx_raw, sizeof(ggenesis_tx_raw));
 #endif
