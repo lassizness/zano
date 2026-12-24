@@ -562,8 +562,21 @@ bool generate_fork_genesis(const std::string& path, const std::string& total_tex
   }
   CHECK_AND_ASSERT_MES(actual_total == expected_total, false, "Genesis total mismatch");
 
+#ifdef FORK_DEVNET
+  CHECK_AND_ASSERT_MES(actual_total == PREMINE_AMOUNT, false, "Devnet allocation must equal compiled premine");
+  block genesis = AUTO_VAL_INIT(genesis);
+  genesis.miner_tx = parsed;
+  genesis.major_version = BLOCK_MAJOR_VERSION_GENESIS;
+  genesis.minor_version = BLOCK_MINOR_VERSION_GENESIS;
+  genesis.timestamp = 0;
+  genesis.nonce = CURRENCY_GENESIS_NONCE;
+#endif
   std::ostringstream report;
   report << "CANDIDATE ONLY - NOT A VALIDATED MAINNET GENESIS\n"
+#ifdef FORK_DEVNET
+    << "network=crypto-platform-devnet-v1\n"
+    << "genesis_hash=" << string_tools::pod_to_hex(get_block_hash(genesis)) << "\n"
+#endif
     << "atomic_total=" << actual_total << "\n"
     << "atomic_units_per_coin=" << COIN << "\n"
     << "compiled_premine=" << PREMINE_AMOUNT << "\n"

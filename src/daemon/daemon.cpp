@@ -26,6 +26,7 @@ using namespace epee;
 #include "common/miniupnp_helper.h"
 #include "version.h"
 #include "currency_core/core_tools.h"
+#include "currency_core/currency_format_utils.h"
 #include "common/callstack_helper.h"
 #include "common/pre_download.h"
 
@@ -255,6 +256,11 @@ int main(int argc, char* argv[])
     return EXIT_SUCCESS;
   }
 
+#ifdef FORK_DEVNET
+  currency::block fork_genesis = AUTO_VAL_INIT(fork_genesis);
+  if (!currency::generate_genesis_block(fork_genesis))
+    return EXIT_FAILURE;
+#endif
   LOG_PRINT_L0("Starting...");
 
   // stratum server is enabled if any of its options present
@@ -304,6 +310,7 @@ int main(int argc, char* argv[])
   bool res = false;
 
   //do pre_download if needed
+#ifndef FORK_DEVNET
   if (!command_line::has_arg(vm, command_line::arg_no_predownload) || command_line::has_arg(vm, command_line::arg_force_predownload))
   {
     auto is_stop_signal_sent = [&p2psrv]() -> bool {
@@ -320,12 +327,15 @@ int main(int argc, char* argv[])
   }
 
 
+#endif
+
   //initialize objects
   LOG_PRINT_L0("Initializing p2p server...");
   res = p2psrv.init(vm);
   CHECK_AND_ASSERT_MES(res, 1, "Failed to initialize p2p server.");
   LOG_PRINT_L0("P2p server initialized OK on port: " << p2psrv.get_this_peer_port());
 
+#ifndef FORK_DEVNET
   tools::miniupnp_helper upnp_helper;
 
   if (!command_line::get_arg(vm, command_line::arg_disable_upnp))
@@ -333,6 +343,8 @@ int main(int argc, char* argv[])
     LOG_PRINT_L0("Starting UPnP");
     upnp_helper.start_regular_mapping(p2psrv.get_this_peer_port(), p2psrv.get_this_peer_port(), 20*60*1000);
   }
+
+#endif
 
   LOG_PRINT_L0("Initializing currency protocol...");
   res = cprotocol.init(vm);
