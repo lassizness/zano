@@ -656,7 +656,7 @@ namespace nodetool
    bool node_server<t_payload_net_handler>::fill_maintainers_entry(maintainers_entry& me)
    {
 #ifdef FORK_DEVNET
-     me = AUTO_VAL_INIT(me);
+     me = maintainers_entry{};
 #else
      me = m_maintainers_entry_local;
 #endif
