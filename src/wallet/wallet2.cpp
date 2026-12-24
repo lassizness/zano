@@ -1845,6 +1845,12 @@ uint64_t wallet2::get_wallet_minimum_height()
 //----------------------------------------------------------------------------------------------------
 void wallet2::pull_blocks(size_t& blocks_added, std::atomic<bool>& stop, bool& full_reset_needed)
 {
+#ifdef FORK_DEVNET
+  THROW_IF_TRUE_WALLET_EX(!FORK_DEVNET_HAS_GENESIS, error::wallet_internal_error, "Devnet genesis report required");
+  THROW_IF_TRUE_WALLET_EX(m_chain.get_genesis() != gdefault_genesis &&
+    (m_chain.get_genesis() != null_hash || get_blockchain_current_size() > 1),
+    error::wallet_internal_error, "Wallet belongs to another devnet genesis");
+#endif
   blocks_added = 0;
   currency::COMMAND_RPC_GET_BLOCKS_DIRECT::request req = AUTO_VAL_INIT(req);
   currency::COMMAND_RPC_GET_BLOCKS_DIRECT::response res = AUTO_VAL_INIT(res);
@@ -1887,6 +1893,9 @@ void wallet2::pull_blocks(size_t& blocks_added, std::atomic<bool>& stop, bool& f
     crypto::hash new_genesis_id = null_hash;
     r = string_tools::parse_tpod_from_hex_string(gbd_res.blocks.back().id, new_genesis_id);
     THROW_IF_TRUE_WALLET_EX(!r, error::no_connection_to_daemon, "get_blocks_details");
+#ifdef FORK_DEVNET
+    THROW_IF_TRUE_WALLET_EX(new_genesis_id != gdefault_genesis, error::wallet_internal_error, "Wrong devnet genesis");
+#endif
     reset_all();
     m_minimum_height = req.minimum_height;
     m_chain.set_genesis(new_genesis_id);
@@ -4043,6 +4052,10 @@ const std::unordered_map<crypto::public_key, tools::wallet_own_asset_context>& w
 //----------------------------------------------------------------------------------------------------
 bool wallet2::load_whitelisted_tokens() const
 {
+#ifdef FORK_DEVNET
+  m_whitelisted_assets.clear();
+  return true;
+#endif
   if (!m_use_assets_whitelisting)
     return true;
 
@@ -8200,6 +8213,9 @@ void wallet2::process_genesis_if_needed(const currency::block& genesis, const st
   THROW_IF_TRUE_WALLET_EX(get_blockchain_current_size() > 1, error::wallet_internal_error, "Can't change wallet genesis block once the blockchain has been populated");
 
   crypto::hash genesis_hash = get_block_hash(genesis);
+#ifdef FORK_DEVNET
+  THROW_IF_TRUE_WALLET_EX(genesis_hash != gdefault_genesis, error::wallet_internal_error, "Wrong devnet genesis");
+#endif
   if (get_blockchain_current_size() == 1 && m_chain.get_genesis() != genesis_hash)
     WLT_LOG_L0("Changing genesis block for wallet " << m_account.get_public_address_str() << ":" << ENDL << "    " << m_chain.get_genesis() << " -> " << genesis_hash);
 
@@ -8215,6 +8231,9 @@ void wallet2::process_genesis_if_needed(const currency::block& genesis, const st
 //----------------------------------------------------------------------------------------------------
 void wallet2::set_genesis(const crypto::hash& genesis_hash)
 {
+#ifdef FORK_DEVNET
+  THROW_IF_TRUE_WALLET_EX(genesis_hash != gdefault_genesis, error::wallet_internal_error, "Wrong devnet genesis");
+#endif
   THROW_IF_TRUE_WALLET_EX(get_blockchain_current_size() != 1, error::wallet_internal_error, "Can't change wallet genesis hash once the blockchain has been populated");
   WLT_LOG_L0("Changing genesis hash for wallet " << m_account.get_public_address_str() << ":" << ENDL << "    " << m_chain.get_genesis() << " -> " << genesis_hash);
   m_chain.set_genesis(genesis_hash);

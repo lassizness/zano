@@ -1,0 +1,127 @@
+# Локальная сборка fork и подготовка genesis
+
+Рабочая ветка разработки. **Не запускать как mainnet.** По умолчанию baseline сохраняет параметры Zano. Для нового независимого экспериментального genesis используйте только режим `FORK_DEVNET=1`.
+
+## Сборка без GitHub Actions
+
+Подготовить отдельный Linux x86_64 стенд с установленными компилятором C++17, CMake, Git, Boost >= 1.83 и OpenSSL со статическими библиотеками. Порядок подготовки зависимостей — в [README upstream](../../README.md#dependencies) и [конфигурации штатных тестов](../../.github/workflows/tests-linux.yml); для соответствия проверяемому baseline ориентироваться на Boost 1.84.0 и OpenSSL 3.5.8. Скрипт не скачивает и не устанавливает пакеты, не меняет системные настройки и не запускает ноды. На малом сервере выделить отдельный build host.
+
+Из корня клона:
+
+```bash
+git submodule update --init --recursive
+export BOOST_ROOT=/path/to/boost
+export OPENSSL_ROOT_DIR=/path/to/openssl
+BUILD_JOBS=2 bash utils/fork/build-local.sh build
+# На изолированном стенде с достаточными ресурсами:
+BUILD_JOBS=2 bash utils/fork/build-local.sh test
+```
+
+Команда `all` выполняет обе стадии. BUILD_DIR по умолчанию build/fork-local. Логи конфигурации, сборки и тестов, SHA исходников и submodules, версии toolchain остаются в BUILD_DIR. Ошибка прекращает выполнение; успешный запуск ещё не доказывает воспроизводимость бинарников. Скрипт не запускает daemon. Не использовать исходный бинарник для подключения к upstream production network. Обеспечить изоляцию сети ОС/гипервизором при выполнении штатных тестов.
+
+## Проверка строгого парсера без зависимостей ядра
+
+```bash
+g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror \
+  -fsanitize=undefined utils/fork/tests/genesis_manifest_test.cpp \
+  -o /tmp/fork-genesis-manifest-test
+/tmp/fork-genesis-manifest-test
+```
+
+Тесты покрывают точный разбор uint64, суммы больше 2^53, сценарий 10 млн при 12 знаках, верхнюю границу uint64, переполнение, ошибки синтаксиса, повторяющиеся адреса, лимит выходов, пустой manifest, CRLF и несовпадающий итог. Адреса в unit-тестах — синтетические строки; это **не** проверенные кошельки.
+
+## Экспериментальная генерация кандидата
+
+Новый `connectivity_tool --generate-fork-genesis` сохраняет старую команду без изменений. Формат экспериментального manifest — UTF-8/ASCII TSV, одна строка на один выход, строго:
+
+```text
+<amount_atomic>\t<canonical_standard_address>
+```
+
+В реальном файле разделитель — символ табуляции, без заголовков, комментариев, пробелов, пустых строк и повторяющихся адресов. Суммы — положительные десятичные целые в atomic units. Сумма всех строк должна совпадать с отдельно переданным ожидаемым итогом. Использовать исключительно **тестовые** публичные адреса текущего скомпилированного формата. Пока поддерживается только обычный canonical address; другие виды адресов требуют отдельных тестов. Один адрес = один выход для существующего genesis dictionary. Не использовать seed-фразы и секреты резервов.
+
+Для сценария 10 млн монет при **текущих** 12 знаках итог в atomic units равен 10000000000000000000. Это проверочная гипотеза, не окончательный выбор делимости и не утверждение production-эмиссии.
+
+```bash
+build/fork-local/src/connectivity_tool \
+  --generate-fork-genesis /path/to/TEST-ONLY-allocations.tsv \
+  --fork-genesis-total 10000000000000000000
+```
+
+Результат — отдельный файл с суффиксом .fork-genesis.txt. Утилита проверяет формат и итог, canonical адреса, коллизии словаря, успешную сборку и десериализацию coinbase, каждый выход, ключ получателя и точную сумму. В отчёте — blob в hex, tx hash, tx public key, dictionary offsets, сумма и признак соответствия текущему PREMINE_AMOUNT. Одноразовый приватный ключ транзакции не выгружается. Существующий output файл не перезаписывается. При ошибке не использовать старые/частичные файлы.
+
+В baseline (`FORK_DEVNET=0`) исходный PREMINE_AMOUNT несовместим с новым целевым итогом. Даже успешное создание кандидата не делает его действительным в текущем консенсусе. Утилита не изменяет встроенный genesis, не создаёт ноду или кошелёк, не публикует транзакции, не подключается к P2P сети. Применение blob возможно отдельно после испытаний и review, вместе с network isolation и согласованной спецификацией.
+
+## Статус проверки
+
+- Bash syntax / локальный отказ при отсутствии cmake — проверены.
+- Самостоятельный C++17 тест manifest — пройден в GCC 14.2, UB sanitizer; ASan пройден с detect_leaks=0 (LeakSanitizer недоступен в текущей песочнице).
+- Бинарники baseline собраны на core-build (c444261); по сообщению владельца тесты вроде прошли, подробные логи ещё не проверены. Для нового режима нужны отдельная ручная сборка и интеграционные проверки. Настоящие резервы не генерировались.
+
+
+## Этап 2: отдельная локальная devnet (не mainnet)
+
+- Явный build flag FORK_DEVNET, отдельный genesis и P2P UUID, получаемый из его хеша.
+- Независимые адресные префиксы, порты P2P 25121 / RPC 25122 / Stratum 25123, каталоги и peer cache. Совместимость с Zano не предполагается.
+- Нет встроенных seed-нод и checkpoints Zano; не принимаются их подписанные maintainer-записи; debug P2P-запросы выключены. Короткие alias запрещены. Предзагрузка базы, UPnP, встроенный NTP и загрузка whitelist отключены. ОС должна синхронизировать время самостоятельно.
+- Никакой daemon без подготовленного genesis. Проверяются tx hash, block hash, сумма и выходы; кошельки не должны менять genesis на посторонний, сканирование genesis не использует таблицу адресов Zano. База другого genesis отклоняется без намеренного автоматического удаления.
+- Временный premine 10 000 000 CPDEV (= 10^19 атомарных единиц). Имена, префиксы, порты, делимость и эмиссия пока **не финальные**. PoW/PoS, reward 1 монета за блок после genesis, минимальные возраст/комиссии и исторические высоты hardfork пока унаследованы; только для коротких локальных испытаний. Отдельно спроектировать ранний запуск PoS, современный hardfork schedule, выпуск и денежные типы (uint64 в отдельных суммах). Не использовать как публичную сеть, не продавать монеты и не создавать реальный резерв.
+- Не переносить старую базу или кошельки Zano. Не публиковать wallet seed, приватные ключи, пароль, wallet files, не использовать реальные средства. Для испытаний держать ноды в изолированной сети и RPC закрытым.
+
+### Подготовка
+
+В корне репозитория, после подготовки BOOST_ROOT и OPENSSL_ROOT_DIR:
+
+```bash
+git submodule update --init --recursive
+python3 utils/fork/tests/configure_devnet_test.py
+FORK_DEVNET=1 BUILD_JOBS=2 bash utils/fork/build-local.sh prepare
+build/fork-devnet/src/zanod --version
+build/fork-devnet/src/simplewallet --version
+```
+
+Без отчёта daemon должен завершить запуск с ошибкой. Проверять только на свежем каталоге, без доступа к внешней сети:
+
+```bash
+umask 077
+mkdir -p "$HOME/cp-devnet/node1"
+build/fork-devnet/src/zanod --data-dir "$HOME/cp-devnet/node1" --offline-mode
+```
+
+### Два одноразовых тестовых кошелька
+
+```bash
+umask 077
+mkdir -p "$HOME/cp-devnet/wallets"
+build/fork-devnet/src/simplewallet --offline-mode --generate-new-wallet="$HOME/cp-devnet/wallets/founder"
+build/fork-devnet/src/simplewallet --offline-mode --generate-new-wallet="$HOME/cp-devnet/wallets/project"
+```
+
+Ввести пароль интерактивно. Из вывода сохранить **только публичные адреса**, не seed. У upstream simplewallet успешная команда генерации может завершаться ненулевым кодом: проверить наличие wallet-файлов и адрес. Затем:
+
+```bash
+read -r -p "Founder TEST public address: " founder
+read -r -p "Project TEST public address: " project
+printf '%s\t%s\n' 1000000000000000000 "$founder" 9000000000000000000 "$project" > "$HOME/cp-devnet/allocations.tsv"
+
+build/fork-devnet/src/connectivity_tool \
+  --generate-fork-genesis "$HOME/cp-devnet/allocations.tsv" \
+  --fork-genesis-total 10000000000000000000
+
+grep -E '^(network|genesis_hash|atomic_total|matches_compiled_premine|output_count)=' "$HOME/cp-devnet/allocations.tsv.fork-genesis.txt"
+```
+
+Сохранить **один** отчёт, не генерировать заново для каждой ноды (ключ транзакции случаен, отчёты имеют разные genesis). Отчёт содержит публичные данные, а не ключи кошельков. Бинарники всех нод должны быть собраны из одного commit и с одним отчётом.
+
+### Сборка с genesis
+
+```bash
+FORK_DEVNET=1 FORK_DEVNET_GENESIS_REPORT="$HOME/cp-devnet/allocations.tsv.fork-genesis.txt" \
+  BUILD_JOBS=2 bash utils/fork/build-local.sh build
+```
+
+При смене отчёта CMake пересобирает зависимости от заголовка; изменение отчёта меняет сеть. Полные проверки после сборки: genesis/hash, высота 0 (chain size 1), остановка/перезапуск daemon, балансы обоих кошельков и отрицательная проверка неправильного genesis. Затем запустить две локальные ноды с отдельными data-dir и портами, явными --add-priority-node, --use-only-priority-nodes и --allow-local-ip. Проверить синхронизацию, майнинг и переводы, потом повторить на нескольких серверах. До успешных проверок не публиковать порты.
+
+### Статус
+
+Python tests формата отчёта (синтетический blob, ошибки, изменение UUID), Bash syntax и C++17 compile-time checks временных параметров пройдены локально. Полная сборка и запуск devnet не проверены на core-build; это следующий gate.

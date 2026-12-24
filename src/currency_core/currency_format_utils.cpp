@@ -3916,6 +3916,7 @@ namespace currency
     bool r = generate_key_derivation(tx_pub_key, acc.view_secret_key, derivation);
     CHECK_AND_ASSERT_MES(r, false, "unable to generate derivation from tx_pub = " << tx_pub_key << " * view_sec, invalid tx_pub?");
 
+#ifndef FORK_DEVNET
     if (is_coinbase(tx) && get_block_height(tx) == 0 &&  tx_pub_key == ggenesis_tx_pub_key)
     {
       //genesis coinbase
@@ -3924,6 +3925,11 @@ namespace currency
 
     if (!check_tx_derivation_hint(tx, derivation))
       return true;
+#else
+    // The upstream genesis lookup table belongs to a different blockchain.
+    if (!(is_coinbase(tx) && get_block_height(tx) == 0) && !check_tx_derivation_hint(tx, derivation))
+      return true;
+#endif
 
     size_t output_index = 0;
     for(const auto& ov : tx.vout)
@@ -4340,7 +4346,13 @@ namespace currency
     //sha3-256 from proof phrase:  a074236b1354901d5dbc029c0ac4c05c948182c34f3030f32b0c93aee7ba275c (included in genesis block)
 
 
+#ifdef FORK_DEVNET
+    CHECK_AND_ASSERT_MES(FORK_DEVNET_HAS_GENESIS, false, "Devnet genesis report required");
+    blobdata tx_bl;
+    CHECK_AND_ASSERT_MES(epee::string_tools::parse_hexstr_to_binbuff(std::string(FORK_DEVNET_GENESIS_TX_HEX), tx_bl), false, "Invalid devnet genesis blob");
+#else
     blobdata tx_bl((const char*)&ggenesis_tx_raw, sizeof(ggenesis_tx_raw));
+#endif
     //string_tools::parse_hexstr_to_binbuff(genesis_coinbase_tx_hex, tx_bl);
     bool r = parse_and_validate_tx_from_blob(tx_bl, bl.miner_tx);
     CHECK_AND_ASSERT_MES(r, false, "failed to parse coinbase tx from hard coded blob");
@@ -4348,6 +4360,24 @@ namespace currency
     bl.minor_version = BLOCK_MINOR_VERSION_GENESIS;
     bl.timestamp = 0;
     bl.nonce = CURRENCY_GENESIS_NONCE;
+#ifdef FORK_DEVNET
+    CHECK_AND_ASSERT_MES(is_coinbase(bl.miner_tx) && get_block_height(bl.miner_tx) == 0 &&
+      bl.miner_tx.version == TRANSACTION_VERSION_PRE_HF4 &&
+      bl.miner_tx.vout.size() == FORK_DEVNET_GENESIS_OUTPUT_COUNT &&
+      get_tx_pub_key_from_extra(bl.miner_tx) != null_pkey &&
+      get_transaction_hash(bl.miner_tx) == epee::string_tools::hex_to_pod<crypto::hash>(FORK_DEVNET_GENESIS_TX_HASH),
+      false, "Devnet genesis coinbase metadata mismatch");
+    uint64_t total = 0;
+    for (const auto& v : bl.miner_tx.vout)
+    {
+      const auto* out = boost::get<tx_out_bare>(&v);
+      CHECK_AND_ASSERT_MES(out && out->amount && out->amount <= PREMINE_AMOUNT - total, false, "Invalid devnet genesis amount");
+      const auto* key = boost::get<txout_to_key>(&out->target);
+      CHECK_AND_ASSERT_MES(key && key->key != null_pkey, false, "Invalid devnet genesis recipient");
+      total += out->amount;
+    }
+    CHECK_AND_ASSERT_MES(total == PREMINE_AMOUNT && get_block_hash(bl) == gdefault_genesis, false, "Devnet genesis amount or hash mismatch");
+#endif
     LOG_PRINT_GREEN("Generated genesis: " << get_block_hash(bl), LOG_LEVEL_0);
     return true;
   }

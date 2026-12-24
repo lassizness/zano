@@ -313,12 +313,14 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
 
   m_config_folder = config_folder;
 
+#ifndef FORK_DEVNET
   // remove old incompatible DB
   std::string old_db_folder_path = m_config_folder + "/" CURRENCY_BLOCKCHAINDATA_FOLDERNAME_OLD;
   remove_old_db(old_db_folder_path);
   remove_old_db(dbbs.get_db_folder_path_old_1());
   remove_old_db(dbbs.get_db_folder_path_old_2());
   remove_old_db(dbbs.get_db_folder_path_old_3());
+#endif
 
   const std::string db_folder_path = dbbs.get_db_folder_path();
   LOG_PRINT_L0("Loading blockchain from " << db_folder_path);
@@ -329,15 +331,22 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
     bool res = m_db.open(db_folder_path, cache_size_l1);
     if (!res)
     {
+#ifdef FORK_DEVNET
+      CHECK_AND_ASSERT_MES(res, false, "Devnet database open failed; will not delete data: " << db_folder_path);
+#else
       // if DB could not be opened -- try to remove the whole folder and re-open DB
       LOG_PRINT_YELLOW("Failed to initialize database in folder: " << db_folder_path << ", first attempt", LOG_LEVEL_0);
       boost::filesystem::remove_all(epee::string_encoding::utf8_to_wstring(db_folder_path));
       res = m_db.open(db_folder_path, cache_size_l1);
       CHECK_AND_ASSERT_MES(res, false, "Failed to initialize database in folder: " << db_folder_path << ", second attempt");
+#endif
     }
 
     res = m_db_blocks.init(BLOCKCHAIN_STORAGE_CONTAINER_BLOCKS);
     CHECK_AND_ASSERT_MES(res, false, "Unable to init db container");
+#ifdef FORK_DEVNET
+    CHECK_AND_ASSERT_MES(!m_db_blocks.size() || get_block_hash(m_db_blocks[0]->bl) == gdefault_genesis, false, "Devnet database belongs to another genesis");
+#endif
     res = m_db_blocks_index.init(BLOCKCHAIN_STORAGE_CONTAINER_BLOCKS_INDEX);
     CHECK_AND_ASSERT_MES(res, false, "Unable to init db container");
     res = m_db_transactions.init(BLOCKCHAIN_STORAGE_CONTAINER_TRANSACTIONS);
@@ -378,7 +387,13 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
     bool need_reinit = false;
     if (m_db_blocks.size() != 0)
     {
-#ifndef TESTNET
+#ifdef FORK_DEVNET
+#define DB_MAJ_VERSION_FOR_PER_BLOCK_GINDEX_FIX 95
+      if (m_db_storage_major_compatibility_version != BLOCKCHAIN_STORAGE_MAJOR_COMPATIBILITY_VERSION)
+      {
+        CHECK_AND_ASSERT_MES(false, false, "Devnet database major version mismatch");
+      }
+#elif !defined(TESTNET)
       // MAINNET ONLY
       if ((m_db_storage_major_compatibility_version == 93 || m_db_storage_major_compatibility_version == 94) && BLOCKCHAIN_STORAGE_MAJOR_COMPATIBILITY_VERSION == 95)
       {
@@ -543,7 +558,7 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
         }
         LOG_PRINT_MAGENTA("migration of m_db_per_block_gindex_incs completed successfully", LOG_LEVEL_0);
       }
-#ifndef TESTNET
+#if !defined(TESTNET) && !defined(FORK_DEVNET)
       // MAINNET ONLY
       if (m_db_most_recent_hardfork_id == 0)
       {
@@ -603,6 +618,9 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
  
     if (need_reinit)
     {
+#ifdef FORK_DEVNET
+      CHECK_AND_ASSERT_MES(false, false, "Devnet database version mismatch; will not delete data");
+#endif
       LOG_PRINT_L1("DB at " << db_folder_path << " is about to be deleted and re-created...");
       m_db_blocks.deinit();
       m_db_blocks_index.deinit();
@@ -637,9 +655,9 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
     // empty DB: generate and add genesis block
     block bl = boost::value_initialized<block>();
     block_verification_context bvc = boost::value_initialized<block_verification_context>();
-    generate_genesis_block(bl);
+    CHECK_AND_ASSERT_MES(generate_genesis_block(bl), false, "Failed to generate genesis block");
     add_new_block(bl, bvc);
-    CHECK_AND_ASSERT_MES(!bvc.m_verification_failed, false, "Failed to add genesis block to blockchain");
+    CHECK_AND_ASSERT_MES(!bvc.m_verification_failed && m_db_blocks.size() == 1, false, "Failed to add genesis block to blockchain");
     LOG_PRINT_MAGENTA("Storage initialized with genesis", LOG_LEVEL_0);
   } 
 
@@ -740,7 +758,7 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
 //------------------------------------------------------------------
 bool blockchain_storage::set_lost_tx_unmixable_for_height(uint64_t height)
 {
-#ifndef TESTNET
+#if !defined(TESTNET) && !defined(FORK_DEVNET)
   if (height == 75738)
     return set_lost_tx_unmixable();  
 #endif
@@ -749,7 +767,7 @@ bool blockchain_storage::set_lost_tx_unmixable_for_height(uint64_t height)
 //------------------------------------------------------------------
 bool blockchain_storage::set_lost_tx_unmixable()
 {  
-#ifndef TESTNET
+#if !defined(TESTNET) && !defined(FORK_DEVNET)
   if (m_db_blocks.size() > 75738)
   {
      crypto::hash tx_id_1 = epee::string_tools::parse_tpod_from_hex_string<crypto::hash>("c2a2229d614e7c026433efbcfdbd0be1f68d9b419220336df3e2c209f5d57314");
@@ -779,7 +797,7 @@ bool blockchain_storage::set_lost_tx_unmixable()
 //------------------------------------------------------------------
 void  blockchain_storage::patch_out_if_needed(txout_to_key& out, const crypto::hash& tx_id, uint64_t n) const 
 {
-#ifndef TESTNET
+#if !defined(TESTNET) && !defined(FORK_DEVNET)
   static crypto::hash tx_id_1 = epee::string_tools::parse_tpod_from_hex_string<crypto::hash>("c2a2229d614e7c026433efbcfdbd0be1f68d9b419220336df3e2c209f5d57314");
   static crypto::hash tx_id_2 = epee::string_tools::parse_tpod_from_hex_string<crypto::hash>("647f936c6ffbd136f5c95d9a90ad554bdb4c01541c6eb5755ad40b984d80da67");
 
@@ -5531,6 +5549,9 @@ bool blockchain_storage::prevalidate_alias_info(const transaction& tx, const ext
 
     if (eae.m_alias.size() < ALIAS_MINIMUM_PUBLIC_SHORT_NAME_ALLOWED)
     {
+#ifdef FORK_DEVNET
+      CHECK_AND_ASSERT_MES(false, false, "Short aliases are disabled on devnet");
+#endif
       //short alias name, this aliases should be issued only by specific authority
       CHECK_AND_ASSERT_MES(eae.m_sign.size() == 1, false, "alias " << eae.m_alias << " can't be update, wrong ai.m_sign.size() count: " << eae.m_sign.size());
 

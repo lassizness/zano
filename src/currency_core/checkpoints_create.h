@@ -16,7 +16,7 @@ namespace currency
 
   inline bool create_checkpoints(currency::checkpoints& checkpoints)
   {
-#ifdef TESTNET
+#if defined(TESTNET) || defined(FORK_DEVNET)
 
 #else
     // MAINNET
