@@ -27,6 +27,10 @@ using namespace epee;
 #include "currency_core/genesis_acc.h"
 #include "common/db_backend_lmdb.h"
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include "fork_genesis_manifest.h"
 
 namespace po = boost::program_options;
 using namespace currency;
@@ -55,6 +59,8 @@ namespace
   const command_line::arg_descriptor<std::string> arg_upate_maintainers_info  ("update-maintainers-info", "Push maintainers info into the network, update-maintainers-info=file-with-info.json");
   const command_line::arg_descriptor<std::string> arg_update_build_no     ("update-build-no", "Updated version number in version template file");
   const command_line::arg_descriptor<std::string> arg_generate_genesis    ("generate-genesis", "Generate genesis coinbase based on config file");
+  const command_line::arg_descriptor<std::string> arg_generate_fork_genesis("generate-fork-genesis", "Generate an offline experimental genesis candidate from an atomic TSV manifest");
+  const command_line::arg_descriptor<std::string> arg_fork_genesis_total("fork-genesis-total", "Expected genesis allocation sum in atomic units (decimal string)", "");
   const command_line::arg_descriptor<uint64_t>    arg_genesis_split_amount  ( "genesis-split-amount", "Set split amount for generating genesis block");
   const command_line::arg_descriptor<std::string> arg_get_info_flags      ( "getinfo-flags-hex", "Set of bits for rpc-get-daemon-info", "");
   const command_line::arg_descriptor<bool>        arg_get_anonymized_peers( "get-anonymized-peers", "Retrieves anonymized peers connected to the specified peer.");
@@ -471,6 +477,114 @@ bool generate_genesis(const std::string& path_config, uint64_t premine_split_amo
   return true;
 }
 #undef COLUMN_INTERVAL_LAYOUT
+
+// Experimental fork genesis generator. It emits a candidate report only and
+// does not modify consensus constants, compiled genesis, or wallet files.
+bool generate_fork_genesis(const std::string& path, const std::string& total_text)
+{
+  uint64_t expected_total = 0;
+  CHECK_AND_ASSERT_MES(fork_genesis::parse_amount(total_text, expected_total), false,
+    "Specify a positive decimal --fork-genesis-total in atomic units");
+
+  std::error_code ec;
+  const auto size = std::filesystem::file_size(path, ec);
+  CHECK_AND_ASSERT_MES(!ec && size <= 512 * 1024, false, "Cannot read manifest or manifest too large");
+  const std::string output_path = path + ".fork-genesis.txt";
+  const bool output_exists = std::filesystem::exists(output_path, ec);
+  CHECK_AND_ASSERT_MES(!ec && !output_exists, false, "Candidate report already exists or path is invalid");
+
+  std::ifstream input(path, std::ios::binary);
+  CHECK_AND_ASSERT_MES(input.is_open(), false, "Cannot open genesis manifest");
+  std::vector<fork_genesis::allocation> allocations;
+  std::string error;
+  const bool valid = fork_genesis::read_manifest(input, expected_total,
+    CURRENCY_TX_MAX_ALLOWED_OUTS_PRE_HF4, allocations, error);
+  CHECK_AND_ASSERT_MES(valid, false, "Invalid genesis manifest: " << error);
+
+  std::vector<tx_destination_entry> destinations;
+  std::vector<account_public_address> addresses;
+  std::map<uint64_t, uint64_t> ordered_keys;
+  destinations.reserve(allocations.size());
+  addresses.reserve(allocations.size());
+  for (const auto& allocation : allocations)
+  {
+    account_public_address addr{};
+    const bool decoded = get_account_address_from_str(addr, allocation.address);
+    CHECK_AND_ASSERT_MES(decoded && addr.flags == 0 &&
+      addr.spend_public_key != null_pkey && addr.view_public_key != null_pkey &&
+      get_account_address_as_str(addr) == allocation.address,
+      false, "Genesis requires canonical standard addresses for the compiled network");
+
+    const uint64_t address_hash = currency::get_string_uint64_hash(allocation.address);
+    CHECK_AND_ASSERT_MES(ordered_keys.emplace(address_hash, destinations.size()).second,
+      false, "Duplicate genesis address hash");
+
+    tx_destination_entry destination = AUTO_VAL_INIT(destination);
+    destination.addr.push_back(addr);
+    destination.amount = allocation.amount;
+    destinations.push_back(destination);
+    addresses.push_back(addr);
+  }
+
+  transaction tx{};
+  const account_public_address dummy_address{};
+  uint64_t compiled_base_reward = 0, compiled_reward = 0;
+  const keypair tx_key = keypair::generate();
+  const bool constructed = construct_miner_tx(0, 0, 0, 0, 0, dummy_address,
+    dummy_address, tx, compiled_base_reward, compiled_reward,
+    TRANSACTION_VERSION_PRE_HF4, 0, "fork-genesis-candidate-v1",
+    CURRENCY_MINER_TX_MAX_OUTS, false, pos_entry(), nullptr, &tx_key, destinations);
+  CHECK_AND_ASSERT_MES(constructed, false, "Genesis coinbase construction failed");
+
+  const blobdata blob = tx_to_blob(tx);
+  transaction parsed{};
+  CHECK_AND_ASSERT_MES(parse_and_validate_tx_from_blob(blob, parsed), false,
+    "Generated coinbase did not deserialize");
+  CHECK_AND_ASSERT_MES(is_coinbase(parsed) && get_block_height(parsed) == 0 &&
+    parsed.vout.size() == allocations.size() &&
+    get_tx_pub_key_from_extra(parsed) == tx_key.pub,
+    false, "Coinbase height, output count or transaction key mismatch");
+
+  uint64_t actual_total = 0;
+  for (size_t i = 0; i < allocations.size(); ++i)
+  {
+    const auto* output = boost::get<tx_out_bare>(&parsed.vout[i]);
+    CHECK_AND_ASSERT_MES(output && output->amount == allocations[i].amount,
+      false, "Genesis output amount/type mismatch at " << i);
+    const auto* key = boost::get<txout_to_key>(&output->target);
+    crypto::public_key derived{};
+    CHECK_AND_ASSERT_MES(key && derive_public_key_from_target_address(
+      addresses[i], tx_key.sec, i, derived) && key->key == derived,
+      false, "Genesis output recipient mismatch at " << i);
+    CHECK_AND_ASSERT_MES(output->amount <= expected_total - actual_total,
+      false, "Genesis output sum overflow");
+    actual_total += output->amount;
+  }
+  CHECK_AND_ASSERT_MES(actual_total == expected_total, false, "Genesis total mismatch");
+
+  std::ostringstream report;
+  report << "CANDIDATE ONLY - NOT A VALIDATED MAINNET GENESIS\n"
+    << "atomic_total=" << actual_total << "\n"
+    << "atomic_units_per_coin=" << COIN << "\n"
+    << "compiled_premine=" << PREMINE_AMOUNT << "\n"
+    << "matches_compiled_premine=" << (actual_total == PREMINE_AMOUNT ? "yes" : "no") << "\n"
+    << "tx_public_key=" << string_tools::pod_to_hex(tx_key.pub) << "\n"
+    << "tx_hash=" << string_tools::pod_to_hex(get_transaction_hash(parsed)) << "\n"
+    << "tx_blob_hex=" << string_tools::buff_to_hex_nodelimer(blob) << "\n"
+    << "output_count=" << allocations.size() << "\n"
+    << "address_hash,offset\n";
+  for (const auto& entry : ordered_keys)
+    report << entry.first << "," << entry.second << "\n";
+
+  CHECK_AND_ASSERT_MES(file_io_utils::save_string_to_file(output_path, report.str()),
+    false, "Could not write candidate report");
+  std::cout << "Candidate report written to " << output_path << ENDL;
+  if (actual_total != PREMINE_AMOUNT)
+    std::cout << "WARNING: candidate total differs from compiled PREMINE_AMOUNT; do not activate it." << ENDL;
+  return true;
+}
+
+
 //---------------------------------------------------------------------------------------------------------------
 bool handle_get_aliases(po::variables_map& vm)
 {
@@ -1209,6 +1323,8 @@ int main(int argc, char* argv[])
   command_line::add_arg(desc_params, arg_increment_build_no);
   command_line::add_arg(desc_params, command_line::arg_version);
   command_line::add_arg(desc_params, arg_generate_genesis);
+  command_line::add_arg(desc_params, arg_generate_fork_genesis);
+  command_line::add_arg(desc_params, arg_fork_genesis_total);
   command_line::add_arg(desc_params, arg_genesis_split_amount);
   command_line::add_arg(desc_params, arg_get_info_flags);
   command_line::add_arg(desc_params, arg_log_journal_len);
@@ -1276,6 +1392,11 @@ int main(int argc, char* argv[])
   else if (command_line::has_arg(vm, arg_increment_build_no))
   {
     return handle_increment_build_no(vm) ? EXIT_SUCCESS : EXIT_FAILURE;
+  }
+  else if (command_line::has_arg(vm, arg_generate_fork_genesis))
+  {
+    return generate_fork_genesis(command_line::get_arg(vm, arg_generate_fork_genesis),
+      command_line::get_arg(vm, arg_fork_genesis_total)) ? EXIT_SUCCESS : EXIT_FAILURE;
   }
   else if (command_line::has_arg(vm, arg_generate_genesis))
   {
