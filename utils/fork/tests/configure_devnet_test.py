@@ -12,11 +12,11 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
 REPORT = """CANDIDATE ONLY - NOT A VALIDATED MAINNET GENESIS
-network=crypto-platform-devnet-v1
+network=crypto-platform-devnet-v2
 genesis_hash={genesis}
-atomic_total=10000000000000000000
-atomic_units_per_coin=1000000000000
-compiled_premine=10000000000000000000
+atomic_total=500000000000000
+atomic_units_per_coin=100000000
+compiled_premine=500000000000000
 matches_compiled_premine=yes
 tx_public_key={pub}
 tx_hash={txhash}
@@ -41,6 +41,7 @@ class ConfigTest(unittest.TestCase):
     def test_prepare_and_valid_report(self):
         prep = module.render()
         self.assertIn("FORK_DEVNET_HAS_GENESIS 0", prep)
+        self.assertIn('FORK_DEVNET_NETWORK_NAME "crypto-platform-devnet-v2"', prep)
         valid = self.render(REPORT)
         self.assertIn("FORK_DEVNET_HAS_GENESIS 1", valid)
         self.assertIn('FORK_DEVNET_GENESIS_TX_HEX "abcd"', valid)
@@ -50,8 +51,10 @@ class ConfigTest(unittest.TestCase):
 
     def test_reject_invalid_reports(self):
         for bad in (
-            REPORT.replace("crypto-platform-devnet-v1", "zano"),
-            REPORT.replace("10000000000000000000", "100"),
+            REPORT.replace("crypto-platform-devnet-v2", "zano"),
+            REPORT.replace("crypto-platform-devnet-v2", "crypto-platform-devnet-v1"),
+            REPORT.replace("atomic_units_per_coin=100000000", "atomic_units_per_coin=1000000000000"),
+            REPORT.replace("500000000000000", "100"),
             REPORT.replace("matches_compiled_premine=yes", "matches_compiled_premine=no"),
             REPORT.replace("tx_blob_hex=abcd", "tx_blob_hex=abz"),
             REPORT.replace("tx_blob_hex=abcd", 'tx_blob_hex=ab"cd'),

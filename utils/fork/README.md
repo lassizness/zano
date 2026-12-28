@@ -28,7 +28,7 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror \
 /tmp/fork-genesis-manifest-test
 ```
 
-Тесты покрывают точный разбор uint64, суммы больше 2^53, сценарий 10 млн при 12 знаках, верхнюю границу uint64, переполнение, ошибки синтаксиса, повторяющиеся адреса, лимит выходов, пустой manifest, CRLF и несовпадающий итог. Адреса в unit-тестах — синтетические строки; это **не** проверенные кошельки.
+Тесты покрывают точный разбор uint64, суммы больше 2^53, сценарии 10 млн/12 знаков (исторический) и 5 млн/8 знаков (v2), верхнюю границу uint64, переполнение, ошибки синтаксиса, повторяющиеся адреса, лимит выходов, пустой manifest, CRLF и несовпадающий итог. Адреса в unit-тестах — синтетические строки; это **не** проверенные кошельки.
 
 ## Экспериментальная генерация кандидата
 
@@ -40,7 +40,7 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror \
 
 В реальном файле разделитель — символ табуляции, без заголовков, комментариев, пробелов, пустых строк и повторяющихся адресов. Суммы — положительные десятичные целые в atomic units. Сумма всех строк должна совпадать с отдельно переданным ожидаемым итогом. Использовать исключительно **тестовые** публичные адреса текущего скомпилированного формата. Пока поддерживается только обычный canonical address; другие виды адресов требуют отдельных тестов. Один адрес = один выход для существующего genesis dictionary. Не использовать seed-фразы и секреты резервов.
 
-Для сценария 10 млн монет при **текущих** 12 знаках итог в atomic units равен 10000000000000000000. Это проверочная гипотеза, не окончательный выбор делимости и не утверждение production-эмиссии.
+Для исторического сценария 10 млн монет при 12 знаках итог в atomic units равен 10000000000000000000. Это проверочная гипотеза, не окончательный выбор делимости и не утверждение production-эмиссии.
 
 ```bash
 build/fork-local/src/connectivity_tool \
@@ -59,13 +59,13 @@ build/fork-local/src/connectivity_tool \
 - Бинарники baseline собраны на core-build (c444261); по сообщению владельца тесты вроде прошли, подробные логи ещё не проверены. Для нового режима нужны отдельная ручная сборка и интеграционные проверки. Настоящие резервы не генерировались.
 
 
-## Этап 2: отдельная локальная devnet (не mainnet)
+## Этап 2: отдельная локальная devnet v2 (не mainnet)
 
 - Явный build flag FORK_DEVNET, отдельный genesis и P2P UUID, получаемый из его хеша.
-- Независимые адресные префиксы, порты P2P 25121 / RPC 25122 / Stratum 25123, каталоги и peer cache. Совместимость с Zano не предполагается.
+- Независимые адресные префиксы, порты P2P 25221 / RPC 25222 / Stratum 25223, каталоги и peer cache. Совместимость с Zano не предполагается.
 - Нет встроенных seed-нод и checkpoints Zano; не принимаются их подписанные maintainer-записи; debug P2P-запросы выключены. Короткие alias запрещены. Предзагрузка базы, UPnP, встроенный NTP и загрузка whitelist отключены. ОС должна синхронизировать время самостоятельно.
 - Никакой daemon без подготовленного genesis. Проверяются tx hash, block hash, сумма и выходы; кошельки не должны менять genesis на посторонний, сканирование genesis не использует таблицу адресов Zano. База другого genesis отклоняется без намеренного автоматического удаления.
-- Временный premine 10 000 000 CPDEV (= 10^19 атомарных единиц). Имена, префиксы, порты, делимость и эмиссия пока **не финальные**. PoW/PoS, reward 1 монета за блок после genesis, минимальные возраст/комиссии и исторические высоты hardfork пока унаследованы; только для коротких локальных испытаний. Отдельно спроектировать ранний запуск PoS, современный hardfork schedule, выпуск и денежные типы (uint64 в отдельных суммах). Не использовать как публичную сеть, не продавать монеты и не создавать реальный резерв.
+- Devnet v2: 5 000 000 CPDEV2 (= 500 000 000 000 000 atomic), 8 знаков, базовая награда PoW и PoS одинаковая: высоты 1–525600 — 4, 525601–1051200 — 2, далее 1 монета без фиксированного максимума. Genesis вне эмиссионных эпох. Комиссии 0.01, существующие правила penalty/burn, времена PoW/PoS и исторические hardfork пока унаследованы. При отклонении фактического темпа блоков календарные даты халвингов сдвигаются. Devnet v1 остаётся отдельной сетью в master до интеграционных испытаний. Не переносить её базы, кошельки или genesis-отчёты. Не использовать реальные средства.
 - Не переносить старую базу или кошельки Zano. Не публиковать wallet seed, приватные ключи, пароль, wallet files, не использовать реальные средства. Для испытаний держать ноды в изолированной сети и RPC закрытым.
 
 ### Подготовка
@@ -75,26 +75,31 @@ build/fork-local/src/connectivity_tool \
 ```bash
 git submodule update --init --recursive
 python3 utils/fork/tests/configure_devnet_test.py
+g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -fsanitize=undefined \
+  utils/fork/tests/emission_schedule_test.cpp -o /tmp/fork-emission-test
+/tmp/fork-emission-test
 FORK_DEVNET=1 BUILD_JOBS=2 bash utils/fork/build-local.sh prepare
-build/fork-devnet/src/zanod --version
-build/fork-devnet/src/simplewallet --version
+build/fork-devnet-v2/src/zanod --version
+build/fork-devnet-v2/src/simplewallet --version
 ```
 
 Без отчёта daemon должен завершить запуск с ошибкой. Проверять только на свежем каталоге, без доступа к внешней сети:
 
 ```bash
 umask 077
-mkdir -p "$HOME/cp-devnet/node1"
-build/fork-devnet/src/zanod --data-dir "$HOME/cp-devnet/node1" --offline-mode
+mkdir -p "$HOME/cp-devnet-v2/node1"
+build/fork-devnet-v2/src/zanod --data-dir "$HOME/cp-devnet-v2/node1" --offline-mode
 ```
 
 ### Два одноразовых тестовых кошелька
 
+Только сценарий для испытаний: 500 000 и 4 500 000 CPDEV2; будущие реальные получатели и пропорции не утверждены.
+
 ```bash
 umask 077
-mkdir -p "$HOME/cp-devnet/wallets"
-build/fork-devnet/src/simplewallet --offline-mode --generate-new-wallet="$HOME/cp-devnet/wallets/founder"
-build/fork-devnet/src/simplewallet --offline-mode --generate-new-wallet="$HOME/cp-devnet/wallets/project"
+mkdir -p "$HOME/cp-devnet-v2/wallets"
+build/fork-devnet-v2/src/simplewallet --offline-mode --generate-new-wallet="$HOME/cp-devnet-v2/wallets/founder"
+build/fork-devnet-v2/src/simplewallet --offline-mode --generate-new-wallet="$HOME/cp-devnet-v2/wallets/project"
 ```
 
 Ввести пароль интерактивно. Из вывода сохранить **только публичные адреса**, не seed. У upstream simplewallet успешная команда генерации может завершаться ненулевым кодом: проверить наличие wallet-файлов и адрес. Затем:
@@ -102,13 +107,13 @@ build/fork-devnet/src/simplewallet --offline-mode --generate-new-wallet="$HOME/c
 ```bash
 read -r -p "Founder TEST public address: " founder
 read -r -p "Project TEST public address: " project
-printf '%s\t%s\n' 1000000000000000000 "$founder" 9000000000000000000 "$project" > "$HOME/cp-devnet/allocations.tsv"
+printf '%s\t%s\n' 50000000000000 "$founder" 450000000000000 "$project" > "$HOME/cp-devnet-v2/allocations.tsv"
 
-build/fork-devnet/src/connectivity_tool \
-  --generate-fork-genesis "$HOME/cp-devnet/allocations.tsv" \
-  --fork-genesis-total 10000000000000000000
+build/fork-devnet-v2/src/connectivity_tool \
+  --generate-fork-genesis "$HOME/cp-devnet-v2/allocations.tsv" \
+  --fork-genesis-total 500000000000000
 
-grep -E '^(network|genesis_hash|atomic_total|matches_compiled_premine|output_count)=' "$HOME/cp-devnet/allocations.tsv.fork-genesis.txt"
+grep -E '^(network|genesis_hash|atomic_total|matches_compiled_premine|output_count)=' "$HOME/cp-devnet-v2/allocations.tsv.fork-genesis.txt"
 ```
 
 Сохранить **один** отчёт, не генерировать заново для каждой ноды (ключ транзакции случаен, отчёты имеют разные genesis). Отчёт содержит публичные данные, а не ключи кошельков. Бинарники всех нод должны быть собраны из одного commit и с одним отчётом.
@@ -116,7 +121,7 @@ grep -E '^(network|genesis_hash|atomic_total|matches_compiled_premine|output_cou
 ### Сборка с genesis
 
 ```bash
-FORK_DEVNET=1 FORK_DEVNET_GENESIS_REPORT="$HOME/cp-devnet/allocations.tsv.fork-genesis.txt" \
+FORK_DEVNET=1 FORK_DEVNET_GENESIS_REPORT="$HOME/cp-devnet-v2/allocations.tsv.fork-genesis.txt" \
   BUILD_JOBS=2 bash utils/fork/build-local.sh build
 ```
 
@@ -124,4 +129,4 @@ FORK_DEVNET=1 FORK_DEVNET_GENESIS_REPORT="$HOME/cp-devnet/allocations.tsv.fork-g
 
 ### Статус
 
-Python tests формата отчёта (синтетический blob, ошибки, изменение UUID), Bash syntax и C++17 compile-time checks временных параметров пройдены локально. Полная сборка и запуск devnet не проверены на core-build; это следующий gate.
+Локальные тесты формата отчёта и формулы награды не заменяют полную сборку ядра. Следующие gates: prepare/build, genesis и балансы в 8 знаках, PoW 4 CPDEV2, переводы с ненулевой комиссией, PoS, границы эпох через интеграционный тест, пересинхронизация двух нод и отрицательная проверка несовместимого отчёта/сети. До этих проверок PR остаётся draft. RPC-примеры и аудит переполнений/PoS wallet accounting требуют отдельного прохода.

@@ -574,7 +574,7 @@ bool generate_fork_genesis(const std::string& path, const std::string& total_tex
   std::ostringstream report;
   report << "CANDIDATE ONLY - NOT A VALIDATED MAINNET GENESIS\n"
 #ifdef FORK_DEVNET
-    << "network=crypto-platform-devnet-v1\n"
+    << "network=" FORK_DEVNET_NETWORK_NAME "\n"
     << "genesis_hash=" << string_tools::pod_to_hex(get_block_hash(genesis)) << "\n"
 #endif
     << "atomic_total=" << actual_total << "\n"

@@ -30,6 +30,10 @@ int main()
   REQUIRE(entries.size() == 2);
   REQUIRE(entries[0].amount == 1000000000000000000ULL);
   REQUIRE(entries[1].amount == 9000000000000000000ULL);
+  REQUIRE(read("50000000000000\tAbc\n450000000000000\tDef\n", 500000000000000ULL));
+  REQUIRE(entries.size() == 2);
+  REQUIRE(entries[0].amount == 50000000000000ULL);
+  REQUIRE(entries[1].amount == 450000000000000ULL);
   REQUIRE(read("1\tAbc\r\n2\tDef", 3));
   REQUIRE(entries.size() == 2 && entries[1].amount == 2);
   for (const char* bad : {"", "\n", "0\tAbc", "-1\tAbc", "3 Abc", "3\t",
