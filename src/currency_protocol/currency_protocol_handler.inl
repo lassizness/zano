@@ -41,8 +41,12 @@ namespace currency
   bool t_currency_protocol_handler<t_core>::init(const boost::program_options::variables_map& vm)
   {
     m_relay_que_thread = std::thread([this](){relay_que_worker();});
+#ifdef FORK_DEVNET
+    m_disable_ntp = true; // use the locally synchronized OS clock
+#else
     if (command_line::has_arg(vm, command_line::arg_disable_ntp))
       m_disable_ntp = command_line::get_arg(vm, command_line::arg_disable_ntp);
+#endif
     return true;
   }
   //------------------------------------------------------------------------------------------------------------------------  

@@ -22,11 +22,19 @@
 namespace nodetool
 {
   //zero network before launch
+#ifdef FORK_DEVNET
+  const static boost::uuids::uuid P2P_NETWORK_ID = { { FORK_DEVNET_NETWORK_ID_BYTES } };
+#else
   const static boost::uuids::uuid P2P_NETWORK_ID = { { 0x11, 0x10, 0x01, 0x11, 0x01, 0x01, 0x11, 0x01, 0x10, 0x11, P2P_NETWORK_ID_TESTNET_FLAG, 0x11, 0x01, 0x11, 0x21, P2P_NETWORK_ID_VER} };
+#endif
 
   namespace
   {
+#ifdef FORK_DEVNET
+    const command_line::arg_descriptor<std::string>               arg_p2p_bind_ip                    ("p2p-bind-ip", "Interface for p2p network protocol", "127.0.0.1");
+#else
     const command_line::arg_descriptor<std::string>               arg_p2p_bind_ip                    ("p2p-bind-ip", "Interface for p2p network protocol", "0.0.0.0");
+#endif
     const command_line::arg_descriptor<std::string>               arg_p2p_bind_port                  ("p2p-bind-port", "Port for p2p network protocol", boost::to_string(P2P_DEFAULT_PORT));
     const command_line::arg_descriptor<uint32_t>                  arg_p2p_external_port              ("p2p-external-port", "External port for p2p network protocol (if port forwarding used with NAT)", 0);
     const command_line::arg_descriptor<bool>                      arg_p2p_allow_local_ip             ("allow-local-ip", "Allow local ip add to peer list, mostly in debug purposes");
@@ -65,8 +73,10 @@ namespace nodetool
   {
     //
     TRY_ENTRY();
+#ifndef FORK_DEVNET
     bool r = string_tools::hex_to_pod(P2P_MAINTAINERS_PUB_KEY, m_maintainers_pub_key);
     CHECK_AND_ASSERT_MES(r, false, "Failed to parse P2P_MAINTAINERS_PUB_KEY = " << P2P_MAINTAINERS_PUB_KEY);
+#endif
 
     std::string state_file_path = m_config_folder + "/" + P2P_NET_DATA_FILENAME;
     boost::system::error_code ec = AUTO_VAL_INIT(ec);
@@ -319,7 +329,11 @@ namespace nodetool
     m_external_port = command_line::get_arg(vm, arg_p2p_external_port);
     m_allow_local_ip = command_line::get_arg(vm, arg_p2p_allow_local_ip);
     m_offline_mode = command_line::get_arg(vm, arg_p2p_offline_mode);
+#ifdef FORK_DEVNET
+    m_debug_requests_enabled = false;
+#else
     m_debug_requests_enabled = !command_line::get_arg(vm, arg_p2p_disable_debug_reqs);
+#endif
     m_ip_auto_blocking_enabled = (command_line::get_arg(vm, arg_p2p_ip_auto_blocking) != 0);
     
     if (command_line::has_arg(vm, arg_p2p_server_threads))
@@ -445,7 +459,9 @@ namespace nodetool
   template<class t_payload_net_handler>
   bool node_server<t_payload_net_handler>::init(const boost::program_options::variables_map& vm)
   {
-#ifndef TESTNET
+#ifdef FORK_DEVNET
+    // No implicit peers; use explicit --add-priority-node for experiments.
+#elif !defined(TESTNET)
     //TODO:
     //ADD_HARDCODED_SEED_NODE(std::string("0.0.0.0:") + std::to_string(P2P_DEFAULT_PORT));
     ADD_HARDCODED_SEED_NODE("95.217.43.225", P2P_DEFAULT_PORT);
@@ -612,6 +628,9 @@ namespace nodetool
   template<class t_payload_net_handler>
    bool node_server<t_payload_net_handler>::handle_maintainers_entry(const maintainers_entry& me)
    {
+#ifdef FORK_DEVNET
+     return me.sign == AUTO_VAL_INIT(me.sign) && me.maintainers_info_buff.empty();
+#else
      if(me.sign == AUTO_VAL_INIT(me.sign))//todo: make null_sig (and other null_xxx) available out of currency namespace
        return true;
 
@@ -630,12 +649,17 @@ namespace nodetool
        on_maintainers_entry_update();
      }
      return true;
+#endif
    }
   //-----------------------------------------------------------------------------------
    template<class t_payload_net_handler>
    bool node_server<t_payload_net_handler>::fill_maintainers_entry(maintainers_entry& me)
    {
+#ifdef FORK_DEVNET
+     me = maintainers_entry{};
+#else
      me = m_maintainers_entry_local;
+#endif
      return true;
    }
    //-----------------------------------------------------------------------------------

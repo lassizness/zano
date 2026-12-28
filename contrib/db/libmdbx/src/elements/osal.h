@@ -428,7 +428,9 @@ static __maybe_unused __inline void mdbx_compiler_barrier(void) {
 }
 
 static __maybe_unused __inline void mdbx_memory_barrier(void) {
-#if __has_extension(c_atomic) || __has_extension(cxx_atomic)
+/* GCC 14 reports c_atomic via __has_extension, but does not implement
+     Clang's __c11_atomic_thread_fence. Test for the actual builtin. */
+#if __has_builtin(__c11_atomic_thread_fence)
   __c11_atomic_thread_fence(__ATOMIC_SEQ_CST);
 #elif defined(__ATOMIC_SEQ_CST)
   __atomic_thread_fence(__ATOMIC_SEQ_CST);

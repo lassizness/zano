@@ -7,9 +7,8 @@ name: Linux tests
 #   tests/functional_tests --crypto-tests='crypto_*'
 #   tests/coretests --multiprocess-run=4
 #
-# Triggered by every push to develop, master, or release (that is, every merge
-# into them; the branch names are matched exactly, so release_* side branches
-# are not covered), except the automated build-number bump, and by hand.
+# Fork policy: run manually only. Local builds and tests are the default;
+# do not consume hosted runner minutes on ordinary merges or pushes.
 #
 # Boost and OpenSSL are built from source exactly as in build-linux.yml - same
 # versions, b2/Configure flags, and cache key format - so once both workflows
@@ -20,17 +19,6 @@ name: Linux tests
 #   cmake --build build --target unit_tests functional_tests coretests
 
 on:
-  push:
-    branches:
-      - develop
-      - master
-      - release
-    # The build-number bump that build-all.yml pushes ("=== build number: N ->
-    # N+1 ===") changes only this file, and nothing the tests exercise depends
-    # on it, so such a push does not earn an hour of runner time. A push that
-    # changes anything else still runs, whatever its commit message says.
-    paths-ignore:
-      - src/version.h.in
   workflow_dispatch:
 
 permissions:
