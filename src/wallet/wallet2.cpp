@@ -4839,6 +4839,16 @@ bool wallet2::is_transfer_okay_for_pos(const transfer_details& tr, bool is_zarca
     return false;
 
   //prevent staking of after-last-pow-coins
+#ifdef FORK_DEVNET
+  // Legacy validation measures intervening blocks, excluding the source.
+  if (!is_zarcanum_hf)
+  {
+    if (!fork_pos_policy::legacy_age_ready(get_blockchain_current_size(),
+        tr.m_ptx_wallet_info->m_block_height, m_core_runtime_config.min_coinstake_age))
+      return false;
+  }
+  else
+#endif
   if (get_blockchain_current_size() - tr.m_ptx_wallet_info->m_block_height < m_core_runtime_config.min_coinstake_age)
     return false;
 
@@ -5409,7 +5419,19 @@ bool wallet2::prepare_and_sign_pos_block(const mining_context& cxt, uint64_t ful
     if (m_required_decoys_count > 0 && !is_auditable())
     {
       COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3::request decoys_req = AUTO_VAL_INIT(decoys_req);
+#ifdef FORK_DEVNET
+      const uint64_t candidate_height = get_blockchain_current_size();
+      const uint64_t min_age = m_core_runtime_config.min_coinstake_age;
+      WLT_CHECK_AND_ASSERT_MES(fork_pos_policy::legacy_age_ready(candidate_height,
+        td.m_ptx_wallet_info->m_block_height, min_age), false, "Stake source not mature yet");
+      decoys_req.height_upper_limit = std::min(m_last_pow_block_h, candidate_height - min_age - 1);
+      // The daemon treats zero as no height restriction. Wait rather than
+      // request unrestricted decoys while only genesis would be eligible.
+      WLT_CHECK_AND_ASSERT_MES(decoys_req.height_upper_limit != 0, false,
+        "Stake decoy height limit is zero, wait for more blocks");
+#else
       decoys_req.height_upper_limit = std::min(m_last_pow_block_h, m_last_known_daemon_height > m_core_runtime_config.min_coinstake_age ? m_last_known_daemon_height - m_core_runtime_config.min_coinstake_age : m_last_pow_block_h);
+#endif
       decoys_req.use_forced_mix_outs = false;
       decoys_req.coinbase_percents = 0;
       decoys_req.amounts.resize(1); // request one batch of decoys
@@ -5799,6 +5821,11 @@ bool wallet2::build_minted_block(const mining_context& cxt, const currency::acco
   // set the timestamp from stake kernel
   b.timestamp = cxt.sk.block_timestamp;
   uint64_t current_timestamp = m_core_runtime_config.get_core_time();
+#ifdef FORK_DEVNET
+  // Recheck local policy at submission in case the clock moved during scanning.
+  WLT_CHECK_AND_ASSERT_MES(b.timestamp <= current_timestamp, false,
+    "Stake timestamp is ahead of local time; waiting");
+#endif
   set_block_datetime(current_timestamp, b);
   WLT_LOG_MAGENTA("Applying actual timestamp: " << current_timestamp, LOG_LEVEL_2);
 

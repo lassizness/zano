@@ -48,6 +48,9 @@
 #include "decoy_selection.h"
 #include "bare_outputs_snapshot.h"
 #include "net/socks5_proxy_transport.h"
+#ifdef FORK_DEVNET
+#include "fork_pos_policy.h"
+#endif
 
 #define WALLET_DEFAULT_TX_SPENDABLE_AGE                               CURRENCY_HF4_MANDATORY_MIN_COINAGE
 #define WALLET_POS_MINT_CHECK_HEIGHT_INTERVAL                         1
@@ -1215,6 +1218,17 @@ namespace tools
     uint64_t timstamp_last_idle_call = runtime_config.get_core_time();
     cxt.iterations_processed = 0;
 
+#ifdef FORK_DEVNET
+    // Avoid honest devnet wallets pushing the median beyond wall-clock time.
+    // Wait if the previous chain is already too far in the future.
+    fork_pos_policy::scan_range range;
+    if (!fork_pos_policy::local_scan_range(cxt.starter_timestamp,
+        runtime_config.get_core_time(), POS_SCAN_WINDOW, POS_SCAN_STEP, range))
+      return false;
+    const uint64_t ts_from = range.first;
+    const uint64_t ts_to = range.last;
+    const uint64_t ts_window = ts_to - ts_from;
+#else
     uint64_t ts_from = cxt.starter_timestamp; // median ts of last BLOCKCHAIN_TIMESTAMP_CHECK_WINDOW blocks
     ts_from = ts_from - (ts_from % POS_SCAN_STEP) + POS_SCAN_STEP;
     uint64_t ts_to = runtime_config.get_core_time() + CURRENCY_POS_BLOCK_FUTURE_TIME_LIMIT - 5;
@@ -1223,6 +1237,7 @@ namespace tools
     uint64_t ts_middle = (ts_to + ts_from) / 2;
     ts_middle -= ts_middle % POS_SCAN_STEP;
     uint64_t ts_window = std::min(ts_middle - ts_from, ts_to - ts_middle);
+#endif
 
     for (auto it = m_transfers.begin(); it != m_transfers.end(); it++)//size_t transfer_index = 0; transfer_index != m_transfers.size(); transfer_index++)
     {
@@ -1233,9 +1248,11 @@ namespace tools
         continue;
 
       
-      bool go_past = true;
       uint64_t step = 0;
-      
+#ifdef FORK_DEVNET
+      auto next_turn = [&](){ step += POS_SCAN_STEP; };
+#else
+      bool go_past = true;
       auto next_turn = [&](){
         if (!step)
         {
@@ -1251,6 +1268,7 @@ namespace tools
           step += POS_SCAN_STEP;
         }
       };
+#endif
 
       do_pos_mining_prepare_entry(cxt, tr);
       cxt.total_items_checked++;
@@ -1270,7 +1288,12 @@ namespace tools
         }
 
 
+#ifdef FORK_DEVNET
+        // Search newest eligible timestamp first, moving backwards only.
+        const uint64_t ts = ts_to - step;
+#else
         uint64_t ts = go_past ? ts_middle - step : ts_middle + step;
+#endif
         if (ts < ts_from || ts > ts_to)
         {
           next_turn();
