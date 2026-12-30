@@ -9,7 +9,7 @@
 
 #ifdef FORK_DEVNET
 #include "fork_devnet_build_config.h"
-#define CURRENCY_FORMATION_VERSION                      110 // 2 * formation version + 20 must fit Boost's 8-bit class version
+#define CURRENCY_FORMATION_VERSION                      111 // 2 * formation version + 20 must fit Boost's 8-bit class version
 #elif !defined(TESTNET)
 #define CURRENCY_FORMATION_VERSION                      84
 #else
@@ -17,7 +17,7 @@
 #endif
 
 #ifdef FORK_DEVNET
-#define CURRENCY_GENESIS_NONCE                          0x4350444556484637ULL // CPDEVHF7: separate genesis domain
+#define CURRENCY_GENESIS_NONCE                          0x43504445564e5631ULL // CPDEVNV1: native format genesis domain
 #else
 #define CURRENCY_GENESIS_NONCE                          (CURRENCY_FORMATION_VERSION + 101011010121) //bender's nightmare
 #endif
@@ -27,8 +27,7 @@
 #define CURRENCY_MAX_BLOCK_NUMBER                       500000000
 #define CURRENCY_MAX_BLOCK_SIZE                         500000000     // block header blob limit, never used!
 #define CURRENCY_TX_MAX_ALLOWED_INPUTS                  256           // limited primarily by asset surjection proof
-#define CURRENCY_TX_MAX_ALLOWED_OUTS                    32            // soft rule, but matches BPP aggregation values limit; hard rule since HF6
-#define CURRENCY_TX_MAX_ALLOWED_OUTS_PRE_HF4            2000
+#define CURRENCY_TX_MAX_ALLOWED_OUTS                    32            // BPP aggregation values limit
 #define CURRENCY_TX_MIN_ALLOWED_OUTS                    2             // effective starting HF4 Zarcanum
 #define CURRENCY_TX_PRACTICAL_MAX_INPUTS                80            // limited by current tx size limit and typical input size; used in wallet to limit number of inputs in a single tx
 
@@ -53,16 +52,8 @@
 #endif
 
 #define CURRENCY_MINED_MONEY_UNLOCK_WINDOW              10
-#define CURRENT_TRANSACTION_VERSION                     4
-#define TRANSACTION_VERSION_INITAL                      0
-#define TRANSACTION_VERSION_PRE_HF4                     1
-#define TRANSACTION_VERSION_POST_HF4                    2
-#define TRANSACTION_VERSION_POST_HF5                    3
-#define TRANSACTION_VERSION_POST_HF6                    4
-#define HF1_BLOCK_MAJOR_VERSION                         1
-#define HF3_BLOCK_MAJOR_VERSION                         2
-#define HF3_BLOCK_MINOR_VERSION                         0
-#define CURRENT_BLOCK_MAJOR_VERSION                     3
+#define CURRENT_TRANSACTION_VERSION                     1
+#define CURRENT_BLOCK_MAJOR_VERSION                     1
 
 #define CURRENCY_DEFAULT_DECOY_SET_SIZE                 10
 #define CURRENCY_HF4_MANDATORY_DECOY_SET_SIZE           15
@@ -80,7 +71,7 @@
 #define CURRENCY_REWARD_BLOCKS_WINDOW                   400
 #define CURRENCY_BLOCK_GRANTED_FULL_REWARD_ZONE         125000 //size of block (bytes) after which reward for block calculated using block size
 #define CURRENCY_COINBASE_BLOB_RESERVED_SIZE            1100
-#define CURRENCY_COINBASE_BLOB_RESERVED_SIZE_HF6        8000
+#define CURRENCY_NATIVE_COINBASE_BLOB_RESERVED_SIZE        8000
 #define CURRENCY_MAX_TRANSACTION_BLOB_SIZE              (CURRENCY_BLOCK_GRANTED_FULL_REWARD_ZONE - CURRENCY_COINBASE_BLOB_RESERVED_SIZE*2) 
 #define CURRENCY_FREE_TX_MAX_BLOB_SIZE                  1024 // soft txpool-based limit for free-of-charge txs (such as BC_OFFERS_SERVICE_INSTRUCTION_DEL)
 #define CURRENCY_DISPLAY_DECIMAL_POINT                  12
@@ -143,9 +134,9 @@
 
 
 #ifdef FORK_DEVNET
-#define P2P_DEFAULT_PORT                                25221
-#define RPC_DEFAULT_PORT                                25222
-#define STRATUM_DEFAULT_PORT                            25223
+#define P2P_DEFAULT_PORT                                25321
+#define RPC_DEFAULT_PORT                                25322
+#define STRATUM_DEFAULT_PORT                            25323
 #define P2P_NETWORK_ID_TESTNET_FLAG                     0
 #define P2P_MAINTAINERS_PUB_KEY                         "0000000000000000000000000000000000000000000000000000000000000000"
 #define DIFFICULTY_POS_STARTER                          1
@@ -259,7 +250,7 @@ static_assert(CURRENCY_FORMATION_VERSION == 103);
 
 #ifdef FORK_DEVNET
 #define CURRENCY_NAME_ABR                               "CPDEV"
-#define CURRENCY_NAME_BASE                              "CryptoPlatform-devnet-modern"
+#define CURRENCY_NAME_BASE                              "CryptoPlatform-devnet-native"
 #define CURRENCY_NAME_SHORT_BASE                        CURRENCY_NAME_BASE
 #define CURRENCY_NAME                                   CURRENCY_NAME_BASE
 #define CURRENCY_NAME_SHORT                             CURRENCY_NAME_BASE
@@ -301,25 +292,25 @@ static_assert(CURRENCY_FORMATION_VERSION == 103);
 
 
 #ifdef FORK_DEVNET
-#define CURRENCY_POOLDATA_FOLDERNAME_OLD                "forkmodern-poolstate"
+#define CURRENCY_POOLDATA_FOLDERNAME_OLD                "forknative-poolstate"
 #else
 #define CURRENCY_POOLDATA_FOLDERNAME_OLD                "poolstate"
 #endif
 #ifdef FORK_DEVNET
-#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_OLD          "forkmodern-blockchain"
+#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_OLD          "forknative-blockchain"
 #else
 #define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_OLD          "blockchain"
 #endif
 
 
 #ifdef FORK_DEVNET
-#define CURRENCY_POOLDATA_FOLDERNAME_PREFIX             "forkmodern-poolstate_"
+#define CURRENCY_POOLDATA_FOLDERNAME_PREFIX             "forknative-poolstate_"
 #else
 #define CURRENCY_POOLDATA_FOLDERNAME_PREFIX             "poolstate_"
 #endif
 #define CURRENCY_POOLDATA_FOLDERNAME_SUFFIX             "_v1"
 #ifdef FORK_DEVNET
-#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_PREFIX       "forkmodern-blockchain_" 
+#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_PREFIX       "forknative-blockchain_" 
 #else
 #define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_PREFIX       "blockchain_" 
 #endif
@@ -331,7 +322,7 @@ static_assert(CURRENCY_FORMATION_VERSION == 103);
 
 
 #ifdef FORK_DEVNET
-#define P2P_NET_DATA_FILENAME                           "forkmodern-p2pstate-" FORK_DEVNET_GENESIS_HASH ".bin"
+#define P2P_NET_DATA_FILENAME                           "forknative-p2pstate-" FORK_DEVNET_GENESIS_HASH ".bin"
 #else
 #define P2P_NET_DATA_FILENAME                           "p2pstate.bin"
 #endif
@@ -367,23 +358,8 @@ static_assert((BC_OFFERS_CURRENT_OFFERS_SERVICE_ARCHIVE_VER) < 256, "Boost offer
 
 #define CURRENT_MEMPOOL_ARCHIVE_VER                     (CURRENCY_FORMATION_VERSION+31)
 
-#define BLOCK_MAJOR_VERSION_GENESIS                     1
-#define BLOCK_MINOR_VERSION_GENESIS                     0
-#define BLOCK_MAJOR_VERSION_INITIAL                     0
-
-// Transitional legacy wire constants. These are not activation rules.
-#define ZANO_HARDFORK_00_INITAL                         0
-#define ZANO_HARDFORK_01                                1
-#define ZANO_HARDFORK_02                                2
-#define ZANO_HARDFORK_03                                3
-#define ZANO_HARDFORK_04_ZARCANUM                       4
-#define ZANO_HARDFORK_05                                5
-#define ZANO_HARDFORK_06                                6
-#define ZANO_HARDFORK_07                                7
-#define ZANO_HARDFORKS_TOTAL                            8
-
-#define ZANO_ACTIVE_HARDFORKS_TOTAL                     8
-
+#define BLOCK_MAJOR_VERSION_GENESIS                     CURRENT_BLOCK_MAJOR_VERSION
+#define BLOCK_MINOR_VERSION_GENESIS                     CURRENT_BLOCK_MINOR_VERSION
 
 static_assert(CURRENCY_MINER_TX_MAX_OUTS <= CURRENCY_TX_MAX_ALLOWED_OUTS, "Miner tx must obey normal tx max outs limit");
 static_assert(PREMINE_AMOUNT / WALLET_MAX_ALLOWED_OUTPUT_AMOUNT < CURRENCY_MINER_TX_MAX_OUTS, "Premine can't be divided into reasonable number of outs");

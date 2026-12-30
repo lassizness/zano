@@ -10,7 +10,7 @@ namespace currency
 {
   template<typename callback_t>
   bool rpc_fill_destinations_helper(const std::list<currency::transfer_destination>& destinations_in_api,                                     
-                                    std::vector<currency::tx_destination_entry>& dsts, std::vector<currency::extra_v>& extra, bool hf6_active, epee::json_rpc::error& er,
+                                    std::vector<currency::tx_destination_entry>& dsts, std::vector<currency::extra_v>& extra, epee::json_rpc::error& er,
                                     std::string& legacy_tx_wide_payment_id, const bool allow_legacy_payment_id_size, const address_v& self_address,
                                     callback_t cb_get_address)
   {
@@ -66,7 +66,6 @@ namespace currency
       //
       // payment id processing logic (if changed, make simplewallet::transfer_impl consistent; consider code reuse -- sowle)
       //
-      if (hf6_active)
       {
         if (embedded_payment_id.size() != 0)
         {
@@ -115,40 +114,6 @@ namespace currency
             return false;
           }
           de.payment_id = it->payment_id;
-        }
-      }
-      else
-      {
-        // before HF6
-        if (it->payment_id != 0)
-        {
-          er.code = WALLET_RPC_ERROR_CODE_WRONG_PAYMENT_ID;
-          er.message = std::string("intrinsic payment id cannot be used before HF6");
-          return false;
-        }
-
-        if (embedded_payment_id.size() != 0)
-        {
-          if (!allow_legacy_payment_id_size && embedded_payment_id.size() > CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE)
-          {
-            er.code = WALLET_RPC_ERROR_CODE_WRONG_PAYMENT_ID;
-            er.message = std::string("payment_id embedded into integrated address ") + it->address + " is too long, maximum is " + epee::string_tools::num_to_string_fast(CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE) + " bytes";
-            return false;
-          }
-
-          if (!legacy_tx_wide_payment_id.empty())
-          {
-            er.code = WALLET_RPC_ERROR_CODE_WRONG_PAYMENT_ID;
-            er.message = std::string("embedded payment id: ") + epee::string_tools::buff_to_hex_nodelimer(embedded_payment_id) + " conflicts with previously set payment id: " + epee::string_tools::buff_to_hex_nodelimer(legacy_tx_wide_payment_id);
-            return false;
-          }
-          if (it != destinations_in_api.begin())
-          {
-            er.code = WALLET_RPC_ERROR_CODE_WRONG_PAYMENT_ID;
-            er.message = std::string("embedded payment id: ") + epee::string_tools::buff_to_hex_nodelimer(embedded_payment_id) + " currently can only be set for the first destination (and so you can use integrated address only for the first destination)";
-            return false;
-          }
-          legacy_tx_wide_payment_id = embedded_payment_id;
         }
       }
 

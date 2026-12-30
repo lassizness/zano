@@ -252,9 +252,10 @@ int main(int argc, char* argv[])
     for (; !dir_ec && it != end; it.increment(dir_ec))
     {
       const auto name = it->path().filename().string<std::string>();
-      if (name.find("forkdev-blockchain") == 0 || name.find("forkdev-poolstate") == 0)
+      if (name.find("forkdev-blockchain") == 0 || name.find("forkdev-poolstate") == 0 ||
+          name.find("forkmodern-blockchain") == 0 || name.find("forkmodern-poolstate") == 0)
       {
-        std::cerr << "Legacy CryptoPlatform devnet directory; use a new data directory for the modern protocol." << std::endl;
+        std::cerr << "Legacy CryptoPlatform devnet directory; use a new data directory for the native protocol." << std::endl;
         return EXIT_FAILURE;
       }
     }

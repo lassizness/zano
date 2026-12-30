@@ -11,16 +11,6 @@
 
 namespace currency
 {
-  // Transitional distinction: the existing configured genesis is still bare.
-  // No activation heights or historical epochs exist in runtime configuration.
-  inline constexpr bool is_ordinary_block_height(uint64_t height) { return height != 0; }
-
-  // Remove with the old transaction wire format, not a feature selector.
-  inline constexpr size_t compatibility_wire_marker(uint64_t height)
-  {
-    return is_ordinary_block_height(height) ? ZANO_HARDFORK_07 : 0;
-  }
-
   typedef uint64_t (*core_time_func_t)();
 
   struct core_runtime_config

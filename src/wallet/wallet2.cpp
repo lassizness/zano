@@ -601,7 +601,6 @@ uint64_t wallet2::get_actual_zc_global_index()
 //----------------------------------------------------------------------------------------------------
 void wallet2::process_new_transaction(const currency::transaction& tx_from_block, uint64_t height, const currency::block& b, const std::vector<uint64_t>* pglobal_indexes)
 {
-  const bool hf6_active = has_non_genesis_context();
 
   // preserve an existing full pending copy when confirmation arrives via Compact
   // own the copy locally: process_unconfirmed erases the pending entry below
@@ -625,7 +624,7 @@ void wallet2::process_new_transaction(const currency::transaction& tx_from_block
   ptc.is_derived_from_coinbase = !ptc.is_pos_coinbase;
   ptc.height = height;
   WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(pglobal_indexes, "pglobal_indexes not set");
-//   if (this->has_non_genesis_context())
+//   if (true)
 //   {
 //     if (pglobal_indexes->size())
 //     {
@@ -695,7 +694,7 @@ void wallet2::process_new_transaction(const currency::transaction& tx_from_block
     bool has_tx_wide_payment_id = currency::has_tx_wide_payment_id(tx);
     bool has_intrinsic_payment_id = std::any_of(outs.begin(), outs.end(), [&]( const wallet_out_info& o ) { return o.payment_id != 0; });
     bool is_self_directed_tx = (outs.size() == tx.vout.size());
-    if (hf6_active && ptc.spent_own_outs_in_inputs && ((is_self_directed_tx && has_tx_wide_payment_id) || has_intrinsic_payment_id))
+    if (ptc.spent_own_outs_in_inputs && ((is_self_directed_tx && has_tx_wide_payment_id) || has_intrinsic_payment_id))
     {
       // a self-directed tx with tx-wide payment id or with intrinsic pid in a self-directed output -- we forbid such txs since HF6 and here skip the whole transaction
       std::stringstream ss;
@@ -1115,7 +1114,7 @@ void wallet2::accept_proposal(const crypto::hash& contract_id, uint64_t b_accept
 
   //build transaction
   currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
-  ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
+  ftp.tx_version = CURRENT_TRANSACTION_VERSION;
   prepare_transaction(construct_param, ftp, msc);
   mark_transfers_as_spent(ftp.selected_transfers, std::string("contract <") + epee::string_tools::pod_to_hex(contract_id) + "> has been accepted with tx <" + epee::string_tools::pod_to_hex(get_transaction_hash(tx)) + ">");
 
@@ -1135,11 +1134,6 @@ void wallet2::accept_proposal(const crypto::hash& contract_id, uint64_t b_accept
     *p_acceptance_tx = tx;
 }
 //---------------------------------------------------------------------------------
-uint64_t wallet2::get_current_tx_version_and_hardfork_id(size_t& tx_hardfork_id)
-{
-  uint64_t tx_expected_block_height = get_top_block_height() + 1;
-  return currency::get_tx_version_and_hardfork_id(tx_expected_block_height, tx_hardfork_id);
-}
 //---------------------------------------------------------------------------------
 void wallet2::finish_contract(const crypto::hash& contract_id, const std::string& release_type, currency::transaction* p_release_tx /* = nullptr */)
 {
@@ -1252,7 +1246,7 @@ void wallet2::request_cancel_contract(const crypto::hash& contract_id, uint64_t 
   construct_param.split_strategy_id = get_current_split_strategy();
 
   currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
-  ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
+  ftp.tx_version = CURRENT_TRANSACTION_VERSION;
   prepare_transaction(construct_param, ftp);
   currency::transaction tx = AUTO_VAL_INIT(tx);
   crypto::secret_key sk = AUTO_VAL_INIT(sk);
@@ -1868,10 +1862,10 @@ void wallet2::pull_blocks(size_t& blocks_added, std::atomic<bool>& stop, bool& f
     throw error::no_connection_to_daemon(LOCATION_STR, "getblocks.bin");
 
   // check if wallet are "on the same hardfork" with daemon with latest height of daemon
-  if(res.current_hardfork != 0 && res.current_hardfork != compatibility_wire_marker(res.current_height))
+  if(res.protocol_version != CURRENT_TRANSACTION_VERSION)
   {
-    LOG_ERROR("Daemon currently on the hardfork (" << res.current_hardfork
-                                                   << ") at heigh (" << res.current_height << "), while wallet think it's hardfork (" << compatibility_wire_marker(res.current_height) << ") at a given height");
+    LOG_ERROR("Daemon protocol version (" << res.protocol_version
+                                                   << ") at heigh (" << res.current_height << "), while wallet requires protocol version (" << CURRENT_TRANSACTION_VERSION << ") at a given height");
     m_debug_events_dispatcher.RAISE_DEBUG_EVENT(wde_pulling_hardforks_missmatch);
     m_core_proxy->set_incompatible_server_flag(true);
     THROW_IF_TRUE_WALLET_EX(true, error::wallet_internal_error, "Daemon and wallet ver validation failed, hardforks missmatch");
@@ -1920,11 +1914,11 @@ void wallet2::pull_blocks(size_t& blocks_added, std::atomic<bool>& stop, bool& f
 
   //check if wallet are "on the same hardfork" with daemon with latest height of daemon
   //we have two entries of the same code for now, after all daemons would be updated to lates version we can get rid of this
-  //one, as older version doesn't fill current_hardfork if genesis missmatch
-  if (res.current_hardfork != 0 && res.current_hardfork != compatibility_wire_marker(res.current_height))
+  //one, as older version doesn't fill protocol_version if genesis mismatch
+  if (res.protocol_version != CURRENT_TRANSACTION_VERSION)
   {    
-    LOG_ERROR("Daemon currently on the hardfork (" << res.current_hardfork 
-      << ") at heigh (" << res.current_height << "), while wallet think it's hardfork (" << compatibility_wire_marker(res.current_height)  << ") at a given height");
+    LOG_ERROR("Daemon protocol version (" << res.protocol_version 
+      << ") at heigh (" << res.current_height << "), while wallet requires protocol version (" << CURRENT_TRANSACTION_VERSION  << ") at a given height");
     m_debug_events_dispatcher.RAISE_DEBUG_EVENT(wde_pulling_hardforks_missmatch);
     m_core_proxy->set_incompatible_server_flag(true);
     THROW_IF_TRUE_WALLET_EX(true, error::wallet_internal_error, "Daemon and wallet ver validation failed, hardforks missmatch");
@@ -2306,7 +2300,7 @@ bool wallet2::sweep_bare_unspent_outputs(const currency::account_public_address&
     currency::finalized_tx ftx{};
     currency::finalize_tx_param ftp{};
     ftp.pevents_dispatcher = &m_debug_events_dispatcher;
-    ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
+    ftp.tx_version = CURRENT_TRANSACTION_VERSION;
 
     if (!prepare_tx_sources(decoys_count, /*use_all_decoys_if_found_less_than_required*/ true, ftp.sources, group.tids))
     {
@@ -2713,11 +2707,6 @@ bool wallet2::scan_not_compliant_unconfirmed_txs()
     {
       remove_this_tx = true;
       reason_ss << "expired, ";
-    }
-    if (has_non_genesis_context() && it->second.tx.version < TRANSACTION_VERSION_POST_HF4)
-    {
-      remove_this_tx = true;
-      reason_ss << "not compliant with HF4, ";
     }
 
     if (remove_this_tx)
@@ -4816,42 +4805,19 @@ bool wallet2::get_transfer_address(const std::string& adr_str, currency::address
   return m_core_proxy->get_transfer_address(adr_str, addr, payment_id);
 }
 //----------------------------------------------------------------------------------------------------
-bool wallet2::is_transfer_okay_for_pos(const transfer_details& tr, bool is_zarcanum_hf, uint64_t& stake_unlock_time) const
+bool wallet2::is_transfer_okay_for_pos(const transfer_details& tr, uint64_t& stake_unlock_time) const
 {
-  if (is_zarcanum_hf)
-  {
-    if (!tr.is_zc())
-      return false;
 
-    if (!tr.is_native_coin())
-      return false;
-  }
-
-  if (!tr.is_spendable())
+  if (!tr.is_zc() || !tr.is_native_coin() || !tr.is_spendable())
     return false;
-
-  //blockchain conditions
   if (!is_transfer_unlocked(tr, true, stake_unlock_time))
     return false;
-
-  //prevent staking of after-last-pow-coins
-#ifdef FORK_DEVNET
-  // Legacy validation measures intervening blocks, excluding the source.
-  if (!is_zarcanum_hf)
-  {
-    if (!fork_pos_policy::legacy_age_ready(get_blockchain_current_size(),
-        tr.m_ptx_wallet_info->m_block_height, m_core_runtime_config.min_coinstake_age))
-      return false;
-  }
-  else
-#endif
-  if (get_blockchain_current_size() - tr.m_ptx_wallet_info->m_block_height < m_core_runtime_config.min_coinstake_age)
+  const uint64_t chain_size = get_blockchain_current_size();
+  const uint64_t source_height = tr.m_ptx_wallet_info->m_block_height;
+  if (source_height >= chain_size || chain_size - source_height < m_core_runtime_config.min_coinstake_age)
     return false;
+  return source_height <= m_last_pow_block_h;
 
-  if (tr.m_ptx_wallet_info->m_block_height > m_last_pow_block_h)
-    return false;
-
-  return true;
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::get_mining_history(wallet_public::mining_history& hist, uint64_t timestamp_from)
@@ -4871,7 +4837,6 @@ void wallet2::get_mining_history(wallet_public::mining_history& hist, uint64_t t
 //----------------------------------------------------------------------------------------------------
 size_t wallet2::get_pos_entries_count()
 {
-  bool is_zarcanum_hf = has_non_genesis_context();
   size_t counter = 0;
 
   for (const auto& tr : m_transfers)
@@ -4879,7 +4844,7 @@ size_t wallet2::get_pos_entries_count()
     auto& td = tr.second;
 
     uint64_t stake_unlock_time = 0;
-    if (!is_transfer_okay_for_pos(td, is_zarcanum_hf, stake_unlock_time))
+    if (!is_transfer_okay_for_pos(td, stake_unlock_time))
       continue;
 
     ++counter;
@@ -4890,14 +4855,13 @@ size_t wallet2::get_pos_entries_count()
 //----------------------------------------------------------------------------------------------------
 bool wallet2::get_pos_entries(std::vector<currency::pos_entry>& entries)
 {
-  bool is_zarcanum_hf = has_non_genesis_context();
   for (const auto& td : m_transfers)
   {
     uint64_t i = td.first;
     auto& tr = td.second;
 
     uint64_t stake_unlock_time = 0;
-    if (!is_transfer_okay_for_pos(tr, is_zarcanum_hf, stake_unlock_time))
+    if (!is_transfer_okay_for_pos(tr, stake_unlock_time))
       continue;
 
     pos_entry pe = AUTO_VAL_INIT(pe);
@@ -4913,10 +4877,7 @@ bool wallet2::get_pos_entries(std::vector<currency::pos_entry>& entries)
   return true;
 }
 //----------------------------------------------------------------------------------------------------
-bool wallet2::has_non_genesis_context() const
-{
-  return is_ordinary_block_height(get_blockchain_current_size());
-}
+
 //----------------------------------------------------------------------------------------------------
 bool wallet2::proxy_to_daemon(const std::string& uri, const std::string& body, int& response_code, std::string& response_body)
 {
@@ -5095,13 +5056,13 @@ void wallet2::plan_decoy_batches_for_sources( size_t fake_outputs_count_, const 
         const uint64_t preincluded_height = (td.is_zc() || td.m_ptx_wallet_info->m_block_height < hf4_height)
           ? td.m_ptx_wallet_info->m_block_height
           : hf4_height;
-        const uint64_t min_height = td.is_zc() ? hf4_height + 1 : 0;
+        const uint64_t min_height = 0;
 
         append_heights_with_distribution(batch.heights, overs, preincluded_height, min_height, decoy_selection_generator::dist_kind::regular);
       }
     }
 
-    const bool real_is_post = is_ordinary_block_height(td.m_ptx_wallet_info->m_block_height);
+    const bool real_is_post = true;
 
     plans.push_back(mix_input_plan
     {
@@ -5198,7 +5159,7 @@ void wallet2::distribute_decoys_and_build_sources(const currency::COMMAND_RPC_GE
         std::vector<out_entry> coinbase_candidates, noncb_candidates;
         build_pools_from_blocks(
           blocks, td.m_global_output_index,
-          /* is_post_hf4 */   [&](uint64_t h)                               { return is_ordinary_block_height(h); },
+          /* is_post_hf4 */   [&](uint64_t h)                               { return true; },
           /* block_allowed */ [&](uint64_t /*blk_h*/, bool blk_is_post_hf4) { return (plan.is_real_output_post_hf4 == blk_is_post_hf4); },
           /* entry_allowed */ [&](const out_entry& /*oe*/)                  { return true; },
           coinbase_candidates, noncb_candidates);
@@ -5318,7 +5279,7 @@ bool wallet2::prepare_pos_zc_input_and_ring(const transfer_details& td, const cu
       batch.input_amount = 0;
       batch.heights.resize(required_decoys_count + 1);  // request outs by heights distribution
       const uint64_t hf4_height = 0;
-      build_distribution_for_input(batch.heights, td.m_ptx_wallet_info->m_block_height, hf4_height + 1, decoy_selection_generator::dist_kind::coinbase);
+      build_distribution_for_input(batch.heights, td.m_ptx_wallet_info->m_block_height, 0, decoy_selection_generator::dist_kind::coinbase);
     }
     r = m_core_proxy->call_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4(decoys_req, decoys_resp);
     // TODO @#@# do we need these exceptions?
@@ -5330,7 +5291,7 @@ bool wallet2::prepare_pos_zc_input_and_ring(const transfer_details& td, const cu
     std::vector<out_entry> noncb_candidates;
 
     build_pools_from_blocks(decoys_resp.blocks_batches.at(0).blocks, td.m_global_output_index,
-      /* is_post_hf4 block = */ [&](uint64_t h) -> bool                             { return is_ordinary_block_height(h); },
+      /* is_post_hf4 block = */ [&](uint64_t h) -> bool                             { return true; },
       /* block_allowed = */ [&](uint64_t blk_height, bool blk_is_post_hf4) -> bool  { return blk_is_post_hf4; }, // PoS stacke only zcarcanum-era outputs
       /* entry_allowed = */ [&](const out_entry& oe) -> bool                        { (void)oe; return true; },
       coinbase_candidates, noncb_candidates
@@ -5603,7 +5564,7 @@ bool wallet2::fill_mining_context(mining_context& ctx)
     return false;
 
   ctx = mining_context{};
-  ctx.init(wide_difficulty_type(pos_details_resp.pos_basic_difficulty), pos_details_resp.sm, has_non_genesis_context());
+  ctx.init(wide_difficulty_type(pos_details_resp.pos_basic_difficulty), pos_details_resp.sm, true);
 
   ctx.last_block_hash = pos_details_resp.last_block_hash;
   ctx.is_pos_allowed = pos_details_resp.pos_mining_allowed;
@@ -5951,7 +5912,7 @@ bool wallet2::is_transfer_unlocked(const transfer_details& td, bool for_pos_mini
 
 
   uint64_t unlock_time = get_tx_unlock_time(td.m_ptx_wallet_info->m_tx, td.m_internal_output_index);
-  if (for_pos_mining && is_ordinary_block_height(get_blockchain_current_size()))
+  if (for_pos_mining && true)
   {
     //allowed of staking locked coins with 
     stake_lock_time = unlock_time;
@@ -6037,16 +5998,9 @@ void wallet2::update_offer_by_id(const crypto::hash& tx_id, uint64_t of_ind, con
 //----------------------------------------------------------------------------------------------------
 void wallet2::push_alias_info_to_extra_according_to_hf_status(const currency::extra_alias_entry& ai, std::vector<currency::extra_v>& extra)
 {
-  if (is_ordinary_block_height(get_top_block_height()))
   {
     // after HF2
     extra.push_back(ai);
-  }
-  else
-  {
-    // before HF2
-    WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(!ai.m_address.is_auditable(), "auditable addresses are not supported in aliases prior to HF2");
-    extra.push_back(ai.to_old());
   }
 }
 //----------------------------------------------------------------------------------------------------
@@ -6118,28 +6072,18 @@ void wallet2::request_alias_registration(currency::extra_alias_entry& ai, curren
   transfer(destinations, 0, 0, fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), res_tx, CURRENCY_TO_KEY_OUT_RELAXED, false);
 }
 //----------------------------------------------------------------------------------------------------
-void wallet2::fill_ado_version_based_onhardfork(currency::asset_descriptor_operation& asset_reg_info)
+void wallet2::set_native_asset_operation_version(currency::asset_descriptor_operation& asset_reg_info)
 {
-  if (!has_non_genesis_context())
-  {
-    asset_reg_info.version = ASSET_DESCRIPTOR_OPERATION_HF4_VER;
-  }
-  else
-  {
-    asset_reg_info.version = ASSET_DESCRIPTOR_OPERATION_LAST_VER;
-  }
+
+  asset_reg_info.version = ASSET_DESCRIPTOR_OPERATION_CURRENT_VERSION;
+
 }
 //----------------------------------------------------------------------------------------------------
-void wallet2::fill_adb_version_based_onhardfork(currency::asset_descriptor_base& asset_base)
+void wallet2::set_native_asset_descriptor_version(currency::asset_descriptor_base& asset_base)
 {
-  if (!has_non_genesis_context())
-  {
-    asset_base.version = ASSET_DESCRIPTOR_BASE_HF4_VER;
-  }
-  else
-  {
-    asset_base.version = ASSET_DESCRIPTOR_BASE_LAST_VER;
-  }
+
+  asset_base.version = ASSET_DESCRIPTOR_BASE_CURRENT_VERSION;
+
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::register_gateway_address(const wallet_public::COMMAND_GATEWAY_REGISTER_ADDRESS::request& req, wallet_public::COMMAND_GATEWAY_REGISTER_ADDRESS::response& res, currency::finalized_tx& ft)
@@ -6199,11 +6143,10 @@ void wallet2::deploy_new_asset(const currency::asset_descriptor_base& asset_info
   WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(validate_asset_ticker_full_name_and_meta_info(asset_info), "ticker or full_name are invalid (perhaps they contain invalid symbols)");
 
   asset_descriptor_operation asset_reg_info{};
-  fill_ado_version_based_onhardfork(asset_reg_info);
+  set_native_asset_operation_version(asset_reg_info);
   asset_reg_info.opt_descriptor = asset_info;
-  fill_adb_version_based_onhardfork(*asset_reg_info.opt_descriptor);
+  set_native_asset_descriptor_version(*asset_reg_info.opt_descriptor);
   asset_reg_info.operation_type = ASSET_DESCRIPTOR_OPERATION_REGISTER;
-  if (has_non_genesis_context())
   {
     asset_reg_info.opt_asset_id_salt = crypto::rand<uint32_t>();
   }
@@ -6236,16 +6179,7 @@ void wallet2::emit_asset(const crypto::public_key& asset_id, const std::vector<c
   CHECK_AND_ASSERT_THROW_MES(own_asset_entry_it != m_own_asset_descriptors.end(), "Failed find asset_id " << asset_id << " in own assets list");
 
   asset_descriptor_operation asset_emmit_info{};
-  fill_ado_version_based_onhardfork(asset_emmit_info);
-  if (!has_non_genesis_context())
-  {
-    //pre hard fork5
-    currency::asset_descriptor_base last_adb{};
-    bool r = daemon_get_asset_info(asset_id, last_adb);
-    CHECK_AND_ASSERT_THROW_MES(r, "Failed to get asset info from daemon");
-    asset_emmit_info.opt_descriptor = last_adb;
-    fill_adb_version_based_onhardfork(*asset_emmit_info.opt_descriptor);
-  }
+  set_native_asset_operation_version(asset_emmit_info);
 
   asset_emmit_info.operation_type = ASSET_DESCRIPTOR_OPERATION_EMIT;
   asset_emmit_info.opt_asset_id = asset_id;
@@ -6283,9 +6217,9 @@ void wallet2::update_asset(const crypto::public_key& asset_id, const currency::a
   CHECK_AND_ASSERT_THROW_MES(r, "Failed to get asset info from daemon");
 
   asset_descriptor_operation asset_update_info{};
-  fill_ado_version_based_onhardfork(asset_update_info);
+  set_native_asset_operation_version(asset_update_info);
   asset_update_info.opt_descriptor = new_descriptor;
-  fill_adb_version_based_onhardfork(*asset_update_info.opt_descriptor);
+  set_native_asset_descriptor_version(*asset_update_info.opt_descriptor);
   asset_update_info.operation_type = ASSET_DESCRIPTOR_OPERATION_UPDATE;
   asset_update_info.opt_asset_id = asset_id;
   construct_tx_param ctp = get_default_construct_tx_param();
@@ -6321,9 +6255,9 @@ void wallet2::transfer_asset_ownership(const crypto::public_key& asset_id, const
   CHECK_AND_ASSERT_THROW_MES(r, "Failed to get asset info from daemon");
 
   asset_descriptor_operation asset_update_info{};
-  fill_ado_version_based_onhardfork(asset_update_info);
+  set_native_asset_operation_version(asset_update_info);
   asset_update_info.opt_descriptor = last_adb;
-  fill_adb_version_based_onhardfork(*asset_update_info.opt_descriptor);
+  set_native_asset_descriptor_version(*asset_update_info.opt_descriptor);
   asset_update_info.operation_type = ASSET_DESCRIPTOR_OPERATION_UPDATE;
   asset_update_info.opt_asset_id = asset_id;
 
@@ -6366,17 +6300,7 @@ void wallet2::transfer_asset_ownership(const crypto::public_key& asset_id, const
 void wallet2::burn_asset(const crypto::public_key& asset_id, uint64_t amount_to_burn, currency::finalized_tx& ft, const std::vector<currency::tx_service_attachment>& service_entries, const std::string& address_to_point/* = const std::string()*/, uint64_t native_amount_to_point/* = 0*/)
 {
   asset_descriptor_operation asset_burn_info{};
-  fill_ado_version_based_onhardfork(asset_burn_info);
-  if (!has_non_genesis_context())
-  {
-    currency::asset_descriptor_base last_adb{};
-
-    bool r = this->daemon_get_asset_info(asset_id, last_adb);
-    CHECK_AND_ASSERT_THROW_MES(r, "Failed to get asset info from daemon");
-    asset_burn_info.opt_descriptor = last_adb;
-    fill_adb_version_based_onhardfork(*asset_burn_info.opt_descriptor);
-    CHECK_AND_ASSERT_THROW_MES(last_adb.current_supply >= amount_to_burn, "amount_to_burn is incorrect: " << print_money_brief(amount_to_burn, last_adb.decimal_point) << ", current_supply: " << print_money_brief(last_adb.current_supply, last_adb.decimal_point));
-  }
+  set_native_asset_operation_version(asset_burn_info);
   
   currency::tx_destination_entry dst_to_burn{};
   dst_to_burn.amount = amount_to_burn;
@@ -6625,7 +6549,7 @@ void wallet2::build_escrow_release_templates(crypto::hash multisig_id,
   construct_params.extra.push_back(tsa);
   {
     currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
-    ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
+    ftp.tx_version = CURRENT_TRANSACTION_VERSION;
     prepare_transaction(construct_params, ftp);
     crypto::secret_key sk = AUTO_VAL_INIT(sk);
     finalize_transaction(ftp, tx_release_template, sk, false);
@@ -6642,7 +6566,7 @@ void wallet2::build_escrow_release_templates(crypto::hash multisig_id,
   construct_params.extra.push_back(tsa);
   {
     currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
-    ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
+    ftp.tx_version = CURRENT_TRANSACTION_VERSION;
     prepare_transaction(construct_params, ftp);
     crypto::secret_key sk = AUTO_VAL_INIT(sk);
     finalize_transaction(ftp, tx_burn_template, sk, false);
@@ -6663,7 +6587,7 @@ void wallet2::build_escrow_cancel_template(crypto::hash multisig_id,
 
   construct_tx_param construct_params = AUTO_VAL_INIT(construct_params);
   currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
-  ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
+  ftp.tx_version = CURRENT_TRANSACTION_VERSION;
   construct_params.fee = it->second.amount() - (ecrow_details.amount_a_pledge + ecrow_details.amount_to_pay + ecrow_details.amount_b_pledge);
   construct_params.multisig_id = multisig_id;
   construct_params.split_strategy_id = get_current_split_strategy();
@@ -6746,7 +6670,7 @@ void wallet2::build_escrow_template(const bc_services::contract_private_details&
   }
 
   currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
-  ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
+  ftp.tx_version = CURRENT_TRANSACTION_VERSION;
   prepare_transaction(ctp, ftp);
 
   selected_transfers = ftp.selected_transfers;
@@ -6882,7 +6806,7 @@ void wallet2::send_escrow_proposal(const bc_services::contract_private_details& 
   ctp.unlock_time = unlock_time;
 
   currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
-  ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
+  ftp.tx_version = CURRENT_TRANSACTION_VERSION;
   try
   {
     prepare_transaction(ctp, ftp);
@@ -6954,7 +6878,7 @@ bool wallet2::build_ionic_swap_template(const wallet_public::ionic_swap_proposal
 
   currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
   ftp.mode_separate_fee = ctp.fee;
-  ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
+  ftp.tx_version = CURRENT_TRANSACTION_VERSION;
   prepare_transaction(ctp, ftp);
 
   selected_transfers = ftp.selected_transfers;
@@ -7194,7 +7118,7 @@ bool wallet2::accept_ionic_swap_proposal(const wallet_public::ionic_swap_proposa
 
   //build transaction
   currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
-  ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
+  ftp.tx_version = CURRENT_TRANSACTION_VERSION;
   ftp.gen_context = ionic_context.gen_context;
   prepare_transaction(construct_param, ftp, msc);
 
@@ -8320,7 +8244,7 @@ bool wallet2::get_tx_key(const crypto::hash& txid, crypto::secret_key& tx_key) c
 //----------------------------------------------------------------------------------------------------
 bool wallet2::is_need_to_split_outputs()
 {
-  return !has_non_genesis_context();
+  return false;
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::restore_key_images_in_wo_wallet(const std::wstring& filename, const std::string& password) const
@@ -8478,7 +8402,6 @@ void wallet2::prepare_tx_destinations(const assets_selection_context& needed_mon
     processed_assets.insert(el.first);
   }
 
-  if (has_non_genesis_context())
   {
     // special case for asset minting destinations
     for (auto& dst : dsts)
@@ -8532,7 +8455,6 @@ void wallet2::prepare_tx_destinations(uint64_t needed_money,
 {
   WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(found_money >= needed_money, "found_money = " << print_money_brief(found_money) << " is less than needed_money = " << print_money_brief(needed_money) << ", assed_id: " << asset_id);
 
-  if (has_non_genesis_context())
   {
     for (auto& dst : dsts)
     {
@@ -8541,26 +8463,6 @@ void wallet2::prepare_tx_destinations(uint64_t needed_money,
     }
     if (found_money > needed_money)
       final_destinations.emplace_back(found_money - needed_money, m_account.get_public_address(), asset_id); // returning back the change
-  }
-  else
-  {
-    // pre-HF4
-    WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(asset_id == currency::native_coin_asset_id, "assets are not allowed prior to HF4");
-    currency::tx_destination_entry change_dts = AUTO_VAL_INIT(change_dts);
-    if (needed_money < found_money)
-    {
-      change_dts.addr.push_back(m_account.get_keys().account_address);
-      change_dts.amount = found_money - needed_money;
-    }
-    uint64_t dust = 0;
-    bool r = detail::apply_split_strategy_by_id(destination_split_strategy_id, dsts, change_dts, dust_policy.dust_threshold, final_destinations, dust, WALLET_MAX_ALLOWED_OUTPUT_AMOUNT);
-    WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(r, "invalid split strategy id: " << destination_split_strategy_id);
-    WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(dust_policy.dust_threshold >= dust, "invalid dust value: dust = " << dust << ", dust_threshold = " << dust_policy.dust_threshold);
-
-    if (0 != dust && !dust_policy.add_to_fee)
-    {
-      final_destinations.emplace_back(dust, dust_policy.addr_for_dust);
-    }
   }
 }
 //----------------------------------------------------------------------------------------------------
@@ -8587,7 +8489,6 @@ bool wallet2::prepare_transaction(construct_tx_param& ctp, currency::finalize_tx
   if (ctp.flags & TX_FLAG_SIGNATURE_MODE_SEPARATE && tx_for_mode_separate.vout.size())
   {
     WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(get_tx_flags(tx_for_mode_separate) & TX_FLAG_SIGNATURE_MODE_SEPARATE, "tx_param.flags differs from tx.flags");
-    if (ftp.tx_version > TRANSACTION_VERSION_PRE_HF4)
     {
       for (const auto& el : msc.proposal_info.to_initiator)
         needed_money_map[el.asset_id].add_to_needed_and_requested_amount(el.amount);
@@ -8811,7 +8712,6 @@ void wallet2::check_and_throw_if_self_directed_tx_with_payment_id_requested(cons
   payment_id_t pid;
   bool has_tx_wide_payment_id = get_tx_wide_payment_id_from_decrypted_container(ctp.attachments, pid) && !pid.empty();
 
-  if (has_non_genesis_context())
   {
     // In HF6 we forbid any transaction that has at least one self-directed output with intrinsic payment id
     // OR if all outpus are self-directed and legacy tx-wide payment id is set.
@@ -8836,29 +8736,6 @@ void wallet2::check_and_throw_if_self_directed_tx_with_payment_id_requested(cons
       }
     }
     WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(!self_directed_tx || !has_tx_wide_payment_id, "sending funds to yourself with tx-wide payment id is not allowed");
-  }
-  else if (has_non_genesis_context())
-  {
-    // If someone sends coins to his own address, all tx outputs will be detected as own outputs.
-    // It's totally okay unless payment id is used, because it would be impossible to distinguish
-    // between change outs and transfer outs. Thus, such tx with a payment id can't be correctly
-    // obtained via RPC by the given payment id. It could be a problem for an exchange or other
-    // service when a user, identifyied by payment id sends coins to another user on the same
-    // exchange/service. Coins will be received but RPCs like get_payments won't give the transfer.
-    // To avoid such issues we prohibit such txs with a soft rule on sender side.
-
-    for (auto& d : ctp.dsts)
-    {
-      for (auto& addr : d.addr)
-      {
-        if(addr.type() == typeid(account_public_address))
-        if ( boost::get<account_public_address>(addr) != m_account.get_public_address())
-          return; // at least one destination address is not our address -- it's not self-directed tx
-      }
-    }
-
-    // it's self-directed tx
-    WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(!has_tx_wide_payment_id, "sending funds to yourself with payment id is not allowed");
   }
 }
 //----------------------------------------------------------------------------------------------------
@@ -8899,7 +8776,7 @@ void wallet2::transfer(construct_tx_param& ctp,
   TIME_MEASURE_START(prepare_transaction_time);
   currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
   ftp.pevents_dispatcher = &m_debug_events_dispatcher;
-  ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
+  ftp.tx_version = CURRENT_TRANSACTION_VERSION;
   if (!prepare_transaction(ctp, ftp))
   {
     result.was_not_prepared = true;
@@ -9049,10 +8926,9 @@ void wallet2::sweep_below(const crypto::public_key& asset_id, size_t fake_outs_c
   }
 
   currency::finalize_tx_param ftp{};
-  ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
-  bool is_hf4 = this->has_non_genesis_context();
+  ftp.tx_version = CURRENT_TRANSACTION_VERSION;
   if (!payment_id.empty())
-    set_payment_id_to_tx(ftp.attachments, payment_id, is_hf4);
+    set_payment_id_to_tx(ftp.attachments, payment_id);
   // put encrypted payer info into the extra
   ftp.crypt_address = destination_addr;
 

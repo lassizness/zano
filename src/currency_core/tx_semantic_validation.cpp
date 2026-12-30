@@ -68,8 +68,6 @@ namespace currency
     }
 
     CHECK_AND_ASSERT_MES(tx.version == CURRENT_TRANSACTION_VERSION, false, "Unsupported transaction version");
-    // Temporary wire compatibility with the modern devnet. Not a rule selector.
-    CHECK_AND_ASSERT_MES(tx.hardfork_id == ZANO_HARDFORK_07, false, "Invalid compatibility marker");
     CHECK_AND_ASSERT_MES(validate_native_transaction_types(tx), false, "Transaction contains a disallowed type");
 
     if (!additional_inputs_types_validations(tx))

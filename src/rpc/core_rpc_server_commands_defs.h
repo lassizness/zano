@@ -288,14 +288,14 @@ namespace currency
       std::list<t_block_complete_entry> blocks;
       uint64_t    start_height;
       uint64_t    current_height;
-      uint64_t    current_hardfork;
+      uint64_t    protocol_version;
       std::string status;
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(blocks)                     DOC_DSCR("Bunch of blocks") DOC_EXMP_AUTO(1) DOC_END
         KV_SERIALIZE(start_height)               DOC_DSCR("Starting height of the resulting bunch of blocks.") DOC_EXMP(2000000) DOC_END
         KV_SERIALIZE(current_height)             DOC_DSCR("Current height of the blockchain.") DOC_EXMP(2555000) DOC_END
-        KV_SERIALIZE(current_hardfork)           DOC_DSCR("Current hardfork, used for wallet <-> version verification") DOC_EXMP(4) DOC_END
+        KV_SERIALIZE(protocol_version)           DOC_DSCR("CryptoPlatform wire protocol version") DOC_EXMP(1) DOC_END
         KV_SERIALIZE(status)                     DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
       END_KV_SERIALIZE_MAP()
     };
@@ -1092,6 +1092,7 @@ namespace currency
     struct response
     {
       std::string status;
+      uint64_t protocol_version;
       uint64_t height;
       std::string pos_difficulty;
       uint64_t pow_difficulty;
@@ -1144,6 +1145,7 @@ namespace currency
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(status)                     DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
         // Always calculated and provided fields
+        KV_SERIALIZE(protocol_version)            DOC_DSCR("CryptoPlatform wire protocol version") DOC_EXMP(1) DOC_END
         KV_SERIALIZE(height)                     DOC_DSCR("The current size of the blockchain, equal to the height of the top block plus one.") DOC_EXMP(2555000) DOC_END
         KV_SERIALIZE(pos_allowed)                DOC_DSCR("Boolean value indicating whether PoS mining is currently allowed based on network rules and state.") DOC_EXMP(true) DOC_END
         KV_SERIALIZE(pos_difficulty)             DOC_DSCR("Current difficulty for Proof of Stake mining.") DOC_EXMP("1848455949616658404658") DOC_END

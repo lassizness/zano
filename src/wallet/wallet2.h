@@ -804,8 +804,8 @@ namespace tools
     bool accept_ionic_swap_proposal(const std::string& raw_proposal, currency::transaction& result_tx);
     bool accept_ionic_swap_proposal(const wallet_public::ionic_swap_proposal& proposal, currency::transaction& result_tx);
 
-    void fill_ado_version_based_onhardfork(currency::asset_descriptor_operation& asset_reg_info);
-    void fill_adb_version_based_onhardfork(currency::asset_descriptor_base& asset_base);
+    void set_native_asset_operation_version(currency::asset_descriptor_operation& asset_reg_info);
+    void set_native_asset_descriptor_version(currency::asset_descriptor_base& asset_base);
 
     // Signing and auth
     bool sign_buffer(const std::string& buff, crypto::signature& sig);
@@ -813,7 +813,6 @@ namespace tools
     bool encrypt_buffer(const std::string& buff, std::string& res_buff);
     bool decrypt_buffer(const std::string& buff, std::string& res_buff);
     bool decrypt_buffer_legacy(const std::string& buff, std::string& res_buff); // don't use it, deprecated -- sowle
-    bool has_non_genesis_context() const;
     //performance inefficient call, suitable only for rare ocasions or super lazy developers
     bool proxy_to_daemon(const std::string& uri, const std::string& body, int& response_code, std::string& response_body);
     void set_concise_mode(bool enabled) { m_concise_mode = enabled; }
@@ -883,7 +882,7 @@ private:
     std::string get_alias_for_address(const std::string& addr);
     std::vector<std::string> get_aliases_for_address(const std::string& addr);
     bool is_connected_to_net();
-    bool is_transfer_okay_for_pos(const transfer_details& tr, bool is_zarcanum_hf, uint64_t& stake_unlock_time) const;
+    bool is_transfer_okay_for_pos(const transfer_details& tr, uint64_t& stake_unlock_time) const;
     bool scan_not_compliant_unconfirmed_txs();
     const currency::transaction& get_transaction_by_id(const crypto::hash& tx_hash);
     void rise_on_transfer2(const wallet_public::wallet_transfer_info& wti);
@@ -915,7 +914,6 @@ private:
     bool handle_cancel_proposal(wallet_public::wallet_transfer_info& wti, const bc_services::escrow_cancel_templates_body& ectb, const std::vector<currency::payload_items_v>& decrypted_attach);
     bool handle_expiration_list(uint64_t tx_expiration_ts_median);
     void handle_contract_expirations(uint64_t tx_expiration_ts_median);
-    uint64_t get_current_tx_version_and_hardfork_id(size_t& tx_hardfork_id);
     void change_contract_state(wallet_public::escrow_contract_details_basic& contract, uint32_t new_state, const crypto::hash& contract_id, const wallet_public::wallet_transfer_info& wti) const;
     void change_contract_state(wallet_public::escrow_contract_details_basic& contract, uint32_t new_state, const crypto::hash& contract_id, const std::string& reason = "internal intention") const;
     void load_votes_config();
@@ -1244,7 +1242,7 @@ namespace tools
       auto& tr = it->second;
 
       uint64_t stake_unlock_time = 0;
-      if (!is_transfer_okay_for_pos(tr, cxt.zarcanum, stake_unlock_time))
+      if (!is_transfer_okay_for_pos(tr, stake_unlock_time))
         continue;
 
       

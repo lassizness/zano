@@ -118,7 +118,6 @@ namespace tools
     , m_last_wallet_store_height(0)
     , m_allow_legacy_payment_id_size(false)
     , m_allow_legacy_decrypt(false)
-  {}
   //------------------------------------------------------------------------------------------------------------------------------
 //   std::shared_ptr<wallet2> wallet_rpc_server::get_wallet()
 //   {
@@ -651,7 +650,6 @@ namespace tools
   {
     WALLET_RPC_BEGIN_TRY_ENTRY();
 
-    bool hf6_active = w.get_wallet()->has_non_genesis_context();
 
     if (req.fee < w.get_wallet()->get_core_runtime_config().tx_pool_min_fee)
     {
@@ -691,7 +689,7 @@ namespace tools
       return true;
     };
     
-    bool r = currency::rpc_fill_destinations_helper(req.destinations, ctp.dsts, ctp.extra, hf6_active, er, legacy_tx_wide_payment_id, m_allow_legacy_payment_id_size,
+    bool r = currency::rpc_fill_destinations_helper(req.destinations, ctp.dsts, ctp.extra, er, legacy_tx_wide_payment_id, m_allow_legacy_payment_id_size,
       w.get_wallet()->get_account().get_public_address(), cb_get_address);
 
     if (!r)
@@ -713,7 +711,7 @@ namespace tools
           return false;
         }
       }
-      if (!currency::set_payment_id_to_tx(attachments, legacy_tx_wide_payment_id, w.get_wallet()->has_non_genesis_context()))
+      if (!currency::set_payment_id_to_tx(attachments, legacy_tx_wide_payment_id))
       {
         er.code = WALLET_RPC_ERROR_CODE_WRONG_PAYMENT_ID;
         er.message = std::string("legacy payment id ") + legacy_tx_wide_payment_id + " is invalid and can't be set";
@@ -721,7 +719,7 @@ namespace tools
       }
     }
 
-    if (!req.comment.empty() && (hf6_active || legacy_tx_wide_payment_id.empty()))
+    if (!req.comment.empty())
     {
       currency::tx_comment comment{};
       comment.comment = req.comment;

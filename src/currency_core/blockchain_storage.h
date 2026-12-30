@@ -257,7 +257,6 @@ namespace currency
     bool is_block_fit_for_strategy(const block& blk, const std::string& strategy) const;
     bool collect_all_outs_in_block(uint64_t input_amount, uint64_t height, std::vector<COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry>& outs) const;
     bool collect_all_outs_in_block(uint64_t input_amount, const block_extended_info& bei, std::vector<COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry>& outs) const;
-    size_t get_current_hardfork_id() const;
 
 
     bc_attachment_services_manager& get_attachment_services_manager(){ return m_services_mgr; }
@@ -379,8 +378,8 @@ namespace currency
     std::shared_ptr<const gateway_address_data> get_gateway_address_info(const gateway_address_id_type& address_id) const;
 
     // returns true as soon as the hardfork is active for the NEXT upcoming block (not for the top block in the blockchain storage)
-    bool has_non_genesis_context() const;
-    bool uses_ordinary_rules_at_height(uint64_t height) const;
+
+
     bool fill_tx_rpc_inputs(tx_rpc_extended_info& tei, const transaction& tx) const;
     bool fill_tx_rpc_details(tx_rpc_extended_info& tei, const transaction& tx, const transaction_chain_entry* ptce, const crypto::hash& h, uint64_t timestamp, bool is_short = false) const;
 
@@ -397,7 +396,7 @@ namespace currency
       uint64_t timestamp) const;
     bool build_stake_modifier(stake_modifier_type& sm, const alt_chain_type& alt_chain = alt_chain_type(), uint64_t split_height = 0, crypto::hash* p_last_block_hash = nullptr, uint64_t* p_last_pow_block_height = nullptr) const;
 
-    bool validate_pre_zarcanum_pos_coinbase_outs_unlock_time(const transaction& miner_tx, uint64_t staked_amount, uint64_t source_max_unlock_time)const;
+
     bool validate_pos_block(const block& b, const crypto::hash& id, bool for_altchain)const;
     bool validate_pos_block(const block& b, wide_difficulty_type basic_diff, const crypto::hash& id, bool for_altchain)const;
     bool validate_pos_block(const block& b,
@@ -410,8 +409,8 @@ namespace currency
       const alt_chain_type& alt_chain = alt_chain_type(),
       uint64_t split_height = 0)const;
     bool validate_ado_ownership(asset_op_verification_context& avc) const;
-    bool validate_asset_operation_hf4(asset_op_verification_context& avc) const;
-    bool validate_asset_operation_hf5(asset_op_verification_context& avc) const;
+
+    bool validate_native_asset_operation(asset_op_verification_context& avc) const;
     bool validate_asset_operation(asset_op_verification_context& avc, uint64_t height) const;
 
     void set_core_runtime_config(const core_runtime_config& pc) const;
@@ -825,8 +824,7 @@ namespace currency
   template<class visitor_t>
   bool blockchain_storage::scan_outputkeys_for_indexes(const transaction &validated_tx, const txin_v& verified_input, visitor_t& vis, uint64_t& max_related_block_height, scan_for_keys_context& scan_context) const
   {
-    bool hf4 = this->has_non_genesis_context();
-
+    bool hf4 = true;
     uint64_t amount = get_amount_from_variant(verified_input);
     const std::vector<txout_ref_v>& key_offsets = get_key_offsets_from_txin_v(verified_input);
 
@@ -944,7 +942,7 @@ namespace currency
       ++output_index;
     }
 
-    if (scan_context.check_hf4_coinage_rule && is_ordinary_block_height(this->get_current_blockchain_size()))
+    if (scan_context.check_hf4_coinage_rule)
     { 
       //with hard fork 4 make it network rule to have at least 10 confirmations
       

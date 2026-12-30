@@ -246,7 +246,6 @@ namespace currency
 
     if (!from_core)
     {
-      if (tx.version > TRANSACTION_VERSION_PRE_HF4)
       {
         TIME_MEASURE_START_PD(check_post_hf4_balance);
         r = check_tx_balance(tx, id);
@@ -986,7 +985,7 @@ namespace currency
       }
     }
 
-    if (txd.tx.version > TRANSACTION_VERSION_PRE_HF4 && m_blockchain.get_current_blockchain_size() < txd.max_used_block_height + CURRENCY_HF4_MANDATORY_MIN_COINAGE) // coinage rule since HF4, s.a. scan_outputkeys_for_indexes()
+    if (m_blockchain.get_current_blockchain_size() < txd.max_used_block_height + CURRENCY_HF4_MANDATORY_MIN_COINAGE) // coinage rule since HF4, s.a. scan_outputkeys_for_indexes()
       return false;
 
     //if we here, transaction seems valid, but, anyway, check for key_images collisions with blockchain, just to be sure
@@ -1144,9 +1143,8 @@ namespace currency
     uint64_t best_money;
 
     size_t blob_reserved_size = CURRENCY_COINBASE_BLOB_RESERVED_SIZE;
-    if (m_blockchain.has_non_genesis_context())
     {
-      blob_reserved_size = CURRENCY_COINBASE_BLOB_RESERVED_SIZE_HF6;
+      blob_reserved_size = CURRENCY_NATIVE_COINBASE_BLOB_RESERVED_SIZE;
     }
 
     if (!get_block_reward(pos, median_size, blob_reserved_size, already_generated_coins, best_money, height)) {

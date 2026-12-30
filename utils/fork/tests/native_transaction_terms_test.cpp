@@ -1,6 +1,7 @@
 // Standalone regression test for the fixed transaction type rules.
 // Build with the native protocol branch's usual core headers and libraries.
 #include "../../../src/currency_core/native_transaction_terms.h"
+#include "../../../src/currency_core/currency_format_utils_transactions.h"
 
 using namespace currency;
 using namespace currency::native_transaction_terms;
@@ -54,5 +55,21 @@ int main()
   modern_pos.vout.emplace_back(tx_out_zarcanum{});
   modern_pos.signatures.emplace_back(zarcanum_sig{});
   if (!validate_native_transaction_types(modern_pos)) return 7;
+  // This is a wire-format test, not a balance-proof test.
+  blobdata encoded;
+  if (!tx_to_blob(tx, encoded) || encoded.empty() || static_cast<unsigned char>(encoded.front()) != 1) return 8;
+  transaction decoded{};
+  if (!parse_and_validate_tx_from_blob(encoded, decoded) ||
+      decoded.version != 1 || tx_to_blob(decoded) != encoded) return 9;
+  for (unsigned char version : {0, 2, 3, 4, 7})
+  {
+    auto wrong = encoded;
+    wrong.front() = static_cast<char>(version);
+    if (parse_and_validate_tx_from_blob(wrong, decoded)) return 10;
+  }
+  block blk{};
+  blk.miner_tx = tx;
+  if (blk.major_version != 1 || blk.minor_version != 0 ||
+      tx_out_zarcanum{}.version != 1) return 11;
   return 0;
 }

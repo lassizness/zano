@@ -9,7 +9,7 @@ import pathlib
 import re
 import sys
 
-NETWORK = "crypto-platform-devnet-modern-v1"
+NETWORK = "crypto-platform-devnet-native-v1"
 TOTAL = "10000000000000000000"
 COIN = "1000000000000"
 BANNER = "CANDIDATE ONLY - NOT A VALIDATED MAINNET GENESIS"
@@ -53,12 +53,12 @@ def load_report(path):
             raise ValueError("invalid " + name)
         fields[name] = value
     blob = fields["tx_blob_hex"].lower()
-    if not blob or len(blob) % 2 or not re.fullmatch(r"[a-f0-9]+", blob):
+    if not blob.startswith("01") or len(blob) % 2 or not re.fullmatch(r"[a-f0-9]+", blob):
         raise ValueError("invalid transaction blob")
     if not re.fullmatch(r"[1-9][0-9]{0,3}", fields["output_count"]):
         raise ValueError("invalid output count")
     count = int(fields["output_count"])
-    if count > 2000 or len(lines[i+1:]) != count:
+    if not 2 <= count <= 32 or len(lines[i+1:]) != count:
         raise ValueError("inconsistent output count")
     hashes, offsets = set(), set()
     for line in lines[i+1:]:

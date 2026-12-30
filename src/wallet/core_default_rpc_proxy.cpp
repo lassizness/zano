@@ -53,7 +53,7 @@ namespace tools
     {
       rsp.current_height = res.current_height;
       rsp.start_height = res.start_height;
-      rsp.current_hardfork = res.current_hardfork;
+      rsp.protocol_version = res.protocol_version;
       r = unserialize_block_complete_entry(res, rsp);
     }
     return r;

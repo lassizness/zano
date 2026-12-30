@@ -12,177 +12,13 @@
 
 namespace currency
 {
-  bool generate_tx_balance_proof_hf4(const transaction &tx, const crypto::hash& tx_id, const tx_generation_context& ogc, uint64_t block_reward_for_miner_tx, currency::zc_balance_proof& proof)
-  {
-    CHECK_AND_ASSERT_MES(tx.version > TRANSACTION_VERSION_PRE_HF4, false, "unsupported tx.version: " << tx.version);
-    CHECK_AND_ASSERT_MES(count_type_in_variant_container<zc_balance_proof>(tx.proofs) == 0, false, "zc_balance_proof is already present");
-    bool r = false;
 
-    uint64_t bare_inputs_sum = block_reward_for_miner_tx;
-    size_t zc_inputs_count = 0;
-    for(auto& vin : tx.vin)
-    {
-      VARIANT_SWITCH_BEGIN(vin);
-      VARIANT_CASE_CONST(txin_to_key, tk)
-        bare_inputs_sum += tk.amount;
-      VARIANT_CASE_CONST(txin_multisig, ms);
-        //bare_inputs_sum += ms.amount;
-        CHECK_AND_ASSERT_MES(false, false, "unexpected txin_multisig input"); // TODO @#@# check support for multisig inputs
-      VARIANT_CASE_CONST(txin_zc_input, foo);
-        ++zc_inputs_count;
-      VARIANT_SWITCH_END();
-    }
-
-    uint64_t fee = 0;
-    CHECK_AND_ASSERT_MES(get_tx_fee(tx, fee), false, "unable to get tx fee");
-
-    if (zc_inputs_count == 0)
-    {
-      // no ZC inputs => all inputs are bare inputs; all outputs have explicit asset_id = native_coin_asset_id; in main balance equation we only need to cancel out G-component
-      CHECK_AND_ASSERT_MES(count_type_in_variant_container<ZC_sig>(tx.signatures) == 0, false, "ZC_sig is unexpected");
-      CHECK_AND_ASSERT_MES(ogc.asset_id_blinding_mask_x_amount_sum.is_zero(), false, "it's expected that all asset ids for this tx are obvious and thus explicit"); // because this tx has no ZC inputs => all outs clearly have native asset id
-      CHECK_AND_ASSERT_MES(ogc.ao_amount_blinding_mask.is_zero(), false, "asset emmission is not allowed for txs without ZC inputs");
-
-      // (sum(bare inputs' amounts) - fee) * H - sum(outputs' commitments) = lin(G)
-
-      crypto::point_t commitment_to_zero = (crypto::scalar_t(bare_inputs_sum) - crypto::scalar_t(fee)) * currency::native_coin_asset_id_pt - ogc.amount_commitments_sum;
-      crypto::scalar_t secret_x = -ogc.amount_blinding_masks_sum;
-#ifndef NDEBUG
-      CHECK_AND_ASSERT_MES(commitment_to_zero == secret_x * crypto::c_point_G, false, "internal error: commitment_to_zero is malformed (G)");
-#endif
-      r = crypto::generate_double_schnorr_sig<crypto::gt_G, crypto::gt_G>(tx_id, commitment_to_zero, secret_x, ogc.tx_pub_key_p, ogc.tx_key.sec, proof.dss);
-      CHECK_AND_ASSERT_MES(r, false, "generate_double_schnorr_sig (G, G) failed");
-    }
-    else // i.e. zc_inputs_count != 0
-    {
-      // there're ZC inputs => in main balance equation we only need to cancel out X-component, because G-component cancelled out by choosing blinding mask for the last pseudo out amount commitment
-
-      // (sum(bare inputs' amounts) - fee) * H + sum(pseudo out amount commitments) + asset_op_commitment - sum(outputs' commitments) = lin(X)
-
-      crypto::point_t commitment_to_zero = (crypto::scalar_t(bare_inputs_sum) - crypto::scalar_t(fee)) * currency::native_coin_asset_id_pt + ogc.pseudo_out_amount_commitments_sum + (ogc.ao_commitment_in_outputs ? -ogc.ao_amount_commitment : ogc.ao_amount_commitment) - ogc.amount_commitments_sum;
-      crypto::scalar_t secret_x = ogc.real_in_asset_id_blinding_mask_x_amount_sum - ogc.asset_id_blinding_mask_x_amount_sum;
-
-      DBG_VAL_PRINT(bare_inputs_sum);
-      DBG_VAL_PRINT(fee);
-      DBG_VAL_PRINT(ogc.pseudo_out_amount_commitments_sum);
-      DBG_VAL_PRINT((int)ogc.ao_commitment_in_outputs);
-      DBG_VAL_PRINT(ogc.ao_amount_commitment);
-      DBG_VAL_PRINT(ogc.amount_commitments_sum);
-      DBG_VAL_PRINT(ogc.real_in_asset_id_blinding_mask_x_amount_sum);
-      DBG_VAL_PRINT(ogc.asset_id_blinding_mask_x_amount_sum);
-      DBG_VAL_PRINT(commitment_to_zero);
-      DBG_VAL_PRINT(secret_x);
-
-#ifndef NDEBUG
-      bool commitment_to_zero_is_sane = commitment_to_zero == secret_x * crypto::c_point_X;
-      CHECK_AND_ASSERT_MES(commitment_to_zero_is_sane, false, "internal error: commitment_to_zero is malformed (X)");
-#endif
-      r = crypto::generate_double_schnorr_sig<crypto::gt_X, crypto::gt_G>(tx_id, commitment_to_zero, secret_x, ogc.tx_pub_key_p, ogc.tx_key.sec, proof.dss);
-      CHECK_AND_ASSERT_MES(r, false, "generate_double_schnorr_sig (X, G) failed");
-    }
-
-    return true;
-  }
   //------------------------------------------------------------------
-  bool verify_balance_proof_hf4(const transaction& tx, const crypto::hash& tx_id, uint64_t additional_inputs_amount_and_fees_for_mining_tx /* = 0 */)
-  {
-    CHECK_AND_ASSERT_MES(tx.version >= TRANSACTION_VERSION_POST_HF4, false, "unexpected tx version: " << tx.version);
 
-    zc_balance_proof balance_proof = AUTO_VAL_INIT(balance_proof);
-    bool r = get_type_in_variant_container<zc_balance_proof>(tx.proofs, balance_proof);
-    CHECK_AND_ASSERT_MES(r, false, "zc_balance_proof is missing in tx proofs");
-
-    crypto::public_key tx_pub_key = get_tx_pub_key_from_extra(tx);
-
-    size_t zc_inputs_count = 0;
-    uint64_t bare_inputs_sum = additional_inputs_amount_and_fees_for_mining_tx;
-    for(auto& vin : tx.vin)
-    {
-      VARIANT_SWITCH_BEGIN(vin);
-      VARIANT_CASE_CONST(txin_to_key, tk)
-        bare_inputs_sum += tk.amount;
-      VARIANT_CASE_CONST(txin_multisig, ms);
-        bare_inputs_sum += ms.amount;
-      VARIANT_CASE_CONST(txin_zc_input, foo);
-        ++zc_inputs_count;
-      VARIANT_SWITCH_END();
-    }
-
-    crypto::point_t outs_commitments_sum = crypto::c_point_0; // TODO: consider adding additional commitments / spends / burns here
-    for(auto& vout : tx.vout)
-    {
-      CHECK_AND_ASSERT_MES(vout.type() == typeid(tx_out_zarcanum), false, "unexpected type in outs: " << vout.type().name());
-      const tx_out_zarcanum& ozc = boost::get<tx_out_zarcanum>(vout);
-      outs_commitments_sum += crypto::point_t(ozc.amount_commitment); // amount_commitment premultiplied by 1/8
-    }
-
-    uint64_t fee = 0;
-    CHECK_AND_ASSERT_MES(get_tx_fee(tx, fee) || additional_inputs_amount_and_fees_for_mining_tx > 0, false, "unable to get fee for a non-mining tx");
-
-    CHECK_AND_ASSERT_MES(additional_inputs_amount_and_fees_for_mining_tx == 0 || fee == 0, false, "invalid tx: fee = " << print_money_brief(fee) <<
-      ", additional inputs + fees = " << print_money_brief(additional_inputs_amount_and_fees_for_mining_tx));
-
-    crypto::point_t sum_of_pseudo_out_amount_commitments = crypto::c_point_0;
-    // take into account generated/burnt assets
-    asset_descriptor_operation ado = AUTO_VAL_INIT(ado);
-    if (get_type_in_variant_container(tx.extra, ado))
-    {
-      if (ado.operation_type == ASSET_DESCRIPTOR_OPERATION_REGISTER || ado.operation_type == ASSET_DESCRIPTOR_OPERATION_EMIT)
-      {
-        CHECK_AND_ASSERT_MES(ado.opt_amount_commitment.has_value(), false, "opt_amount_commitment is missing");
-        // amount_commitment supposed to be validated earlier in validate_asset_operation_amount_commitment()
-        sum_of_pseudo_out_amount_commitments += crypto::point_t(ado.opt_amount_commitment.get()); // *1/8
-      }
-      else if (ado.operation_type == ASSET_DESCRIPTOR_OPERATION_PUBLIC_BURN)
-      {
-        CHECK_AND_ASSERT_MES(ado.opt_amount_commitment.has_value(), false, "opt_amount_commitment is missing");
-        outs_commitments_sum += crypto::point_t(ado.opt_amount_commitment.get()); // *1/8
-      }
-    }
-    size_t zc_sigs_count = 0;
-    for(auto& sig_v : tx.signatures)
-    {
-      VARIANT_SWITCH_BEGIN(sig_v);
-      VARIANT_CASE_CONST(ZC_sig, zc_sig);
-        sum_of_pseudo_out_amount_commitments += crypto::point_t(zc_sig.pseudo_out_amount_commitment); // *1/8
-        ++zc_sigs_count;
-      VARIANT_CASE_CONST(zarcanum_sig, sig);
-        sum_of_pseudo_out_amount_commitments += crypto::point_t(sig.pseudo_out_amount_commitment); // *1/8
-        ++zc_sigs_count;
-      VARIANT_SWITCH_END();
-    }
-
-    outs_commitments_sum.modify_mul8();
-    sum_of_pseudo_out_amount_commitments.modify_mul8();
-
-    // (sum(bare inputs' amounts) - fee) * H + sum(pseudo outs commitments for ZC inputs) - sum(outputs' commitments) = lin(X)  OR  = lin(G)
-    crypto::point_t commitment_to_zero = (crypto::scalar_t(bare_inputs_sum) - crypto::scalar_t(fee)) * currency::native_coin_asset_id_pt + sum_of_pseudo_out_amount_commitments - outs_commitments_sum;
-
-    DBG_VAL_PRINT(tx_id);
-    DBG_VAL_PRINT(tx_pub_key);
-    DBG_VAL_PRINT(bare_inputs_sum);
-    DBG_VAL_PRINT(fee);
-    DBG_VAL_PRINT(sum_of_pseudo_out_amount_commitments);
-    DBG_VAL_PRINT(outs_commitments_sum);
-    DBG_VAL_PRINT(commitment_to_zero);
-
-    CHECK_AND_ASSERT_MES(zc_inputs_count == zc_sigs_count, false, "zc inputs count (" << zc_inputs_count << ") and zc sigs count (" << zc_sigs_count << ") missmatch");
-    if (zc_inputs_count > 0)
-    {
-      r = crypto::verify_double_schnorr_sig<crypto::gt_X, crypto::gt_G>(tx_id, commitment_to_zero, tx_pub_key, balance_proof.dss);
-      CHECK_AND_ASSERT_MES(r, false, "verify_double_schnorr_sig (X, G) is invalid");
-    }
-    else
-    {
-      r = crypto::verify_double_schnorr_sig<crypto::gt_G, crypto::gt_G>(tx_id, commitment_to_zero, tx_pub_key, balance_proof.dss);
-      CHECK_AND_ASSERT_MES(r, false, "verify_double_schnorr_sig (G, G) is invalid");
-    }
-    return true;
-  }
   //------------------------------------------------------------------
-  bool generate_tx_balance_proof_hf6(const crypto::hash& tx_id, const tx_generation_context& ogc, uint64_t block_reward_for_miner_tx, transaction& tx)
+  bool generate_tx_balance_proof_native(const crypto::hash& tx_id, const tx_generation_context& ogc, uint64_t block_reward_for_miner_tx, transaction& tx)
   {
-    CHECK_AND_ASSERT_MES(tx.version >= TRANSACTION_VERSION_POST_HF6, false, "unsupported tx.version: " << tx.version);
+    CHECK_AND_ASSERT_MES(tx.version == CURRENT_TRANSACTION_VERSION, false, "unsupported tx.version: " << tx.version);
     CHECK_AND_ASSERT_MES(count_type_in_variant_container<zc_balance_proof>(tx.proofs) == 0, false, "zc_balance_proof is already present");
     CHECK_AND_ASSERT_MES(count_type_in_variant_container<zc_gw_balance_proof>(tx.proofs) == 0, false, "zc_gw_balance_proof is already present");
     bool r = false;
@@ -345,11 +181,11 @@ namespace currency
     return true;
   }
   //------------------------------------------------------------------
-  bool verify_balance_proof_hf6(const transaction& tx, const crypto::hash& tx_id, uint64_t additional_inputs_amount_and_fees_for_mining_tx /* = 0 */) noexcept
+  bool verify_balance_proof_native(const transaction& tx, const crypto::hash& tx_id, uint64_t additional_inputs_amount_and_fees_for_mining_tx /* = 0 */) noexcept
   {
     TRY_ENTRY()
     bool r = false;
-    CHECK_AND_ASSERT_MES(tx.version >= TRANSACTION_VERSION_POST_HF6, false, "unexpected tx version: " << tx.version);
+    CHECK_AND_ASSERT_MES(tx.version == CURRENT_TRANSACTION_VERSION, false, "unexpected tx version: " << tx.version);
 
     size_t zc_inputs_count = 0;
     size_t confidential_inputs_count = 0;
@@ -718,25 +554,15 @@ namespace currency
   bool get_transaction_hash(const transaction& t, crypto::hash& res, uint64_t& blob_size)
   {
     blob_size = 0;
-    bool r = get_object_hash(static_cast<const transaction_prefix&>(t), res, blob_size);
-    if (t.hardfork_id < ZANO_HARDFORK_06)
-    {
-      blob_size = get_object_blobsize_legacy(t, blob_size);
-    }
-    else
-    {
-      blob_size = get_object_blobsize(t);
-    }
-    return r;
+    if (!get_object_hash(static_cast<const transaction_prefix&>(t), res, blob_size)) return false;
+    blobdata blob;
+    if (!tx_to_blob(t, blob)) return false;
+    blob_size = blob.size();
+    return true;
   }
   //---------------------------------------------------------------
   size_t get_object_blobsize(const transaction& t)
   {
-    if (t.hardfork_id < ZANO_HARDFORK_06)
-    {
-      size_t tx_blob_size = get_object_blobsize(static_cast<const transaction_prefix&>(t));
-      return get_object_blobsize_legacy(t, tx_blob_size);
-    }
     blobdata b = t_serializable_object_to_blob(t);
     return b.size();
   }
@@ -757,74 +583,9 @@ namespace currency
     return total;
   }
   //---------------------------------------------------------------
-  inline size_t get_input_expected_signature_size_local(const txin_v& tx_in, bool last_input_in_separately_signed_tx)
-  {
-    struct txin_signature_size_visitor : public boost::static_visitor<size_t>
-    {
-      txin_signature_size_visitor(size_t add) : a(add) {}
-      size_t a;
-      size_t operator()(const txin_gen& /*txin*/) const   { return 0; }
-      size_t operator()(const txin_to_key& txin) const    { return tools::get_varint_packed_size(txin.key_offsets.size() + a) + sizeof(crypto::signature) * (txin.key_offsets.size() + a); }
-      size_t operator()(const txin_multisig& txin) const  { return tools::get_varint_packed_size(txin.sigs_count + a) + sizeof(crypto::signature) * (txin.sigs_count + a); }
-      size_t operator()(const txin_gateway& txin) const   { return 68; }
-      size_t operator()(const txin_zc_input& txin) const  { return 96 + tools::get_varint_packed_size(txin.key_offsets.size()) + txin.key_offsets.size() * 32; }
-    };
 
-    return boost::apply_visitor(txin_signature_size_visitor(last_input_in_separately_signed_tx ? 1 : 0), tx_in);
-  }
   //---------------------------------------------------------------
-  size_t get_object_blobsize_legacy(const transaction& t, uint64_t prefix_blob_size)
-  {
-    CHECK_AND_ASSERT_THROW_MES(t.hardfork_id < ZANO_HARDFORK_06, "get_object_blobsize_legacy is not expected to be called for HF6+ txs");
 
-
-    size_t tx_blob_size = prefix_blob_size;
-
-    if (is_coinbase(t))
-    {
-      if (is_pos_miner_tx(t) && t.version > TRANSACTION_VERSION_PRE_HF4)
-      {
-        // Zarcanum
-        return tx_blob_size;
-      }
-      return tx_blob_size;
-    }
-
-    // for purged tx, with empty signatures and attachments, this function should return the blob size
-    // which the tx would have if the signatures and attachments were correctly filled with actual data
-
-    // 1. signatures
-    bool separately_signed_tx = get_tx_flags(t) & TX_FLAG_SIGNATURE_MODE_SEPARATE;
-
-    tx_blob_size += tools::get_varint_packed_size(t.vin.size()); // size of transaction::signatures (equals to total inputs count)
-    if (t.version > TRANSACTION_VERSION_PRE_HF4)
-      tx_blob_size += t.vin.size(); // for HF4 txs 'signatures' is a verctor of variants, so it's +1 byte per signature (assuming sigs count equals to inputs count) 
-
-    for (size_t i = 0; i != t.vin.size(); i++)
-    {
-      size_t sig_size = get_input_expected_signature_size_local(t.vin[i], separately_signed_tx && i == t.vin.size() - 1);
-      tx_blob_size += sig_size;
-    }
-
-    // 2. attachments (try to find extra_attachment_info in tx prefix and count it in if succeed)
-    extra_attachment_info eai = AUTO_VAL_INIT(eai);
-    bool got_eai = false;
-    if (separately_signed_tx && !t.vin.empty())
-    {
-      // for separately-signed tx, try to obtain extra_attachment_info from the last input's etc_details
-      const std::vector<txin_etc_details_v>* p_etc_details = get_input_etc_details(t.vin.back());
-      got_eai = p_etc_details != nullptr && get_type_in_variant_container(*p_etc_details, eai);
-    }
-    if (!got_eai)
-      got_eai = get_type_in_variant_container(t.extra, eai); // then from the extra
-
-    if (got_eai)
-      tx_blob_size += eai.sz; // sz is a size of whole serialized attachment blob, including attachments vector size
-    else
-      tx_blob_size += tools::get_varint_packed_size(static_cast<size_t>(0)); // no extra_attachment_info found - just add zero vector's size, 'cause it's serialized anyway
-
-    return tx_blob_size;
-  }
   //---------------------------------------------------------------
   blobdata tx_to_blob(const transaction& tx)
   {
@@ -871,7 +632,7 @@ namespace currency
   //---------------------------------------------------------------
   bool is_asset_emitting_transaction(const transaction& tx, asset_descriptor_operation* p_ado /* = nullptr */)
   {
-    if (tx.version <= TRANSACTION_VERSION_PRE_HF4)
+    if (tx.version != CURRENT_TRANSACTION_VERSION)
       return false;
 
     asset_descriptor_operation local_ado{};
@@ -948,7 +709,7 @@ namespace currency
   //---------------------------------------------------------------
   bool validate_tx_details_against_tx_generation_context(const transaction& tx, const tx_generation_context& tgc)
   {
-    CHECK_AND_ASSERT_MES(tx.version >= TRANSACTION_VERSION_POST_HF4, false, "validate_tx_details_against_tx_generation_context should never be called for pre-HF4 txs");
+    CHECK_AND_ASSERT_MES(tx.version == CURRENT_TRANSACTION_VERSION, false, "validate_tx_details_against_tx_generation_context should never be called for pre-HF4 txs");
 
     //
     // outputs

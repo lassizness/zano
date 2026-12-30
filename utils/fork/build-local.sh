@@ -6,7 +6,7 @@ root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 devnet="${FORK_DEVNET:-0}"
 report="${FORK_DEVNET_GENESIS_REPORT:-}"
 if [[ "$devnet" == 1 ]]; then
-  build_dir="${BUILD_DIR:-$root/build/fork-devnet-modern}"
+  build_dir="${BUILD_DIR:-$root/build/fork-devnet-native}"
 else
   build_dir="${BUILD_DIR:-$root/build/fork-local}"
 fi

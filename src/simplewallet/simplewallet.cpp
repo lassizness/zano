@@ -1880,8 +1880,6 @@ bool simple_wallet::transfer_impl(const std::vector<std::string> &args_, uint64_
   CONFIRM_WITH_PASSWORD();
   SIMPLE_WALLET_BEGIN_TRY_ENTRY();
 
-  const bool hf4_active = m_wallet->has_non_genesis_context();
-  const bool hf6_active = m_wallet->has_non_genesis_context();
 
   if (!try_connect_to_daemon())
     return true;
@@ -1994,7 +1992,6 @@ bool simple_wallet::transfer_impl(const std::vector<std::string> &args_, uint64_
     //
     // payment id processing logic (must be consistent with rpc_fill_destinations_helper(), consider code reuse -- sowle)
     //
-    if (hf6_active)
     {
       if (embedded_payment_id.size() != 0)
       {
@@ -2025,37 +2022,13 @@ bool simple_wallet::transfer_impl(const std::vector<std::string> &args_, uint64_
         }
       }
     }
-    else
-    {
-      // before HF6
-      if (embedded_payment_id.size() != 0)
-      {
-        if (!legacy_prefix && embedded_payment_id.size() > CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE)
-        {
-          fail_msg_writer() << "payment_id embedded into integrated address " << arg_address << " is too long, maximum is " << epee::string_tools::num_to_string_fast(CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE) << " bytes";
-          return true;
-        }
-
-        if (!legacy_tx_wide_payment_id.empty())
-        {
-          fail_msg_writer() << "embedded payment id: " << epee::string_tools::buff_to_hex_nodelimer(embedded_payment_id) << " conflicts with previously set payment id: " << epee::string_tools::buff_to_hex_nodelimer(legacy_tx_wide_payment_id);
-          return true;
-        }
-        if (i != 0)
-        {
-          fail_msg_writer() << "embedded payment id: " << epee::string_tools::buff_to_hex_nodelimer(embedded_payment_id) << " currently can only be set for the first destination (and so you can use integrated address only for the first destination)";
-          return true;
-        }
-        legacy_tx_wide_payment_id = embedded_payment_id;
-      }
-    }
 
     dsts.push_back(de);
   }
 
 
   std::vector<currency::attachment_v> attachments;
-  if (!legacy_tx_wide_payment_id.empty() && !set_payment_id_to_tx(attachments, legacy_tx_wide_payment_id, hf4_active))
+  if (!legacy_tx_wide_payment_id.empty() && !set_payment_id_to_tx(attachments, legacy_tx_wide_payment_id))
   {
     fail_msg_writer() << "tx-wide payment id could not be set: \"" << legacy_tx_wide_payment_id << "\"";
     return true;

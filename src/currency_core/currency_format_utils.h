@@ -155,8 +155,7 @@ namespace currency
     std::vector<currency::tx_destination_entry> prepared_destinations;
     uint64_t expiration_time;
     crypto::public_key spend_pub_key;  // only for validations
-    uint64_t tx_version;
-    size_t tx_hardfork_id = 0;
+    uint64_t tx_version = CURRENT_TRANSACTION_VERSION;
     uint64_t mode_separate_fee = 0;
     
     epee::misc_utils::events_dispatcher* pevents_dispatcher = nullptr;
@@ -181,7 +180,6 @@ namespace currency
       FIELD(expiration_time)
       FIELD(spend_pub_key)
       FIELD(tx_version)
-      FIELD(tx_hardfork_id)
       FIELD(mode_separate_fee)
       if (flags & TX_FLAG_SIGNATURE_MODE_SEPARATE)
       {
@@ -272,7 +270,6 @@ namespace currency
   bool verify_asset_surjection_proof(const transaction& tx, const crypto::hash& tx_id) noexcept;
   bool generate_tx_balance_proof(const crypto::hash& tx_id, const tx_generation_context& ogc, uint64_t block_reward_for_miner_tx, transaction& tx_to_add_proof_to);
   bool generate_zc_outs_range_proof(const crypto::hash& context_hash, const tx_generation_context& outs_gen_context, transaction& tx_to_add_proof_to);
-  bool check_tx_bare_balance(const transaction& tx, uint64_t additional_inputs_amount_and_fees_for_mining_tx = 0);
   bool check_tx_balance(const transaction& tx, const crypto::hash& tx_id, uint64_t additional_inputs_amount_and_fees_for_mining_tx = 0);
   bool validate_asset_operation_amount_commitment(asset_op_verification_context& context);
   
@@ -295,7 +292,6 @@ namespace currency
                                                              uint64_t& block_reward_without_fee,
                                                              uint64_t& block_reward,
                                                              uint64_t tx_version,
-                                                             size_t tx_hadrfork_id,
                                                              const blobdata& extra_nonce            = blobdata(), 
                                                              size_t max_outs                        = CURRENCY_MINER_TX_MAX_OUTS, 
                                                              bool pos                               = false,
@@ -319,7 +315,6 @@ namespace currency
     const std::vector<attachment_v>& attachments,
     transaction& tx, 
     uint64_t tx_version,
-    size_t tx_hardfork_id,
     uint64_t unlock_time, 
     uint8_t tx_outs_attr = CURRENCY_TO_KEY_OUT_RELAXED, 
     bool shuffle = true);
@@ -331,7 +326,6 @@ namespace currency
     const std::vector<attachment_v>& attachments,
     transaction& tx, 
     uint64_t tx_version,
-    size_t tx_hardfork_id,
     crypto::secret_key& one_time_secret_key,
     uint64_t unlock_time,
     uint8_t tx_outs_attr = CURRENCY_TO_KEY_OUT_RELAXED, 
@@ -345,7 +339,6 @@ namespace currency
     const std::vector<attachment_v>& attachments,
     transaction& tx,
     uint64_t tx_version,
-    size_t tx_hardfork_id,
     crypto::secret_key& one_time_secret_key,
     uint64_t unlock_time,
     const account_public_address& crypt_account,
@@ -354,8 +347,6 @@ namespace currency
     bool shuffle = true,
     uint64_t flags = 0);
 
-  uint64_t get_tx_version_and_hardfork_id(uint64_t tx_expected_block_height, size_t& tx_hardfork_id); // returns tx version and tx hardfork id based on the height of the block where the transaction is expected to be
-  uint64_t get_tx_version(uint64_t tx_expected_block_height); // returns tx version based on the height of the block where the transaction is expected to be
   bool construct_tx(const account_keys& sender_account_keys,  const finalize_tx_param& param, finalized_tx& result);
   bool get_or_calculate_asset_id(const asset_descriptor_operation& ado, crypto::point_t* p_result_point, crypto::public_key* p_result_pub_key);
   const asset_descriptor_base& get_native_coin_asset_descriptor();
@@ -452,7 +443,7 @@ namespace currency
 
   bool addendum_to_hexstr(const std::vector<crypto::hash>& add, std::string& hex_buff);
   bool hexstr_to_addendum(const std::string& hex_buff, std::vector<crypto::hash>& add);
-  bool set_payment_id_to_tx(std::vector<attachment_v>& att, const std::string& payment_id, bool is_in_hardfork4 = false);
+  bool set_payment_id_to_tx(std::vector<attachment_v>& att, const std::string& payment_id);
   bool add_padding_to_tx(transaction& tx, size_t count);
   bool is_service_tx(const transaction& tx);
   bool does_tx_have_only_mixin_inputs(const transaction& tx);
@@ -483,8 +474,8 @@ namespace currency
   uint64_t round_timestamp_to_brain_date_quantum(uint64_t timestamp);
   bool parse_vote(const std::string& buff, std::list<std::pair<std::string, bool>>& votes);
   void prepare_wti_decrypted_attachments(tools::wallet_public::wallet_transfer_info& wti, const std::vector<currency::payload_items_v>& decrypted_att);
-  bool validate_ado_update_allowed(const asset_descriptor_base& a, const asset_descriptor_base& b, bool hf6_active = false);
-  bool validate_ado_initial(const asset_descriptor_base& a, bool hf6_active = false);
+  bool validate_ado_update_allowed(const asset_descriptor_base& a, const asset_descriptor_base& b);
+  bool validate_ado_initial(const asset_descriptor_base& a);
   bool gateway_prepare_wti(const currency::gateway_address_id_type& gw_id, const crypto::hash& tx_id, const crypto::secret_key& decrypt_key, tools::wallet_public::wallet_transfer_info& wti, const transaction_chain_entry& tx_chain_entry);
   bool gateway_prepare_wti_public(const currency::gateway_address_id_type& gw_id, const crypto::hash& tx_id, tools::wallet_public::wallet_transfer_info& wti, const transaction_chain_entry& tx_chain_entry, bool& out_decrypt_as_income, bool& out_found);
   bool gateway_decrypt_wti(const crypto::secret_key& view_secret_key, const currency::gateway_address_id_type& gw_id, tools::wallet_public::wallet_transfer_info& wti);
@@ -940,44 +931,22 @@ namespace currency
   template <typename container_t>
   void create_and_add_tx_payer_to_container_from_address(container_t& container, const account_public_address& addr, uint64_t top_block_height, const core_runtime_config& crc)
   {
-    if (is_ordinary_block_height(top_block_height))
     {
       // after hardfork 2
       //tx_payer result = AUTO_VAL_INIT(result);
       //result.acc_addr = addr;
       //container.push_back(result);
     }
-    else
-    {
-      // before hardfork 2 -- add only if addr is not auditable
-      if (!addr.is_auditable())
-      {
-        tx_payer_old result = AUTO_VAL_INIT(result);
-        result.acc_addr = addr.to_old();
-        container.push_back(result);
-      }
-    }
   }
   //---------------------------------------------------------------
   template <typename container_t>
   void create_and_add_tx_receiver_to_container_from_address(container_t& container, const account_public_address& addr, uint64_t top_block_height, const core_runtime_config& crc)
   {
-    if (is_ordinary_block_height(top_block_height))
     {
       // after hardfork 2
       //tx_receiver result = AUTO_VAL_INIT(result);
       //result.acc_addr = addr;
       //container.push_back(result);
-    }
-    else
-    {
-      // before hardfork 2 -- add only if addr is not auditable
-      if (!addr.is_auditable())
-      {
-        tx_receiver_old result = AUTO_VAL_INIT(result);
-        result.acc_addr = addr.to_old();
-        container.push_back(result);
-      }
     }
   }
   /*
@@ -1011,7 +980,7 @@ namespace currency
     const difficulties& b_diff
   );
 
-  boost::multiprecision::uint1024_t get_a_to_b_relative_cumulative_difficulty_hf6(const wide_difficulty_type& difficulty_pos_at_split_point,
+  boost::multiprecision::uint1024_t get_a_to_b_relative_cumulative_difficulty_native(const wide_difficulty_type& difficulty_pos_at_split_point,
     const wide_difficulty_type& difficulty_pow_at_split_point,
     const difficulties& a_diff,
     const difficulties& b_diff

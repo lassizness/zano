@@ -1,6 +1,6 @@
 # Локальная сборка fork и подготовка genesis
 
-Рабочая ветка разработки. **Не запускать как mainnet.** По умолчанию baseline сохраняет параметры Zano. Для нового независимого экспериментального genesis используйте только режим `FORK_DEVNET=1`.
+Рабочая ветка разработки. **Не запускать как mainnet.** Ветка поддерживает только изолированную сборку FORK_DEVNET. Для нового независимого экспериментального genesis используйте только режим `FORK_DEVNET=1`.
 
 ## Сборка без GitHub Actions
 
@@ -61,18 +61,18 @@ build/fork-local/src/connectivity_tool \
 
 ## Этап 2: отдельная локальная devnet (не mainnet)
 
-**Современный профиль** `crypto-platform-devnet-modern-v1`: все реализованные правила HF1–HF7 действуют с блока 1; индекс 0 — специальный legacy-format genesis. Никаких исторических этапов обновлений Zano. Сохраняем механизм версий для будущих обновлений CryptoPlatform. Это несовместимая сеть, не обновление старого devnet v1 и не отложенный профиль R2.
+**Нативный профиль** `crypto-platform-devnet-native-v1`: единый формат блока 1.0, транзакции 1 и конфиденциального выхода 1 с самого genesis. Поля hardfork_id и исторического расписания нет. Профиль несовместим с обоими предыдущими devnet; не обновлять существующую цепочку в месте.
 
 - Явный build flag FORK_DEVNET, собственный genesis nonce, новый network label и P2P UUID, получаемый из label и genesis hash. Старые отчёты v1 отклоняются.
-- Независимые адресные префиксы, порты P2P 25221 / RPC 25222 / Stratum 25223, отдельные каталоги данных и peer cache. Совместимость с Zano не предполагается.
+- Независимые адресные префиксы, порты P2P 25321 / RPC 25322 / Stratum 25323, отдельные каталоги данных и peer cache. Совместимость с Zano не предполагается.
 - Нет встроенных seed-нод и checkpoints Zano; не принимаются их подписанные maintainer-записи; debug P2P-запросы выключены. Короткие alias запрещены. Предзагрузка базы, UPnP, встроенный NTP и загрузка whitelist отключены. ОС должна синхронизировать время самостоятельно.
 - Никакой daemon без подготовленного genesis. Проверяются tx hash, block hash, сумма и выходы; кошельки не должны менять genesis на посторонний, сканирование genesis не использует таблицу адресов Zano. База другого genesis отклоняется без намеренного автоматического удаления.
-- Временный premine 10 000 000 CPDEV (= 10^19 атомарных единиц). Имена, префиксы, порты, делимость и эмиссия пока **не финальные**. PoW/PoS, reward 1 монета за блок после genesis, минимальные возраст и ставки комиссий сохранены. С блока 1 действуют современные правила, включая fee burn. Не ослаблять требования зрелости/decoys ради bootstrap. Проверить расходование bare genesis, первый PoW/PoS, выпуск, денежные типы (uint64 в отдельных суммах), assets и выбор веток. Не использовать как публичную сеть, не продавать монеты и не создавать реальный резерв.
+- Временный premine 10 000 000 CPDEV (= 10^19 атомарных единиц). Имена, префиксы, порты, делимость и эмиссия пока **не финальные**. PoW/PoS, reward 1 монета за блок после genesis, минимальные возраст и ставки комиссий сохранены. С блока 0 действуют единые современные правила, включая fee burn. Genesis содержит конфиденциальные выходы и доказательства баланса и диапазона. Не ослаблять требования зрелости/decoys ради bootstrap. Проверить расходование конфиденциального genesis, первый PoW/PoS, выпуск, денежные типы (uint64 в отдельных суммах), assets и выбор веток. Не использовать как публичную сеть, не продавать монеты и не создавать реальный резерв.
 - Не переносить старую базу или кошельки Zano. Не публиковать wallet seed, приватные ключи, пароль, wallet files, не использовать реальные средства. Для испытаний держать ноды в изолированной сети и RPC закрытым.
 
 ### Подготовка
 
-Существующий бинарник v1 и его `build/fork-devnet`, `$HOME/cp-devnet` не трогать. Для современной сборки используются новые пути; не передавать старый BUILD_DIR, отчёт genesis, data-dir или wallet files. Нода отказывается открывать каталоги с legacy DB и не выполняет автоматическое отсечение несовместимой истории.
+Существующие `build/fork-devnet`, `build/fork-devnet-modern`, `$HOME/cp-devnet` и `$HOME/cp-devnet-modern` не трогать. Для современной сборки используются новые пути; не передавать старый BUILD_DIR, отчёт genesis, data-dir или wallet files. Нода отказывается открывать каталоги с legacy DB и не выполняет автоматическое отсечение несовместимой истории.
 
 В корне репозитория, после подготовки BOOST_ROOT и OPENSSL_ROOT_DIR:
 
@@ -84,25 +84,25 @@ python3 utils/fork/configure-devnet.py "$check_dir/fork_devnet_build_config.h" '
 g++ -std=c++17 -Wall -Wextra -Werror -DFORK_DEVNET -I"$check_dir" utils/fork/tests/modern_protocol_config_test.cpp -o "$check_dir/config-test"
 "$check_dir/config-test"
 FORK_DEVNET=1 BUILD_JOBS=2 bash utils/fork/build-local.sh prepare
-build/fork-devnet-modern/src/zanod --version
-build/fork-devnet-modern/src/simplewallet --version
+build/fork-devnet-native/src/zanod --version
+build/fork-devnet-native/src/simplewallet --version
 ```
 
 Без отчёта daemon должен завершить запуск с ошибкой. Проверять только на свежем каталоге, без доступа к внешней сети:
 
 ```bash
 umask 077
-mkdir -p "$HOME/cp-devnet-modern/node1"
-build/fork-devnet-modern/src/zanod --data-dir "$HOME/cp-devnet-modern/node1" --offline-mode
+mkdir -p "$HOME/cp-devnet-native/node1"
+build/fork-devnet-native/src/zanod --data-dir "$HOME/cp-devnet-native/node1" --offline-mode
 ```
 
 ### Два одноразовых тестовых кошелька
 
 ```bash
 umask 077
-mkdir -p "$HOME/cp-devnet-modern/wallets"
-build/fork-devnet-modern/src/simplewallet --offline-mode --generate-new-wallet="$HOME/cp-devnet-modern/wallets/founder"
-build/fork-devnet-modern/src/simplewallet --offline-mode --generate-new-wallet="$HOME/cp-devnet-modern/wallets/project"
+mkdir -p "$HOME/cp-devnet-native/wallets"
+build/fork-devnet-native/src/simplewallet --offline-mode --generate-new-wallet="$HOME/cp-devnet-native/wallets/founder"
+build/fork-devnet-native/src/simplewallet --offline-mode --generate-new-wallet="$HOME/cp-devnet-native/wallets/project"
 ```
 
 Ввести пароль интерактивно. Из вывода сохранить **только публичные адреса**, не seed. У upstream simplewallet успешная команда генерации может завершаться ненулевым кодом: проверить наличие wallet-файлов и адрес. Затем:
@@ -110,13 +110,13 @@ build/fork-devnet-modern/src/simplewallet --offline-mode --generate-new-wallet="
 ```bash
 read -r -p "Founder TEST public address: " founder
 read -r -p "Project TEST public address: " project
-printf '%s\t%s\n' 1000000000000000000 "$founder" 9000000000000000000 "$project" > "$HOME/cp-devnet-modern/allocations.tsv"
+printf '%s\t%s\n' 1000000000000000000 "$founder" 9000000000000000000 "$project" > "$HOME/cp-devnet-native/allocations.tsv"
 
-build/fork-devnet-modern/src/connectivity_tool \
-  --generate-fork-genesis "$HOME/cp-devnet-modern/allocations.tsv" \
+build/fork-devnet-native/src/connectivity_tool \
+  --generate-fork-genesis "$HOME/cp-devnet-native/allocations.tsv" \
   --fork-genesis-total 10000000000000000000
 
-grep -E '^(network|genesis_hash|atomic_total|matches_compiled_premine|output_count)=' "$HOME/cp-devnet-modern/allocations.tsv.fork-genesis.txt"
+grep -E '^(network|genesis_hash|atomic_total|matches_compiled_premine|output_count)=' "$HOME/cp-devnet-native/allocations.tsv.fork-genesis.txt"
 ```
 
 Сохранить **один** отчёт, не генерировать заново для каждой ноды (ключ транзакции случаен, отчёты имеют разные genesis). Отчёт содержит публичные данные, а не ключи кошельков. Бинарники всех нод должны быть собраны из одного commit и с одним отчётом.
@@ -124,12 +124,12 @@ grep -E '^(network|genesis_hash|atomic_total|matches_compiled_premine|output_cou
 ### Сборка с genesis
 
 ```bash
-FORK_DEVNET=1 FORK_DEVNET_GENESIS_REPORT="$HOME/cp-devnet-modern/allocations.tsv.fork-genesis.txt" \
+FORK_DEVNET=1 FORK_DEVNET_GENESIS_REPORT="$HOME/cp-devnet-native/allocations.tsv.fork-genesis.txt" \
   BUILD_JOBS=2 bash utils/fork/build-local.sh build
 ```
 
-При смене отчёта CMake пересобирает зависимости от заголовка; изменение отчёта меняет сеть. Целевые проверки после сборки: genesis/hash, chain size 1, первый обычный блок (major 3, coinbase tx v4, hardfork_id 7), расходование genesis после maturity, первый корректный PoS после формирования зрелых native confidential outputs с достаточными decoys, fee burn/активы и современный fork choice, отрицательная проверка старой сети/DB и restart. Две ноды с отдельными data-dir и портами, явными --add-priority-node, --use-only-priority-nodes и --allow-local-ip. Не повторять все уже пройденные HF0 smoke-сценарии без причины, но новый протокол требует этих целевых runtime-проверок. До успешных проверок не публиковать порты.
+При смене отчёта CMake пересобирает зависимости от заголовка; изменение отчёта меняет сеть. Целевые проверки после сборки: genesis/hash, chain size 1, genesis и первый обычный блок (major 1, coinbase tx 1, без hardfork_id), расходование genesis после maturity, первый корректный PoS после формирования зрелых native confidential outputs с достаточными decoys, fee burn/активы и современный fork choice, отрицательная проверка старой сети/DB и restart. Две ноды с отдельными data-dir и портами, явными --add-priority-node, --use-only-priority-nodes и --allow-local-ip. Не повторять все уже пройденные HF0 smoke-сценарии без причины, но новый протокол требует этих целевых runtime-проверок. До успешных проверок не публиковать порты.
 
 ### Статус
 
-Для современного профиля добавлены Python tests формата, отказа старого отчёта и разделения UUID, проверка compile-time констант HF и bash syntax. Полная C++ сборка и запуск современной сети на core-build остаются отдельным gate.
+Для нативного профиля предусмотрены Python tests формата/отказа прежних отчётов, compile-time проверка версии 1 и bash syntax. Полная C++ сборка, сериализация с реальной криптографией и запуск сети на core-build остаются обязательным gate. Старые типы, не разрешённые нативными правилами, ещё присутствуют во внутренних структурах; их удаление из реестра вариантов и API — отдельный этап.

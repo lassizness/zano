@@ -58,7 +58,7 @@ namespace
   const command_line::arg_descriptor<std::string> arg_increment_build_no  ( "increment-build-no", "Increment build nimber");
   const command_line::arg_descriptor<std::string> arg_upate_maintainers_info  ("update-maintainers-info", "Push maintainers info into the network, update-maintainers-info=file-with-info.json");
   const command_line::arg_descriptor<std::string> arg_update_build_no     ("update-build-no", "Updated version number in version template file");
-  const command_line::arg_descriptor<std::string> arg_generate_genesis    ("generate-genesis", "Generate genesis coinbase based on config file");
+
   const command_line::arg_descriptor<std::string> arg_generate_fork_genesis("generate-fork-genesis", "Generate an offline experimental genesis candidate from an atomic TSV manifest");
   const command_line::arg_descriptor<std::string> arg_fork_genesis_total("fork-genesis-total", "Expected genesis allocation sum in atomic units (decimal string)", "");
   const command_line::arg_descriptor<uint64_t>    arg_genesis_split_amount  ( "genesis-split-amount", "Set split amount for generating genesis block");
@@ -303,179 +303,7 @@ uint64_t get_total_from_payments_stat(const std::map<std::string, payment_method
   return total_this;
 }
 
-bool generate_genesis(const std::string& path_config, uint64_t premine_split_amount)
-{
-  TIME_MEASURE_START_MS(load_json_time);
-  currency::genesis_config_json_struct gcp = AUTO_VAL_INIT(gcp);
-  if (!epee::serialization::load_t_from_json_file(gcp, path_config))
-  {
-    LOG_ERROR("Failed to open JSON file from " << path_config);
-    return false;
-  }
-  TIME_MEASURE_FINISH_MS(load_json_time);
 
-  TIME_MEASURE_START_MS(loading_to_map);
-  std::map<std::string, uint64_t> amounts_map;
-  for (auto& p : gcp.payments)
-  {
-    p.amount_this_coin_int = std::round(p.amount_this_coin_fl * COIN);
-    amounts_map[p.address_this] = p.amount_this_coin_int;
-  }
-  TIME_MEASURE_FINISH_MS(loading_to_map);
-  TIME_MEASURE_START_MS(loading_to_map2);
-  std::map<std::string, uint64_t> amounts_map2;
-  auto hint_it = amounts_map2.insert(*amounts_map.begin()).first;
-  for (auto it = ++amounts_map.begin(); it != amounts_map.end(); it++)
-  {
-    hint_it = amounts_map2.insert(hint_it, *it);
-  }
-  TIME_MEASURE_FINISH_MS(loading_to_map2);
-
-  std::cout << "path: " << path_config << ENDL <<  "items " << amounts_map.size()
-    << ", load_json_time:" << load_json_time 
-    << ", loading_to_map: " << loading_to_map 
-    << ", loading_to_map2: " << loading_to_map2 << ENDL;
-
-
-  currency::block bl = boost::value_initialized<block>();
-
-  std::vector<tx_destination_entry> destinations;
-  tx_destination_entry de = AUTO_VAL_INIT(de);
-  de.addr.resize(1);
-
-
-  std::map<std::string, payment_method_summary> payments_stat;
-  
-  //make sure it initialized with zeros 
-  payments_stat["qtum"] = payments_stat["bch"]
-    = payments_stat["rep"] = payments_stat["dash"]
-    = payments_stat["ltc"] = payments_stat["eos"]
-    = payments_stat["eth"] = payments_stat["btc"]
-    = payments_stat["prm"]
-    = AUTO_VAL_INIT_T(payment_method_summary);
-
-  uint64_t summary_premine_coins = 0;
-  for (auto& p: gcp.payments)
-  {
-
-    account_public_address addr{};
-    bool r = get_account_address_from_str(addr, p.address_this);
-    CHECK_AND_ASSERT_MES(r, false, "wrong address string: " << p.address_this);
-    de.addr.push_back(addr);
-
-    de.amount = p.amount_this_coin_int; //std::cout << de.amount << ENDL;
-    summary_premine_coins += de.amount;
-    destinations.push_back(de);
-
-
-#define PROCESS_XXX_COIN_ENTRIE(ticker)  else if (!p.paid_ ## ticker.empty()) \
-    { \
-      process_payment_entrie(payments_stat[#ticker], p.paid_ ## ticker, p.amount_this_coin_int, p. ticker ## _usd_price); \
-    }
-
-    if (false) {}
-    PROCESS_XXX_COIN_ENTRIE(qtum)
-    PROCESS_XXX_COIN_ENTRIE(bch)
-    PROCESS_XXX_COIN_ENTRIE(rep)
-    PROCESS_XXX_COIN_ENTRIE(dash)
-    PROCESS_XXX_COIN_ENTRIE(ltc)
-    PROCESS_XXX_COIN_ENTRIE(eos)
-    PROCESS_XXX_COIN_ENTRIE(eth)
-    PROCESS_XXX_COIN_ENTRIE(btc)    
-    PROCESS_XXX_COIN_ENTRIE(prm)
-    PROCESS_XXX_COIN_ENTRIE(xmr)
-
-    // self check
-      if (summary_premine_coins != get_total_from_payments_stat(payments_stat))
-      {
-        LOG_ERROR("Internal error: missmatch of balances");
-      }
-  }
-
-  uint64_t total_this = 0;
-  double total_usd_eq = 0;
-#define COLUMN_INTERVAL_LAYOUT 30
-  std::stringstream ss;
-  ss.precision(10);
-  ss << std::setw(COLUMN_INTERVAL_LAYOUT) << std::left << "NAME" << std::setw(COLUMN_INTERVAL_LAYOUT) << std::left << "AMOUNT" << std::setw(COLUMN_INTERVAL_LAYOUT) << std::left << "AMOUNT THIS" << std::setw(COLUMN_INTERVAL_LAYOUT) << std::left << "USD EQ" << ENDL;
-  for (auto& se : payments_stat)
-  {
-    ss << std::setw(COLUMN_INTERVAL_LAYOUT) << std::left  << se.first << std::setw(COLUMN_INTERVAL_LAYOUT) << std::fixed << std::left << se.second.amount_total << std::setw(COLUMN_INTERVAL_LAYOUT) << std::fixed << std::left << print_money(se.second.amount_paid_this)  << std::setw(COLUMN_INTERVAL_LAYOUT) << std::fixed << std::left << se.second.amount_usd_eq << ENDL;
-    total_this += se.second.amount_paid_this;
-    total_usd_eq += se.second.amount_usd_eq;
-  }
-  ss << ENDL << std::setw(COLUMN_INTERVAL_LAYOUT) << std::left << "TOTAL" << std::setw(COLUMN_INTERVAL_LAYOUT) << std::fixed << std::left << " " << std::setw(COLUMN_INTERVAL_LAYOUT) << std::fixed << std::left << print_money(total_this) << std::setw(COLUMN_INTERVAL_LAYOUT) << std::fixed << std::left << total_usd_eq << ENDL;
-  
-  ss << ENDL << std::setw(COLUMN_INTERVAL_LAYOUT) << std::left << "PREMINE_AMOUNT" << std::setw(COLUMN_INTERVAL_LAYOUT) << std::fixed << std::left << " " << std::setw(COLUMN_INTERVAL_LAYOUT) << std::fixed << std::left << total_this << "(" << print_money(total_this) <<"THIS)" << ENDL;
-
-  epee::log_space::set_console_color(epee::log_space::console_colors::console_color_magenta, true);
-  std::cout << "GENESIS STAT: " << ENDL << ss.str();
-  epee::log_space::set_console_color(epee::log_space::console_colors::console_color_default, false);
-
-  bool r = file_io_utils::save_string_to_file(path_config + ".premine_stat.txt", ss.str());
-
-
-  ss.str("");
-  ss.clear();
-  const account_public_address dummy_address = AUTO_VAL_INIT(dummy_address);
-
-  std::cout << ENDL << "PROOF PHRASE: " << gcp.proof_string << ENDL;
-  uint64_t block_reward_without_fee = 0;
-  uint64_t block_reward = 0;
-  construct_miner_tx(0, 0, 0, 0, 0, dummy_address, dummy_address, bl.miner_tx, block_reward_without_fee, block_reward, TRANSACTION_VERSION_PRE_HF4, 0, gcp.proof_string, CURRENCY_MINER_TX_MAX_OUTS, false, pos_entry(), nullptr, nullptr, destinations);
-  currency::blobdata txb = tx_to_blob(bl.miner_tx);
-
-  //self validate block
-
-  if (currency::get_outs_money_amount(bl.miner_tx) != total_this || summary_premine_coins != total_this)
-  {
-    LOG_ERROR("Internal error: total_this = " << total_this << " didn't match with miner_tx total = " << currency::get_outs_money_amount(bl.miner_tx));
-  }
-
-
-
-  std::string hex_tx_represent = string_tools::buff_to_hex_nodelimer(txb);
-  std::string uint64_t_array_represent = /*string_tools::*/buff_to_uint64_array(txb);
-  
-  r = file_io_utils::save_string_to_file(path_config + ".genesis.txt", hex_tx_represent);
-  CHECK_AND_ASSERT_MES_NO_RET(r, "failed to create " << path_config << ".genesis.txt");
-  r = file_io_utils::save_string_to_file(path_config + ".genesis.uint64.array.txt", uint64_t_array_represent);
-  CHECK_AND_ASSERT_MES_NO_RET(r, "failed to create " << path_config << ".genesis.uint64.array.txt");
-
-  //generate address dictionary
-  std::map<uint64_t, uint64_t> ordered_keys;
-  uint64_t i = 0;
-  for (auto& p : gcp.payments)
-  {
-    uint64_t key = currency::get_string_uint64_hash(p.address_this);
-    auto it = ordered_keys.find(key);
-    if (it != ordered_keys.end())
-    {
-      LOG_ERROR("Collision found on address " << p.address_this << " key: " << key << " offset_associated: " << it->second);
-      return false;
-    }
-    ordered_keys[key] = i;
-    i++;
-  }
-  //dump it to file
-  
-  ss << "-------------genesis_acc.cpp-------------" << ENDL
-    << "const std::string ggenesis_tx_pub_key_str = \"" << string_tools::pod_to_hex(get_tx_pub_key_from_extra(bl.miner_tx)) << "\";" << ENDL;
-  ss << "const crypto::public_key ggenesis_tx_pub_key = epee::string_tools::parse_tpod_from_hex_string<crypto::public_key>(ggenesis_tx_pub_key_str);" << ENDL
-    << "extern const genesis_tx_dictionary_entry ggenesis_dict[" << ordered_keys.size() <<  "];" << ENDL
-    << "const genesis_tx_dictionary_entry ggenesis_dict[" << ordered_keys.size() << "] = {";
-
-  for (auto it = ordered_keys.begin(); it != ordered_keys.end(); it++)
-  {
-    ss << (it == ordered_keys.begin() ? "":",") << ENDL << "{" << it->first << "ULL," << it->second << "}";
-  }
-  ss << ENDL << "};" << ENDL;
-
-  r = file_io_utils::save_string_to_file(path_config + ".genesis.dictionary.txt", ss.str());
-  CHECK_AND_ASSERT_MES_NO_RET(r, "failed to create " << path_config << ".genesis.dictionary.txt");
-
-  return true;
-}
 #undef COLUMN_INTERVAL_LAYOUT
 
 // Experimental fork genesis generator. It emits a candidate report only and
@@ -498,8 +326,8 @@ bool generate_fork_genesis(const std::string& path, const std::string& total_tex
   std::vector<fork_genesis::allocation> allocations;
   std::string error;
   const bool valid = fork_genesis::read_manifest(input, expected_total,
-    CURRENCY_TX_MAX_ALLOWED_OUTS_PRE_HF4, allocations, error);
-  CHECK_AND_ASSERT_MES(valid, false, "Invalid genesis manifest: " << error);
+    CURRENCY_TX_MAX_ALLOWED_OUTS, allocations, error);
+  CHECK_AND_ASSERT_MES(valid && allocations.size() >= CURRENCY_TX_MIN_ALLOWED_OUTS, false, "Invalid genesis manifest or too few outputs: " << error);
 
   std::vector<tx_destination_entry> destinations;
   std::vector<account_public_address> addresses;
@@ -522,17 +350,21 @@ bool generate_fork_genesis(const std::string& path, const std::string& total_tex
     tx_destination_entry destination = AUTO_VAL_INIT(destination);
     destination.addr.push_back(addr);
     destination.amount = allocation.amount;
+    destination.flags |= tx_destination_entry_flags::tdef_explicit_native_asset_id;
     destinations.push_back(destination);
     addresses.push_back(addr);
   }
 
   transaction tx{};
+  etc_coinbase_block_cumulative_size cumulative{};
+  cumulative.v = 0;
+  tx.extra.emplace_back(cumulative);
   const account_public_address dummy_address{};
   uint64_t compiled_base_reward = 0, compiled_reward = 0;
   const keypair tx_key = keypair::generate();
   const bool constructed = construct_miner_tx(0, 0, 0, 0, 0, dummy_address,
     dummy_address, tx, compiled_base_reward, compiled_reward,
-    TRANSACTION_VERSION_PRE_HF4, 0, "fork-genesis-candidate-v1",
+    CURRENT_TRANSACTION_VERSION, "fork-genesis-candidate-v1",
     CURRENCY_MINER_TX_MAX_OUTS, false, pos_entry(), nullptr, &tx_key, destinations);
   CHECK_AND_ASSERT_MES(constructed, false, "Genesis coinbase construction failed");
 
@@ -548,19 +380,26 @@ bool generate_fork_genesis(const std::string& path, const std::string& total_tex
   uint64_t actual_total = 0;
   for (size_t i = 0; i < allocations.size(); ++i)
   {
-    const auto* output = boost::get<tx_out_bare>(&parsed.vout[i]);
-    CHECK_AND_ASSERT_MES(output && output->amount == allocations[i].amount,
-      false, "Genesis output amount/type mismatch at " << i);
-    const auto* key = boost::get<txout_to_key>(&output->target);
-    crypto::public_key derived{};
-    CHECK_AND_ASSERT_MES(key && derive_public_key_from_target_address(
-      addresses[i], tx_key.sec, i, derived) && key->key == derived,
-      false, "Genesis output recipient mismatch at " << i);
-    CHECK_AND_ASSERT_MES(output->amount <= expected_total - actual_total,
-      false, "Genesis output sum overflow");
-    actual_total += output->amount;
+    const auto* output = boost::get<tx_out_zarcanum>(&parsed.vout[i]);
+    crypto::key_derivation derivation{};
+    uint64_t amount = 0, payment_id = 0;
+    crypto::public_key asset_id{};
+    crypto::scalar_t amount_mask{}, asset_mask{};
+    CHECK_AND_ASSERT_MES(output && crypto::generate_key_derivation(addresses[i].view_public_key, tx_key.sec, derivation) &&
+      is_out_to_acc(addresses[i], *output, derivation, i, amount, asset_id, amount_mask, asset_mask, payment_id) &&
+      amount == allocations[i].amount && asset_id == native_coin_asset_id,
+      false, "Genesis output amount, asset or recipient mismatch at " << i);
+    CHECK_AND_ASSERT_MES(amount <= expected_total - actual_total, false, "Genesis output sum overflow");
+    actual_total += amount;
   }
-  CHECK_AND_ASSERT_MES(actual_total == expected_total, false, "Genesis total mismatch");
+  CHECK_AND_ASSERT_MES(actual_total == expected_total && compiled_base_reward == expected_total && compiled_reward == expected_total,
+    false, "Genesis total mismatch");
+  const auto tx_id = get_transaction_hash(parsed);
+  std::vector<zc_outs_range_proofs_with_commitments> range_proofs;
+  CHECK_AND_ASSERT_MES(check_tx_balance(parsed, tx_id, expected_total) &&
+    verify_asset_surjection_proof(parsed, tx_id) &&
+    collect_rangeproofs_data_from_tx(parsed, tx_id, range_proofs) &&
+    verify_multiple_zc_outs_range_proofs(range_proofs), false, "Genesis proof verification failed");
 
 #ifdef FORK_DEVNET
   CHECK_AND_ASSERT_MES(actual_total == PREMINE_AMOUNT, false, "Devnet allocation must equal compiled premine");
@@ -1335,7 +1174,7 @@ int main(int argc, char* argv[])
   command_line::add_arg(desc_params, arg_upate_maintainers_info);
   command_line::add_arg(desc_params, arg_increment_build_no);
   command_line::add_arg(desc_params, command_line::arg_version);
-  command_line::add_arg(desc_params, arg_generate_genesis);
+
   command_line::add_arg(desc_params, arg_generate_fork_genesis);
   command_line::add_arg(desc_params, arg_fork_genesis_total);
   command_line::add_arg(desc_params, arg_genesis_split_amount);
@@ -1410,10 +1249,6 @@ int main(int argc, char* argv[])
   {
     return generate_fork_genesis(command_line::get_arg(vm, arg_generate_fork_genesis),
       command_line::get_arg(vm, arg_fork_genesis_total)) ? EXIT_SUCCESS : EXIT_FAILURE;
-  }
-  else if (command_line::has_arg(vm, arg_generate_genesis))
-  {
-    return generate_genesis(command_line::get_arg(vm, arg_generate_genesis), 10000000000000000) ? EXIT_SUCCESS : EXIT_FAILURE;
   }
   else if (command_line::has_arg(vm, arg_get_anonymized_peers) && command_line::get_arg(vm, arg_get_anonymized_peers))
   {

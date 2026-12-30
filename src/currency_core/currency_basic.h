@@ -86,7 +86,6 @@ namespace currency
   /*                                                                      */
   /************************************************************************/
 
-  struct asset_descriptor_operation_v1;
 
 //since structure used in blockchain as a key accessor, then be sure that there is no padding inside
 #pragma pack(push, 1)
@@ -406,7 +405,7 @@ namespace currency
   };
 
 
-#define TX_OUT_ZARCANUM_CURRENT_VERSION    0
+#define TX_OUT_ZARCANUM_CURRENT_VERSION    1
 
   struct tx_out_zarcanum
   {
@@ -420,6 +419,7 @@ namespace currency
     uint8_t             version = TX_OUT_ZARCANUM_CURRENT_VERSION;
 
     BEGIN_VERSIONED_SERIALIZE(TX_OUT_ZARCANUM_CURRENT_VERSION, version)
+      if (version != TX_OUT_ZARCANUM_CURRENT_VERSION) return false;
       FIELD(stealth_address)
       FIELD(concealing_point)
       FIELD(amount_commitment)
@@ -789,9 +789,7 @@ namespace currency
     }
   };
 
-#define ASSET_DESCRIPTOR_BASE_HF4_VER    0
-#define ASSET_DESCRIPTOR_BASE_HF5_VER    2
-#define ASSET_DESCRIPTOR_BASE_LAST_VER   2
+#define ASSET_DESCRIPTOR_BASE_CURRENT_VERSION  1
 
   struct dummy
   {
@@ -815,14 +813,15 @@ namespace currency
     std::string         meta_info;
     crypto::public_key  owner = currency::null_pkey; // consider premultipling by 1/8
     bool                hidden_supply = false;
-    uint8_t             version = ASSET_DESCRIPTOR_BASE_HF4_VER;
+    uint8_t             version = ASSET_DESCRIPTOR_BASE_CURRENT_VERSION;
     //version 1 members
     boost::optional<crypto::eth_public_key> owner_eth_pub_key; // note: the size is 33 bytes (if present) // NOTE: using boost::optional instead of std::optional because of the Boost compilation issue: https://github.com/boostorg/serialization/issues/319 -- sowle
     //version 2 members
     std::vector<asset_descriptor_base_etc_fields> etc;  //container for future use if we would be adding some optional parameters that is not known yet, but without mess related to format version
 
 
-    BEGIN_VERSIONED_SERIALIZE(ASSET_DESCRIPTOR_BASE_LAST_VER, version)
+    BEGIN_VERSIONED_SERIALIZE(ASSET_DESCRIPTOR_BASE_CURRENT_VERSION, version)
+      if (version != ASSET_DESCRIPTOR_BASE_CURRENT_VERSION) return false;
       FIELD(total_max_supply)
       FIELD(current_supply)
       FIELD(decimal_point)
@@ -831,9 +830,7 @@ namespace currency
       FIELD(meta_info)
       FIELD(owner)
       FIELD(hidden_supply)
-      END_VERSION_UNDER(1)
       FIELD(owner_eth_pub_key)
-      END_VERSION_UNDER(2)
       FIELD(etc)
     END_SERIALIZE()
 
@@ -882,16 +879,14 @@ namespace currency
 #define ASSET_DESCRIPTOR_OPERATION_UPDATE        3
 #define ASSET_DESCRIPTOR_OPERATION_PUBLIC_BURN   4
 
-#define ASSET_DESCRIPTOR_OPERATION_HF4_VER       1
-#define ASSET_DESCRIPTOR_OPERATION_HF5_VER       2
-#define ASSET_DESCRIPTOR_OPERATION_LAST_VER      2
+#define ASSET_DESCRIPTOR_OPERATION_CURRENT_VERSION 1
 
   typedef boost::variant<dummy> asset_descriptor_operation_etc_fields;
 
   struct asset_descriptor_operation
   {
     uint8_t                                     operation_type = ASSET_DESCRIPTOR_OPERATION_UNDEFINED;
-    uint8_t                                     version = ASSET_DESCRIPTOR_OPERATION_HF4_VER;
+    uint8_t                                     version = ASSET_DESCRIPTOR_OPERATION_CURRENT_VERSION;
                                                                        // register  emit  burn  update
     boost::optional<crypto::public_key>         opt_amount_commitment; //    +       +     +      -      (premultiplied by 1/8)
     boost::optional<crypto::public_key>         opt_asset_id;          //    -       +     +      +
@@ -901,9 +896,8 @@ namespace currency
     std::vector<asset_descriptor_operation_etc_fields> etc;            //                                (reserved for future use)
 
 
-    BEGIN_VERSIONED_SERIALIZE(ASSET_DESCRIPTOR_OPERATION_LAST_VER, version)
-      CHAIN_TRANSITION_VER(0, asset_descriptor_operation_v1)
-      CHAIN_TRANSITION_VER(1, asset_descriptor_operation_v1)
+    BEGIN_VERSIONED_SERIALIZE(ASSET_DESCRIPTOR_OPERATION_CURRENT_VERSION, version)
+      if (version != ASSET_DESCRIPTOR_OPERATION_CURRENT_VERSION) return false;
       FIELD(operation_type)
       FIELD(opt_amount_commitment)
       FIELD(opt_asset_id)
@@ -913,19 +907,6 @@ namespace currency
       FIELD(etc)
     END_SERIALIZE()
 
-//     BOOST_SERIALIZATION_CURRENT_ARCHIVE_VER(2)
-//     BEGIN_BOOST_SERIALIZATION()
-//       BOOST_CHAIN_TRANSITION_VER(1, asset_descriptor_operation_v1)
-//       BOOST_CHAIN_TRANSITION_VER(0, asset_descriptor_operation_v1)
-//       BOOST_SERIALIZE(version)
-//       BOOST_SERIALIZE(operation_type)
-//       BOOST_SERIALIZE(opt_amount_commitment)
-//       BOOST_SERIALIZE(opt_asset_id)
-//       BOOST_SERIALIZE(opt_descriptor)
-//       BOOST_SERIALIZE(opt_amount)
-//       BOOST_SERIALIZE(opt_asset_id_salt)
-//       BOOST_SERIALIZE(etc)
-//     END_BOOST_SERIALIZATION_TOTAL_FIELDS(8)
 
     BEGIN_KV_SERIALIZE_MAP()
       KV_SERIALIZE(version)                                     DOC_DSCR("Asset operation type struct version") DOC_EXMP(2) DOC_END
@@ -1203,28 +1184,21 @@ namespace currency
   typedef boost::variant<zc_asset_surjection_proof, zc_outs_range_proof, zc_balance_proof, asset_operation_proof, asset_operation_ownership_proof, asset_operation_ownership_proof_eth, gateway_address_ownership_proof, zc_gw_balance_proof> proof_v;
 
 
-  //include backward compatibility defintions
-  #include "currency_basic_backward_comp.inl"
 
   class transaction_prefix
   {
   public:
-    uint64_t version = 0;
-    uint8_t hardfork_id = 0;
+    uint64_t version = CURRENT_TRANSACTION_VERSION;
     std::vector<txin_v> vin;
     std::vector<extra_v> extra;
     std::vector<tx_out_v> vout;
 
     BEGIN_SERIALIZE()
       VARINT_FIELD(version)
-      CHAIN_TRANSITION_VER(TRANSACTION_VERSION_INITAL, transaction_prefix_v1)
-      CHAIN_TRANSITION_VER(TRANSACTION_VERSION_PRE_HF4, transaction_prefix_v1)
-      if(CURRENT_TRANSACTION_VERSION < version) return false;
+      if (version != CURRENT_TRANSACTION_VERSION) return false;
       FIELD(vin)
       FIELD(extra)
-      FIELD_TRANSITION_VER(TRANSACTION_VERSION_POST_HF6, vout, std::vector<tx_out_v_v1>) //FIELD(vout)
-      if(version < TRANSACTION_VERSION_POST_HF5) return true;
-      FIELD(hardfork_id)
+      FIELD(vout)
     END_SERIALIZE()
   };
 
@@ -1247,8 +1221,6 @@ namespace currency
 
     BEGIN_SERIALIZE_OBJECT()
       CHAIN_BASE(transaction_prefix)
-      CHAIN_TRANSITION_VER(TRANSACTION_VERSION_INITAL, transaction_v1)
-      CHAIN_TRANSITION_VER(TRANSACTION_VERSION_PRE_HF4, transaction_v1)
       FIELD(attachment)
       FIELD(signatures)
       FIELD(proofs)
@@ -1270,8 +1242,8 @@ namespace currency
   /************************************************************************/
   struct block_header
   {
-    uint8_t major_version;
-    uint8_t minor_version;
+    uint8_t major_version = CURRENT_BLOCK_MAJOR_VERSION;
+    uint8_t minor_version = CURRENT_BLOCK_MINOR_VERSION;
     uint64_t timestamp;
     crypto::hash  prev_id;
     uint64_t nonce;
@@ -1279,10 +1251,11 @@ namespace currency
 
     BEGIN_SERIALIZE()
       FIELD(major_version)
-      if(major_version > CURRENT_BLOCK_MAJOR_VERSION) return false;
+      if (major_version != CURRENT_BLOCK_MAJOR_VERSION) return false;
       FIELD(nonce)
       FIELD(prev_id)
       VARINT_FIELD(minor_version)
+      if (minor_version != CURRENT_BLOCK_MINOR_VERSION) return false;
       VARINT_FIELD(timestamp)
       FIELD(flags)
     END_SERIALIZE()

@@ -49,158 +49,11 @@ namespace currency
     return true;
   }
   //--------------------------------------------------------------------------------
-  bool generate_asset_surjection_proof_hf4(const crypto::hash& context_hash, bool has_non_zc_inputs, tx_generation_context& ogc, zc_asset_surjection_proof& result)
-  {
-    bool r = false;
-    size_t outs_count = ogc.blinded_asset_ids.size();
-    CHECK_AND_ASSERT_MES(outs_count > 0, false, "blinded_asset_ids shouldn't be empty");
-    CHECK_AND_ASSERT_MES(outs_count == ogc.asset_id_blinding_masks.size(), false, "asset_id_blinding_masks != outs_count");
 
-    size_t zc_ins_count = ogc.pseudo_outs_blinded_asset_ids.size();
-    if (zc_ins_count == 0)
-    {
-      // if there's no ZC inputs all the outputs must be native coins with explicit asset ids
-      for(size_t j = 0; j < ogc.blinded_asset_ids.size(); ++j)
-      {
-        CHECK_AND_ASSERT_MES(ogc.blinded_asset_ids[j] == currency::native_coin_asset_id_pt, false, "no ZC ins: out #" << j << " has a non-explicit asset id");
-        CHECK_AND_ASSERT_MES(ogc.asset_id_blinding_masks[j] == 0, false, "no ZC ins: out #" << j << " has non-zero asset id blinding mask");
-      }
-      return true;
-    }
-    
-    // okay, have some ZC inputs
-
-    CHECK_AND_ASSERT_MES(zc_ins_count == ogc.pseudo_outs_plus_real_out_blinding_masks.size(), false, "zc_ins_count != pseudo_outs_plus_real_out_blinding_masks");
-    CHECK_AND_ASSERT_MES(zc_ins_count == ogc.real_zc_ins_asset_ids.size(), false, "zc_ins_count != real_zc_ins_asset_ids");
-
-    // ins
-    //ogc.pseudo_outs_blinded_asset_ids;             // T^p_i = T_real + r'_i * X
-    //ogc.pseudo_outs_plus_real_out_blinding_masks;  // r_pi + r'_j
-
-    // outs
-    //ogc.blinded_asset_ids;                         // T'_j = H_j + s_j * X
-    //ogc.asset_id_blinding_masks;                   // s_j
-
-    for(size_t j = 0; j < outs_count; ++j)
-    {
-      const crypto::public_key H = ogc.asset_ids[j].to_public_key();
-      const crypto::point_t& T = ogc.blinded_asset_ids[j];
-      
-      std::vector<crypto::point_t> ring;
-      ring.reserve(zc_ins_count);
-      size_t secret_index = SIZE_MAX;
-      crypto::scalar_t secret = -ogc.asset_id_blinding_masks[j];
-
-      for(size_t i = 0; i < zc_ins_count; ++i)
-      {
-        ring.emplace_back(ogc.pseudo_outs_blinded_asset_ids[i] - T);
-        if (secret_index == SIZE_MAX && ogc.real_zc_ins_asset_ids[i] == H)
-        {
-          secret_index = i;
-          secret += ogc.pseudo_outs_plus_real_out_blinding_masks[secret_index];
-        }
-      }
-
-      // additional ring member for native coins in txs with non-zc inputs
-      if (has_non_zc_inputs)
-      {
-        ring.emplace_back(currency::native_coin_asset_id_pt - T);
-        if (secret_index == SIZE_MAX && H == native_coin_asset_id)
-          secret_index = ring.size() - 1;
-      }
-
-      // additional ring member for asset emitting operation (which has asset operation commitment in the inputs part)
-      if (!ogc.ao_amount_blinding_mask.is_zero() && !ogc.ao_commitment_in_outputs)
-      {
-        ring.emplace_back(ogc.ao_asset_id_pt - T);
-        if (secret_index == SIZE_MAX && H == ogc.ao_asset_id)
-          secret_index = ring.size() - 1;
-      }
-
-      CHECK_AND_ASSERT_MES(secret_index != SIZE_MAX, false, "out #" << j << ": cannot find a corresponding asset id in inputs or asset operations; asset id: " << H);
-
-      result.bge_proofs.emplace_back(crypto::BGE_proof_s{});
-      uint8_t err = 0;
-      r = crypto::generate_BGE_proof(context_hash, ring, secret, secret_index, result.bge_proofs.back(), &err);
-      CHECK_AND_ASSERT_MES(r, false, "out #" << j << ": generate_BGE_proof failed with err=" << (int)err);
-    }
-
-    return true;
-  }
   //--------------------------------------------------------------------------------
-  bool verify_asset_surjection_proof_hf4(const transaction& tx, const crypto::hash& tx_id) noexcept
-  {
-    TRY_ENTRY()
-    if (tx.version <= TRANSACTION_VERSION_PRE_HF4)
-      return true;
 
-    size_t outs_count = tx.vout.size();
-
-    bool has_ZC_inputs = false;
-    bool has_non_ZC_inputs = false;
-    for(const auto& in : tx.vin)
-    {
-      if (in.type() == typeid(txin_zc_input))
-        has_ZC_inputs = true;
-      else
-        has_non_ZC_inputs = true;
-    }
-
-    if (!has_ZC_inputs)
-    {
-      // no ZC ins -- just make sure there's only native outputs with explicit asset ids
-      for(size_t j = 0; j < outs_count; ++j)
-      {
-        CHECK_AND_ASSERT_MES(boost::get<tx_out_zarcanum>(tx.vout[j]).blinded_asset_id == native_coin_asset_id_1div8, false, "output #" << j << " has a non explicitly native asset id");
-      }
-      return true;
-    }
-
-    // tx has ZC inputs
-    const zc_asset_surjection_proof& sig = get_type_in_variant_container_by_ref<const zc_asset_surjection_proof>(tx.proofs); // order of proofs and uniqueness of zc_asset_surjection_proof should be check before on prevalidation
-    CHECK_AND_ASSERT_MES(sig.bge_proofs.size() == outs_count, false, "ASP count: " << sig.bge_proofs.size() << ", outputs: " << outs_count << " => missmatch");
-
-    // make a ring
-    std::vector<crypto::point_t> pseudo_outs_blinded_asset_ids;
-    for(const auto& sig : tx.signatures)
-    {
-      if (sig.type() == typeid(ZC_sig))
-        pseudo_outs_blinded_asset_ids.emplace_back(crypto::point_t(boost::get<ZC_sig>(sig).pseudo_out_blinded_asset_id).modify_mul8());
-    }
-    if (has_non_ZC_inputs)
-      pseudo_outs_blinded_asset_ids.emplace_back(currency::native_coin_asset_id_pt); // additional ring member for txs with non-zc inputs
-
-    asset_descriptor_operation ado{};
-    if (is_asset_emitting_transaction(tx, &ado))
-    {
-      crypto::point_t asset_id_pt{};
-      CHECK_AND_ASSERT_MES(get_or_calculate_asset_id(ado, &asset_id_pt, nullptr), false, "get_or_calculate_asset_id failed"); // TODO @#@# expensive operation, consider caching 
-      pseudo_outs_blinded_asset_ids.emplace_back(asset_id_pt); // additional ring member for asset emitting tx
-    }
-
-    for(size_t j = 0; j < outs_count; ++j)
-    {
-      crypto::point_t blinded_asset_id(boost::get<tx_out_zarcanum>(tx.vout[j]).blinded_asset_id);
-      blinded_asset_id.modify_mul8();
-
-      // TODO @#@# remove this redundant conversion to pubkey and back
-      std::vector<crypto::public_key> ring(pseudo_outs_blinded_asset_ids.size());
-      std::vector<const crypto::public_key*> ring_pointers(pseudo_outs_blinded_asset_ids.size());
-      for(size_t i = 0, n = pseudo_outs_blinded_asset_ids.size(); i < n; ++i)
-      {
-        ring[i] = ((crypto::c_scalar_1div8 * (pseudo_outs_blinded_asset_ids[i] - blinded_asset_id)).to_public_key());
-        ring_pointers[i] = &ring[i];
-      }
-
-      uint8_t err = 0;
-      CHECK_AND_ASSERT_MES(crypto::verify_BGE_proof(tx_id, ring_pointers, sig.bge_proofs[j], &err), false, "verify_BGE_proof failed, err = " << (int)err);
-    }
-
-    return true;
-    CATCH_ENTRY_L0_RED(LOCATION_SS, false);
-  }
   //--------------------------------------------------------------------------------
-  bool generate_asset_surjection_proof_hf6(const crypto::hash& context_hash, bool has_native_coin_bare_inputs_, tx_generation_context& ogc, transaction& tx)
+  bool generate_asset_surjection_proof_native(const crypto::hash& context_hash, bool has_native_coin_bare_inputs_, tx_generation_context& ogc, transaction& tx)
   {
     bool r = false;
 
@@ -366,10 +219,10 @@ namespace currency
     return true;
   }
   //--------------------------------------------------------------------------------
-  bool verify_asset_surjection_proof_hf6(const transaction& tx, const crypto::hash& tx_id) noexcept
+  bool verify_asset_surjection_proof_native(const transaction& tx, const crypto::hash& tx_id) noexcept
   {
     TRY_ENTRY()
-    CHECK_AND_ASSERT_MES(tx.version >= TRANSACTION_VERSION_POST_HF6, false, "unexpected tx version: " << tx.version);
+    CHECK_AND_ASSERT_MES(tx.version == CURRENT_TRANSACTION_VERSION, false, "unexpected tx version: " << tx.version);
 
     std::vector<crypto::point_t> pseudo_outs_blinded_asset_ids;
 
@@ -479,22 +332,14 @@ namespace currency
   //--------------------------------------------------------------------------------
   bool generate_asset_surjection_proof(const crypto::hash& context_hash, bool has_non_zc_inputs, tx_generation_context& ogc, transaction& tx_to_add_proof_to)
   {
-    if (tx_to_add_proof_to.version >= TRANSACTION_VERSION_POST_HF6)
-      return generate_asset_surjection_proof_hf6(context_hash, has_non_zc_inputs, ogc, tx_to_add_proof_to);
-
-    currency::zc_asset_surjection_proof asp{};
-    if (!generate_asset_surjection_proof_hf4(context_hash, has_non_zc_inputs, ogc, asp))
-      return false;
-    tx_to_add_proof_to.proofs.emplace_back(std::move(asp));
-    return true;
+    CHECK_AND_ASSERT_MES(tx_to_add_proof_to.version == CURRENT_TRANSACTION_VERSION, false, "Unsupported transaction version");
+    return generate_asset_surjection_proof_native(context_hash, has_non_zc_inputs, ogc, tx_to_add_proof_to);
   }
   //--------------------------------------------------------------------------------
   bool verify_asset_surjection_proof(const transaction& tx, const crypto::hash& tx_id) noexcept
   {
-    if (tx.version >= TRANSACTION_VERSION_POST_HF6)
-      return verify_asset_surjection_proof_hf6(tx, tx_id);
-
-    return verify_asset_surjection_proof_hf4(tx, tx_id);
+    if (tx.version != CURRENT_TRANSACTION_VERSION) return false;
+    return verify_asset_surjection_proof_native(tx, tx_id);
   }
   //--------------------------------------------------------------------------------
   bool generate_zc_outs_range_proof(const crypto::hash& context_hash, const tx_generation_context& outs_gen_context, transaction& tx)
@@ -555,8 +400,6 @@ namespace currency
   //---------------------------------------------------------------
   bool collect_rangeproofs_data_from_tx(const transaction& tx, const crypto::hash& tx_id, std::vector<zc_outs_range_proofs_with_commitments>& agregated_proofs)
   {
-    if (tx.version <= TRANSACTION_VERSION_PRE_HF4)
-      return true;
 
     size_t confidential_outs_count = 0;
     for(auto& out_v : tx.vout)
@@ -611,19 +454,11 @@ namespace currency
     }
 
 
-    if (tx.hardfork_id >= ZANO_HARDFORK_06)
     {
       CHECK_AND_ASSERT_MES((confidential_outs_count == 0) == (range_proofs_count == 0), false, "transaction " << tx_id << " has inconsistent confidential outputs count (" << confidential_outs_count << ") and RPs count (" << range_proofs_count << ")");
       CHECK_AND_ASSERT_MES(out_index_offset == confidential_outs_count, false, "range proof elements count doesn't match with confidential outputs count: " << out_index_offset << " != " << confidential_outs_count);
       CHECK_AND_ASSERT_MES(confidential_outs_count == 0 || range_proofs_count == 1 || (get_tx_flags(tx) & TX_FLAG_SIGNATURE_MODE_SEPARATE), false, "transaction " << tx_id 
         << " has confidential outputs, doesn't have TX_FLAG_SIGNATURE_MODE_SEPARATE, but has range_proofs_count = " << range_proofs_count);
-    }
-    else
-    {
-      CHECK_AND_ASSERT_MES(out_index_offset == confidential_outs_count, false, "range proof elements count doesn't match with confidential outputs count: " << out_index_offset << " != " << confidential_outs_count);
-      CHECK_AND_ASSERT_MES(range_proofs_count > 0, false, "transaction " << get_transaction_hash(tx) << " doesn't have range proofs");
-      CHECK_AND_ASSERT_MES(range_proofs_count == 1 || (get_tx_flags(tx) & TX_FLAG_SIGNATURE_MODE_SEPARATE), false, "transaction " << get_transaction_hash(tx) 
-        << " doesn't have TX_FLAG_SIGNATURE_MODE_SEPARATE but has range_proofs_count = " << range_proofs_count);
     }
 
     return true;
@@ -660,8 +495,6 @@ namespace currency
   {
     if (existing_derivation_hints.size() > tx.vout.size())
     {
-      if (tx.version < TRANSACTION_VERSION_POST_HF4 && (tx_flags & TX_FLAG_SIGNATURE_MODE_SEPARATE)) // for pre-HF4 consolidated txs just skip if all hints are already added
-        return true;
       return false;
     }
 
@@ -686,14 +519,8 @@ namespace currency
   //---------------------------------------------------------------
   bool generate_tx_balance_proof(const crypto::hash& tx_id, const tx_generation_context& ogc, uint64_t block_reward_for_miner_tx, transaction& tx_to_add_proof_to)
   {
-    if (tx_to_add_proof_to.version >= TRANSACTION_VERSION_POST_HF6)
-      return generate_tx_balance_proof_hf6(tx_id, ogc, block_reward_for_miner_tx, tx_to_add_proof_to);
-
-    zc_balance_proof balance_proof{};
-    if (!generate_tx_balance_proof_hf4(tx_to_add_proof_to, tx_id, ogc, block_reward_for_miner_tx, balance_proof))
-      return false;
-    tx_to_add_proof_to.proofs.push_back(std::move(balance_proof));
-    return true;
+    CHECK_AND_ASSERT_MES(tx_to_add_proof_to.version == CURRENT_TRANSACTION_VERSION, false, "Unsupported transaction version");
+    return generate_tx_balance_proof_native(tx_id, ogc, block_reward_for_miner_tx, tx_to_add_proof_to);
   }
   //------------------------------------------------------------------
   bool apply_unlock_time(const std::vector<tx_destination_entry>& destinations, transaction& tx)
@@ -726,7 +553,6 @@ namespace currency
     uint64_t& block_reward_without_fee,
     uint64_t& block_reward,
     uint64_t tx_version,
-    size_t tx_hadrfork_id,
     const blobdata& extra_nonce               /* = blobdata() */,
     size_t max_outs                           /* = CURRENCY_MINER_TX_MAX_OUTS */,
     bool pos                                  /* = false */,
@@ -736,6 +562,7 @@ namespace currency
     const std::vector<tx_destination_entry>& destinations_ /* = std::vector<tx_destination_entry>() */
   )
   {
+    CHECK_AND_ASSERT_MES(tx_version == CURRENT_TRANSACTION_VERSION, false, "Unsupported coinbase version");
     std::vector<tx_destination_entry> destinations = destinations_;
 
     bool r = false;
@@ -748,10 +575,6 @@ namespace currency
 
     block_reward = block_reward_without_fee;
     // before HF4: add tx fee to the block reward; after HF4: burn it
-    if (tx_version < TRANSACTION_VERSION_POST_HF4)
-    {
-      block_reward += fee;
-    }
       
     if (!destinations.size())
     {
@@ -760,25 +583,11 @@ namespace currency
       //
       // 1. split block_reward into out_amounts
       std::vector<uint64_t> out_amounts;
-      if (tx_version > TRANSACTION_VERSION_PRE_HF4)
       {
         // randomly split into CURRENCY_TX_MIN_ALLOWED_OUTS outputs for PoW block, or for PoS block only if the stakeholder address differs
         // (otherwise for PoS miner tx there will be ONE output with amount = stake_amount + reward)
         if (!pos || miner_address != stakeholder_address)
           decompose_amount_randomly(block_reward, [&](uint64_t a) { out_amounts.push_back(a); }, CURRENCY_TX_MIN_ALLOWED_OUTS);
-      }
-      else
-      {
-        // non-hidden outs: split into digits
-        decompose_amount_into_digits(block_reward, DEFAULT_DUST_THRESHOLD,
-          [&out_amounts](uint64_t a_chunk) { out_amounts.push_back(a_chunk); },
-          [&out_amounts](uint64_t a_dust) { out_amounts.push_back(a_dust); });
-        CHECK_AND_ASSERT_MES(1 <= max_outs, false, "max_out must be non-zero");
-        while (max_outs < out_amounts.size())
-        {
-          out_amounts[out_amounts.size() - 2] += out_amounts.back();
-          out_amounts.resize(out_amounts.size() - 1);
-        }
       }
       // 2. construct destinations using out_amounts
 
@@ -807,11 +616,9 @@ namespace currency
       destinations.back().flags |= tx_destination_entry_flags::tdef_explicit_native_asset_id; // don't use asset id blinding as it's obvious which asset it is
     }
 
-    CHECK_AND_ASSERT_MES(destinations.size() <= CURRENCY_TX_MAX_ALLOWED_OUTS || height == 0, false, "Too many outs (" << destinations.size() << ")! Miner tx can't be constructed.");
+    CHECK_AND_ASSERT_MES(destinations.size() <= CURRENCY_TX_MAX_ALLOWED_OUTS && destinations.size() <= max_outs, false, "Too many outs (" << destinations.size() << ")! Miner tx can't be constructed.");
     // tx is not cleared intentionally to allow passing additional args in the extra/attachments
     tx.version = tx_version;
-    if (tx.version >= TRANSACTION_VERSION_POST_HF5)
-      tx.hardfork_id = tx_hadrfork_id;
 
     tx_generation_context tx_gen_context{};
     tx_gen_context.set_tx_key(tx_one_time_key_to_use ? *tx_one_time_key_to_use : keypair::generate());
@@ -821,10 +628,6 @@ namespace currency
         return false;
 
     //at this moment we do apply_unlock_time only for coin_base transactions and only before hf6
-    if (tx_hadrfork_id < ZANO_HARDFORK_06)
-    {
-      apply_unlock_time(destinations, tx);
-    }
 
     //we always add extra_padding with 2 bytes length to make possible for get_block_template to adjust cumulative size
     tx.extra.push_back(extra_padding());
@@ -839,19 +642,11 @@ namespace currency
     // input #1: stake (for PoS blocks only)
     if (pos)
     {
-      if (tx.version > TRANSACTION_VERSION_PRE_HF4 /* && stake is zarcanum */)
       {
         // just placeholders, they will be filled in wallet2::prepare_and_sign_pos_block()
         tx.vin.emplace_back(std::move(txin_zc_input()));
         tx.signatures.emplace_back(std::move(zarcanum_sig()));
         ++zc_ins_count;
-      }
-      else
-      {
-        // old fashioned non-hidden amount direct spend PoS scheme
-        // just placeholders, they will be filled in wallet2::prepare_and_sign_pos_block()
-        tx.vin.emplace_back(std::move(txin_to_key()));
-        tx.signatures.emplace_back(std::move(NLSAG_sig()));
       }
     }
 
@@ -870,17 +665,12 @@ namespace currency
     if (tx.attachment.size())
       add_attachments_info_to_extra(tx.extra, tx.attachment);
 
-    if (tx_hadrfork_id < ZANO_HARDFORK_06 && !have_type_in_variant_container<etc_tx_details_unlock_time2>(tx.extra))
-    {
-      //if stake unlock time was not set, then we can use simple "whole transaction" lock scheme 
-      set_tx_unlock_time(tx, height + CURRENCY_MINED_MONEY_UNLOCK_WINDOW);
-    }
 
     if (ogc_ptr)
       *ogc_ptr = tx_gen_context; // TODO @#@# consider refactoring (a lot of copying) -- sowle
 
 
-    if (tx.version > TRANSACTION_VERSION_PRE_HF4 && !pos)
+    if (!pos)
     {
       // This is for PoW blocks only, because PoS blocks proofs are handled in wallet2::prepare_and_sign_pos_block() due to the necessity of making Zarcanum proofs first
       // 
@@ -905,29 +695,7 @@ namespace currency
     return true;
   }
   //------------------------------------------------------------------
-  bool check_tx_bare_balance(const transaction& tx, uint64_t additional_inputs_amount_and_fees_for_mining_tx /* = 0 */)
-  {
-    // legacy checks for old fashioned tx with non-hidden amounts
-    CHECK_AND_ASSERT_MES(tx.version <= TRANSACTION_VERSION_PRE_HF4, false, "check_tx_bare_balance can't check post-HF4 txs");
-    uint64_t bare_outputs_sum = get_outs_money_amount(tx);
-    uint64_t bare_inputs_sum = get_inputs_money_amount(tx);
 
-    if (additional_inputs_amount_and_fees_for_mining_tx == 0)
-    {
-      // normal tx
-      CHECK_AND_ASSERT_MES(bare_inputs_sum >= bare_outputs_sum, false, "tx balance error: the sum of inputs (" << print_money_brief(bare_inputs_sum)
-        << ") is less than or equal to the sum of outputs (" << print_money_brief(bare_outputs_sum) << ")");
-    }
-    else
-    {
-      // miner tx
-      CHECK_AND_ASSERT_MES(bare_inputs_sum + additional_inputs_amount_and_fees_for_mining_tx == bare_outputs_sum, false,
-        "tx balance error: the sum of inputs (" << print_money_brief(bare_inputs_sum) <<
-        ") + additional inputs and fees (" << print_money_brief(additional_inputs_amount_and_fees_for_mining_tx) <<
-        ") is less than or equal to the sum of outputs (" << print_money_brief(bare_outputs_sum) << ")");
-    }
-    return true;
-  }
   //-----------------------------------------------------------------------------------------------
   bool validate_asset_operation_amount_commitment(asset_op_verification_context& context)
   {
@@ -956,14 +724,8 @@ namespace currency
   //------------------------------------------------------------------
   bool check_tx_balance(const transaction& tx, const crypto::hash& tx_id, uint64_t additional_inputs_amount_and_fees_for_mining_tx /* = 0 */)
   {
-    if (tx.version >= TRANSACTION_VERSION_POST_HF6)
-      return verify_balance_proof_hf6(tx, tx_id, additional_inputs_amount_and_fees_for_mining_tx);
-
-    if (tx.version >= TRANSACTION_VERSION_POST_HF4)
-      return verify_balance_proof_hf4(tx, tx_id, additional_inputs_amount_and_fees_for_mining_tx);
-
-    // pre-HF4 txs
-    return check_tx_bare_balance(tx, additional_inputs_amount_and_fees_for_mining_tx);
+    CHECK_AND_ASSERT_MES(tx.version == CURRENT_TRANSACTION_VERSION, false, "Unsupported transaction version");
+    return verify_balance_proof_native(tx, tx_id, additional_inputs_amount_and_fees_for_mining_tx);
   }
   //------------------------------------------------------------------
   bool derive_ephemeral_key_helper(const account_keys& ack, const crypto::public_key& tx_public_key, size_t real_output_index, keypair& in_ephemeral)
@@ -1018,22 +780,10 @@ namespace currency
   //---------------------------------------------------------------
   bool is_mixattr_applicable_for_fake_outs_counter(uint64_t out_tx_version, uint8_t mix_attr, uint64_t fake_outputs_count, const core_runtime_config& rtc)
   {
-    if (out_tx_version >= TRANSACTION_VERSION_POST_HF4)
-    {
-      if (mix_attr != CURRENCY_TO_KEY_OUT_FORCED_NO_MIX)
-        return fake_outputs_count >= rtc.hf4_minimum_mixins;
-      else
-        return fake_outputs_count == 0; // CURRENCY_TO_KEY_OUT_FORCED_NO_MIX
-    }
-    else
-    {
-      if (mix_attr >= CURRENCY_TO_KEY_OUT_FORCED_MIX_LOWER_BOUND)
-        return fake_outputs_count + 1 >= mix_attr;
-      else if (mix_attr == CURRENCY_TO_KEY_OUT_FORCED_NO_MIX)
-        return fake_outputs_count == 0;
-      else
-        return true;
-    }
+    CHECK_AND_ASSERT_MES(out_tx_version == CURRENT_TRANSACTION_VERSION, false, "Unsupported output transaction version");
+    if (mix_attr != CURRENCY_TO_KEY_OUT_FORCED_NO_MIX)
+      return fake_outputs_count >= rtc.hf4_minimum_mixins;
+    return fake_outputs_count == 0;
   }
   //---------------------------------------------------------------
   bool parse_amount(const std::string& str_amount_, uint64_t& amount, const size_t decimal_point /* = CURRENCY_DISPLAY_DECIMAL_POINT */)
@@ -1128,22 +878,7 @@ namespace currency
     if (is_coinbase(tx))
       return true;
 
-    if (tx.version <= TRANSACTION_VERSION_PRE_HF4)
-    {
-      // all amounts are open:  fee = sum(outputs) - sum(inputs)
 
-      uint64_t amount_in = 0;
-      uint64_t amount_out = get_outs_money_amount(tx);
-   
-      for(auto& in : tx.vin)
-        amount_in += get_amount_from_variant(in);
-
-      CHECK_AND_ASSERT_MES(amount_in >= amount_out, false, "transaction spends (" << print_money_brief(amount_in) << ") more than it has (" << print_money_brief(amount_out) << ")");
-      fee = amount_in - amount_out;
-      return true;
-    }
-
-    // tx.version > TRANSACTION_VERSION_PRE_HF4
     // all amounts are hidden with Pedersen commitments
     // therefore fee should be explicitly stated in the extra
     auto cb = [&](const zarcanum_tx_data_v1& ztd) -> bool {
@@ -1297,7 +1032,7 @@ namespace currency
     return true;
   }
   //---------------------------------------------------------------
-  // puts explicit fee amount to tx extra, should be used only for tx.verson > TRANSACTION_VERSION_PRE_HF4
+  // puts explicit fee amount to tx extra, used for native transactions
   bool add_tx_fee_amount_to_extra(transaction& tx, uint64_t fee, bool make_sure_its_unique /* = true */)
   {
     if (make_sure_its_unique)
@@ -1429,7 +1164,7 @@ namespace currency
     return true;
   }  
   //---------------------------------------------------------------
-  bool validate_ado_update_allowed(const asset_descriptor_base& new_ado, const asset_descriptor_base& prev_ado, bool hf6_active /* = false */)
+  bool validate_ado_update_allowed(const asset_descriptor_base& new_ado, const asset_descriptor_base& prev_ado)
   {
     if (new_ado.total_max_supply != prev_ado.total_max_supply) return false;
     if (new_ado.current_supply > prev_ado.total_max_supply) return false;
@@ -1439,16 +1174,16 @@ namespace currency
     //a.meta_info;
     //if (a.owner != b.owner) return false;
     if (new_ado.hidden_supply != prev_ado.hidden_supply) return false;
-    if (hf6_active && !validate_asset_meta_info(new_ado.meta_info)) return false; // ticker and full_name are fixed, thus only meta_info here
+    if (!validate_asset_meta_info(new_ado.meta_info)) return false; // ticker and full_name are fixed, thus only meta_info here
     
     return true;
   }
   //---------------------------------------------------------------
-  bool validate_ado_initial(const asset_descriptor_base& new_ado, bool hf6_active /* = false */)
+  bool validate_ado_initial(const asset_descriptor_base& new_ado)
   {
     if (new_ado.current_supply > new_ado.total_max_supply)
       return false;
-    if (hf6_active && !validate_asset_ticker_full_name_and_meta_info(new_ado))
+    if (!validate_asset_ticker_full_name_and_meta_info(new_ado))
       return false;
     return true;
   }
@@ -1535,8 +1270,9 @@ namespace currency
 
       crypto::scalar_t amount_mask = crypto::hash_helper_t::hs(CRYPTO_HDS_OUT_AMOUNT_MASK, h);
       out.encrypted_amount = de.amount ^ amount_mask.m_u64[0];
-      if (tx.version >= TRANSACTION_VERSION_POST_HF6)
-        out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1]; // different 64-bit slices of Keccak's output are computationally independent
+      {
+out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
+} // different 64-bit slices of Keccak's output are computationally independent
 
       CHECK_AND_ASSERT_MES(~de.flags & tx_destination_entry_flags::tdef_explicit_native_asset_id || de.asset_id == currency::native_coin_asset_id, false, "explicit_native_asset_id may be used only with native asset id");
       asset_blinding_mask = de.flags & tx_destination_entry_flags::tdef_explicit_native_asset_id ? 0 : crypto::hash_helper_t::hs(CRYPTO_HDS_OUT_ASSET_BLINDING_MASK, h); // s = Hs(domain_sep, Hs(8 * r * V, i))
@@ -1561,8 +1297,9 @@ namespace currency
 
       crypto::scalar_t amount_mask = crypto::hash_helper_t::hs(CRYPTO_HDS_OUT_AMOUNT_MASK, h);
       out.encrypted_amount = de.amount ^ amount_mask.m_u64[0];
-      if (tx.version >= TRANSACTION_VERSION_POST_HF6)
-        out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1]; // different 64-bit slices of Keccak's output are computationally independent
+      {
+out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
+} // different 64-bit slices of Keccak's output are computationally independent
 
       CHECK_AND_ASSERT_MES(~de.flags & tx_destination_entry_flags::tdef_explicit_native_asset_id || de.asset_id == currency::native_coin_asset_id, false, "explicit_native_asset_id may be used only with native asset id");
       asset_blinding_mask = de.flags & tx_destination_entry_flags::tdef_explicit_native_asset_id ? 0 : crypto::hash_helper_t::hs(CRYPTO_HDS_OUT_ASSET_BLINDING_MASK, h); // s = Hs(domain_sep, Hs(8 * r * V, i))
@@ -1605,7 +1342,7 @@ namespace currency
   //---------------------------------------------------------------
   bool construct_tx_out_gateway(const tx_destination_entry& de, size_t output_index, transaction& tx, std::set<uint16_t>& deriv_cache, tx_generation_context& tgc)
   {
-    CHECK_AND_ASSERT_MES(tx.version >= TRANSACTION_VERSION_POST_HF6, false, "unexpected tx version: " << tx.version);
+    CHECK_AND_ASSERT_MES(tx.version == CURRENT_TRANSACTION_VERSION, false, "unexpected tx version: " << tx.version);
 
     const gateway_address_id_type& gwa = boost::get<gateway_address_id_type>(de.addr.front());
 
@@ -1634,23 +1371,10 @@ namespace currency
   //---------------------------------------------------------------
   bool construct_tx_out(const tx_destination_entry& de, size_t output_index, transaction& tx, std::set<uint16_t>& deriv_cache, tx_generation_context& tgc)
   {
-    if (tx.version > TRANSACTION_VERSION_PRE_HF4)
-    {
-      CHECK_AND_ASSERT_MES(de.addr.size() != 0, false, "cannot construct tx output: empty addr vector was given");
-      CHECK_AND_ASSERT_MES(de.addr.size() == 1, false, "multisig not implemented for tx_out_zarcanum / tx_out_gateway");
-
-      if (de.addr.front().type() == typeid(account_public_address))
-        return construct_tx_out_zarcanum(de,  output_index, tx, deriv_cache, tgc);
-
-      if (de.addr.front().type() == typeid(gateway_address_id_type) && tx.version >= TRANSACTION_VERSION_POST_HF6)
-        return construct_tx_out_gateway(de,  output_index, tx, deriv_cache, tgc);
-
-      LOG_ERROR("construct_tx_out: unexpected output type: " << de.addr.front().type().name());
-      return false; // unknown output type
-    }
-
-    // fallback to legacy pre-HF4 outs creation
-    return construct_tx_out_bare(de,  output_index, tx, deriv_cache, tgc);
+    CHECK_AND_ASSERT_MES(tx.version == CURRENT_TRANSACTION_VERSION, false, "Unsupported transaction version");
+    CHECK_AND_ASSERT_MES(de.addr.size() == 1, false, "Native outputs require one destination address");
+    CHECK_AND_ASSERT_MES(de.addr.front().type() == typeid(account_public_address), false, "Unsupported native output type");
+    return construct_tx_out_zarcanum(de, output_index, tx, deriv_cache, tgc);
   }
   //---------------------------------------------------------------
   bool have_attachment_service_in_container(const std::vector<attachment_v>& av, const std::string& service_id, const std::string& instruction)
@@ -1690,13 +1414,12 @@ namespace currency
     const std::vector<attachment_v>& attachments,    
     transaction& tx,
     uint64_t tx_version,
-    size_t tx_hardfork_id,
     uint64_t unlock_time,
     uint8_t tx_outs_attr /* = CURRENCY_TO_KEY_OUT_RELAXED */, 
     bool shuffle /* = true */)
   {
     crypto::secret_key one_time_secret_key{};
-    return construct_tx(sender_account_keys, sources, destinations, std::vector<extra_v>(), attachments, tx, tx_version, tx_hardfork_id, one_time_secret_key, unlock_time, tx_outs_attr, shuffle);
+    return construct_tx(sender_account_keys, sources, destinations, std::vector<extra_v>(), attachments, tx, tx_version, one_time_secret_key, unlock_time, tx_outs_attr, shuffle);
   }
   //---------------------------------------------------------------
 
@@ -2188,10 +1911,9 @@ namespace currency
       }
 
       derivation = crypto_info.encrypted_key_derivation;
-      if (tx.version >= TRANSACTION_VERSION_POST_HF6)
-        encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key, derivation);
-      else
-        crypto::chacha_crypt_legacy(derivation, acc_keys.spend_secret_key);
+      {
+encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key, derivation);
+}
       LOG_PRINT_GREEN("DECRYPTING ON KEY: " << epee::string_tools::pod_to_hex(derivation) << ", key decrypted from sender address: " << currency::get_account_address_as_str(acc_keys.account_address), LOG_LEVEL_0);
       //validate derivation we here. Yoda style
       crypto::hash hash_for_check_sum = crypto::cn_fast_hash(&derivation, sizeof(derivation));
@@ -2231,7 +1953,6 @@ namespace currency
     }
     const crypto::public_key onetime_pub = get_tx_pub_key_from_extra(tx);
     
-    if (tx.version >= TRANSACTION_VERSION_POST_HF6)
     {
       // new encryption
       decrypt_payload_items_visitor v(derivation, decrypted_items, acc_keys, is_income, tx, onetime_pub);
@@ -2239,16 +1960,6 @@ namespace currency
         boost::apply_visitor(v, a);
       for (auto& a : tx.attachment)
         boost::apply_visitor(v, a);
-    }
-    else
-    {
-      // legacy encryption
-      decrypt_attach_visitor_legacy v(derivation, decrypted_items, acc_keys, is_income, tx, onetime_pub);
-      for (auto& a : tx.extra)
-        boost::apply_visitor(v, a);
-      decrypt_attach_visitor_legacy v2(derivation, decrypted_items, acc_keys, is_income, tx, onetime_pub);
-      for (auto& a : tx.attachment)
-        boost::apply_visitor(v2, a);
     }
     return true;
   }
@@ -2266,7 +1977,6 @@ namespace currency
     bool was_attachment_crypted_entries = false;
     bool was_extra_crypted_entries = false;
 
-    if (tx.version >= TRANSACTION_VERSION_POST_HF6)
     {
       // new encryption, mind the order in which the containers are encrypted
       bool was_crypted_items = false;
@@ -2288,33 +1998,6 @@ namespace currency
         //put encrypted derivation to let sender decrypt all this data from attachment/extra
         chs.encrypted_key_derivation = derivation;
         encrypt_decrypt_key_derivation_for_sender(tx_random_key.pub, sender_keys.spend_secret_key, chs.encrypted_key_derivation);
-        if (was_extra_crypted_entries)
-          tx.extra.push_back(chs);
-        else
-          tx.attachment.push_back(chs);
-      }
-    }
-    else
-    {
-      // legacy encryption
-      encrypt_attach_visitor_legacy v(was_attachment_crypted_entries, derivation, tx_random_key, destination_addr, sender_keys);
-      for (auto& a : tx.attachment)
-        boost::apply_visitor(v, a);
-
-      encrypt_attach_visitor_legacy v2(was_extra_crypted_entries, derivation, tx_random_key, destination_addr, sender_keys);
-      for (auto& a : tx.extra)
-        boost::apply_visitor(v2, a);
-
-
-      if (was_attachment_crypted_entries || was_extra_crypted_entries)
-      {
-        crypto::hash hash_for_check_sum = crypto::cn_fast_hash(&derivation, sizeof(derivation));
-        tx_crypto_checksum chs;
-        //put derivation hash to be sure that we decrypting right way
-        chs.derivation_hash = *(uint32_t*)&hash_for_check_sum;
-        //put encrypted derivation to let sender decrypt all this data from attachment/extra
-        chs.encrypted_key_derivation = derivation;
-        crypto::chacha_crypt_legacy(chs.encrypted_key_derivation, sender_keys.spend_secret_key);
         if (was_extra_crypted_entries)
           tx.extra.push_back(chs);
         else
@@ -2451,7 +2134,6 @@ namespace currency
     const std::vector<attachment_v>& attachments,
     transaction& tx,
     uint64_t tx_version,
-    size_t tx_hardfork_id,
     crypto::secret_key& one_time_secret_key,
     uint64_t unlock_time,
     uint8_t tx_outs_attr,
@@ -2464,7 +2146,7 @@ namespace currency
     //in case if there is no real targets we use sender credentials to encrypt attachments
     account_public_address crypt_destination_addr = get_crypt_address_from_destinations(sender_account_keys, destinations);
 
-    return construct_tx(sender_account_keys, sources, destinations, extra, attachments, tx, tx_version, tx_hardfork_id, one_time_secret_key, unlock_time,
+    return construct_tx(sender_account_keys, sources, destinations, extra, attachments, tx, tx_version, one_time_secret_key, unlock_time,
       crypt_destination_addr,
       0,
       tx_outs_attr,
@@ -2478,7 +2160,6 @@ namespace currency
     const std::vector<attachment_v>& attachments,
     transaction& tx,
     uint64_t tx_version,
-    size_t tx_hardfork_id,
     crypto::secret_key& one_time_secret_key,
     uint64_t unlock_time,
     const account_public_address& crypt_destination_addr,
@@ -2490,7 +2171,6 @@ namespace currency
     //extra copy operation, but creating transaction is not sensitive to this
     finalize_tx_param ftp{};
     ftp.tx_version = tx_version;
-    ftp.tx_hardfork_id = tx_hardfork_id;
     ftp.sources = sources;
     ftp.prepared_destinations = destinations;
     ftp.extra = extra;
@@ -2732,7 +2412,7 @@ namespace currency
       adb.meta_info         = "";
       adb.owner             = currency::null_pkey;
       adb.hidden_supply     = false;
-      adb.version           = 0;
+      adb.version           = ASSET_DESCRIPTOR_BASE_CURRENT_VERSION;
       return adb;
     }();
 
@@ -2770,7 +2450,6 @@ namespace currency
         }
       }
       adb.current_supply = amount_of_emitted_asset;
-      if (ado.version >= ASSET_DESCRIPTOR_BASE_HF5_VER)
       {
         ado.opt_amount = amount_of_emitted_asset;       // TODO: support hidden supply -- sowle
       }
@@ -2803,12 +2482,6 @@ namespace currency
           amount_of_burned_assets -= item.amount;
         }
       }
-      if (ado.version < ASSET_DESCRIPTOR_BASE_HF5_VER)
-      {
-        CHECK_AND_ASSERT_THROW_MES(ado.opt_descriptor.has_value(), "Internal error: opt_descriptor unset during ASSET_DESCRIPTOR_OPERATION_PUBLIC_BURN for version less then 2");
-        ado.opt_descriptor->current_supply -= amount_of_burned_assets;
-      }
-      else
       {
         if (ado.opt_descriptor.has_value())
           LOG_PRINT_YELLOW("\nWARNING: opt_descriptor is set for ASSET_DESCRIPTOR_OPERATION_PUBLIC_BURN when ado.version is >= 2\n", LOG_LEVEL_0);
@@ -2841,12 +2514,6 @@ namespace currency
             item.asset_id = gen_context.ao_asset_id;
           }
         }
-        if (ado.version < ASSET_DESCRIPTOR_BASE_HF5_VER)
-        {
-          CHECK_AND_ASSERT_THROW_MES(ado.opt_descriptor.has_value(), "Internal error: opt_descriptor unset during ASSET_DESCRIPTOR_OPERATION_EMIT for version less then 2");
-          ado.opt_descriptor->current_supply += amount_of_emitted_asset;
-        }
-        else
         {
           if (ado.opt_descriptor.has_value())
             LOG_PRINT_YELLOW("\nWARNING: opt_descriptor is set for ASSET_DESCRIPTOR_OPERATION_EMIT when ado.version is >= 2\n", LOG_LEVEL_0);
@@ -2890,7 +2557,8 @@ namespace currency
 
     result.ftp = ftp;
     CHECK_AND_ASSERT_MES(sources.size() <= CURRENCY_TX_MAX_ALLOWED_INPUTS,    false, "Too many inputs: "  << sources.size()      << ", max allowed: " << CURRENCY_TX_MAX_ALLOWED_INPUTS << ". Tx cannot be constructed.");
-    uint64_t tx_max_allowed_outs = ftp.tx_version >= TRANSACTION_VERSION_POST_HF4 ? CURRENCY_TX_MAX_ALLOWED_OUTS : CURRENCY_TX_MAX_ALLOWED_OUTS_PRE_HF4;
+    CHECK_AND_ASSERT_MES(ftp.tx_version == CURRENT_TRANSACTION_VERSION, false, "Unsupported transaction version");
+    uint64_t tx_max_allowed_outs = CURRENCY_TX_MAX_ALLOWED_OUTS;
     CHECK_AND_ASSERT_MES(destinations.size() <= tx_max_allowed_outs, false, "Too many outputs: " << destinations.size() << ", max allowed: " << tx_max_allowed_outs   << ". Tx cannot be constructed.");
 
     bool append_mode = false;
@@ -2906,8 +2574,6 @@ namespace currency
       tx.proofs.clear();
 
       tx.version = ftp.tx_version;
-      if (tx.version >= TRANSACTION_VERSION_POST_HF5)
-        tx.hardfork_id = ftp.tx_hardfork_id;
 
       if (unlock_time != 0)
         set_tx_unlock_time(tx, unlock_time);
@@ -3097,7 +2763,6 @@ namespace currency
     //gen_context.resize(zc_inputs_count, tx.vout.size() + shuffled_dsts.size());
 
     // ASSET oprations handling
-    if (tx.version > TRANSACTION_VERSION_PRE_HF4)
     {
       asset_descriptor_operation* pado = get_type_in_variant_container<asset_descriptor_operation>(tx.extra);
       if (pado)
@@ -3150,7 +2815,6 @@ namespace currency
     }
 
     //sort inputs and mapping if it's zarcanum hardfork
-    if (tx.version > TRANSACTION_VERSION_PRE_HF4)
     {
       //1 sort mapping
       std::sort(inputs_mapping.begin(), inputs_mapping.end(), [&](size_t a, size_t b) {
@@ -3245,8 +2909,7 @@ namespace currency
     //
     // proofs (transaction-wise, not pre-input)
     //
-    if (tx.version > TRANSACTION_VERSION_PRE_HF4 &&
-      (append_mode || (flags & TX_FLAG_SIGNATURE_MODE_SEPARATE) == 0))
+    if ((append_mode || (flags & TX_FLAG_SIGNATURE_MODE_SEPARATE) == 0))
     {
       // asset surjection proof
       bool r = generate_asset_surjection_proof(tx_prefix_hash, has_non_zc_inputs, gen_context, tx);
@@ -3296,17 +2959,9 @@ namespace currency
 
 
   //---------------------------------------------------------------
-  uint64_t get_tx_version_and_hardfork_id(uint64_t tx_expected_block_height, size_t& tx_hardfork_id)
-  {
-    tx_hardfork_id = compatibility_wire_marker(tx_expected_block_height);
-    return is_ordinary_block_height(tx_expected_block_height) ? CURRENT_TRANSACTION_VERSION : TRANSACTION_VERSION_PRE_HF4;
-  }
+
   //---------------------------------------------------------------
-  uint64_t get_tx_version(uint64_t tx_expected_block_height)
-  {
-    [[maybe_unused]] size_t tx_hardfork_id{};
-    return get_tx_version_and_hardfork_id(tx_expected_block_height, tx_hardfork_id);
-  }
+
   //---------------------------------------------------------------
   // TODO @#@# this function is obsolete and needs to be re-written
   uint64_t get_reward_from_miner_tx(const transaction& tx)
@@ -3525,7 +3180,7 @@ namespace currency
   {
     for (const auto& in : tx.vin)
     {
-      if (tx.hardfork_id > ZANO_HARDFORK_04_ZARCANUM && (in.type() == typeid(txin_to_key) || in.type() == typeid(txin_zc_input)))
+      if ((in.type() == typeid(txin_to_key) || in.type() == typeid(txin_zc_input)))
       {
         const std::vector<txout_ref_v>& key_offsets = in.type() == typeid(txin_to_key) ? boost::get<txin_to_key>(in).key_offsets : boost::get<txin_zc_input>(in).key_offsets;
 
@@ -3960,7 +3615,7 @@ namespace currency
     return true;
   }
   //---------------------------------------------------------------
-  bool set_payment_id_to_tx(std::vector<attachment_v>& att, const std::string& payment_id, bool is_in_hardfork4)
+  bool set_payment_id_to_tx(std::vector<attachment_v>& att, const std::string& payment_id)
   {
     if (!is_payment_id_size_ok(payment_id))
       return false;
@@ -3968,10 +3623,7 @@ namespace currency
     tx_service_attachment tsa = AUTO_VAL_INIT(tsa);
     tsa.service_id = BC_PAYMENT_ID_SERVICE_ID;
     tsa.body = payment_id;
-    if (is_in_hardfork4)
-    {
-      tsa.flags = TX_SERVICE_ATTACHMENT_ENCRYPT_BODY;
-    }
+    tsa.flags = TX_SERVICE_ATTACHMENT_ENCRYPT_BODY;
     att.push_back(tsa);
     return true;
   }
@@ -4319,55 +3971,50 @@ namespace currency
   //---------------------------------------------------------------
   bool generate_genesis_block(block& bl)
   {
-    //genesis block
-    bl = boost::value_initialized<block>();
 
-#ifndef TESTNET
-//    std::string genesis_coinbase_tx_hex((const char*)&ggenesis_tx_raw, sizeof(ggenesis_tx_raw));
-
-#else 
-    std::string genesis_coinbase_tx_hex = "";
-#endif
-
-    //genesis proof phrase: "Liverpool beat Barcelona: Greatest Champions League comebacks of all time"
-    //taken from: https://www.bbc.com/sport/football/48163330
-    //sha3-256 from proof phrase:  a074236b1354901d5dbc029c0ac4c05c948182c34f3030f32b0c93aee7ba275c (included in genesis block)
-
-
-#ifdef FORK_DEVNET
-    CHECK_AND_ASSERT_MES(FORK_DEVNET_HAS_GENESIS, false, "Devnet genesis report required");
-    blobdata tx_bl;
-    CHECK_AND_ASSERT_MES(epee::string_tools::parse_hexstr_to_binbuff(std::string(FORK_DEVNET_GENESIS_TX_HEX), tx_bl), false, "Invalid devnet genesis blob");
-#else
-    blobdata tx_bl((const char*)&ggenesis_tx_raw, sizeof(ggenesis_tx_raw));
-#endif
-    //string_tools::parse_hexstr_to_binbuff(genesis_coinbase_tx_hex, tx_bl);
-    bool r = parse_and_validate_tx_from_blob(tx_bl, bl.miner_tx);
-    CHECK_AND_ASSERT_MES(r, false, "failed to parse coinbase tx from hard coded blob");
-    bl.major_version = BLOCK_MAJOR_VERSION_GENESIS;
-    bl.minor_version = BLOCK_MINOR_VERSION_GENESIS;
+    bl = block{};
+    CHECK_AND_ASSERT_MES(FORK_DEVNET_HAS_GENESIS, false, "Native devnet genesis report required");
+    blobdata tx_bl, canonical;
+    CHECK_AND_ASSERT_MES(epee::string_tools::parse_hexstr_to_binbuff(std::string(FORK_DEVNET_GENESIS_TX_HEX), tx_bl) &&
+      parse_and_validate_tx_from_blob(tx_bl, bl.miner_tx) &&
+      tx_to_blob(bl.miner_tx, canonical) && canonical == tx_bl, false, "Invalid native genesis blob");
+    bl.major_version = CURRENT_BLOCK_MAJOR_VERSION;
+    bl.minor_version = CURRENT_BLOCK_MINOR_VERSION;
     bl.timestamp = 0;
     bl.nonce = CURRENCY_GENESIS_NONCE;
-#ifdef FORK_DEVNET
-    CHECK_AND_ASSERT_MES(is_coinbase(bl.miner_tx) && get_block_height(bl.miner_tx) == 0 &&
-      bl.miner_tx.version == TRANSACTION_VERSION_PRE_HF4 &&
-      bl.miner_tx.vout.size() == FORK_DEVNET_GENESIS_OUTPUT_COUNT &&
-      get_tx_pub_key_from_extra(bl.miner_tx) != null_pkey &&
-      get_transaction_hash(bl.miner_tx) == epee::string_tools::hex_to_pod<crypto::hash>(FORK_DEVNET_GENESIS_TX_HASH),
-      false, "Devnet genesis coinbase metadata mismatch");
-    uint64_t total = 0;
-    for (const auto& v : bl.miner_tx.vout)
+    const auto& tx = bl.miner_tx;
+    const auto tx_id = get_transaction_hash(tx);
+    CHECK_AND_ASSERT_MES(tx.version == CURRENT_TRANSACTION_VERSION && tx.vin.size() == 1 &&
+      is_coinbase(tx) && get_block_height(tx) == 0 &&
+      tx.vout.size() == FORK_DEVNET_GENESIS_OUTPUT_COUNT &&
+      tx.vout.size() >= CURRENCY_TX_MIN_ALLOWED_OUTS && tx.vout.size() <= CURRENCY_TX_MAX_ALLOWED_OUTS &&
+      tx.signatures.empty() && tx.attachment.empty() &&
+      get_tx_pub_key_from_extra(tx) != null_pkey &&
+      tx_id == epee::string_tools::hex_to_pod<crypto::hash>(FORK_DEVNET_GENESIS_TX_HASH),
+      false, "Native genesis metadata mismatch");
+    for (const auto& v : tx.vout)
     {
-      const auto* out = boost::get<tx_out_bare>(&v);
-      CHECK_AND_ASSERT_MES(out && out->amount && out->amount <= PREMINE_AMOUNT - total, false, "Invalid devnet genesis amount");
-      const auto* key = boost::get<txout_to_key>(&out->target);
-      CHECK_AND_ASSERT_MES(key && key->key != null_pkey, false, "Invalid devnet genesis recipient");
-      total += out->amount;
+      const auto* out = boost::get<tx_out_zarcanum>(&v);
+      CHECK_AND_ASSERT_MES(out && out->stealth_address != null_pkey &&
+        out->blinded_asset_id == native_coin_asset_id_1div8, false, "Invalid genesis output");
     }
-    CHECK_AND_ASSERT_MES(total == PREMINE_AMOUNT && get_block_hash(bl) == gdefault_genesis, false, "Devnet genesis amount or hash mismatch");
-#endif
+    etc_coinbase_block_cumulative_size cumulative{};
+    CHECK_AND_ASSERT_MES(count_type_in_variant_container<etc_coinbase_block_cumulative_size>(tx.extra) == 1 &&
+      get_type_in_variant_container(tx.extra, cumulative) && cumulative.v == 0,
+      false, "Invalid genesis cumulative block size");
+    CHECK_AND_ASSERT_MES(tx.proofs.size() == 2 &&
+      count_type_in_variant_container<zc_outs_range_proof>(tx.proofs) == 1 &&
+      count_type_in_variant_container<zc_balance_proof>(tx.proofs) == 1,
+      false, "Invalid genesis proof types");
+    std::vector<zc_outs_range_proofs_with_commitments> range_proofs;
+    CHECK_AND_ASSERT_MES(check_tx_balance(tx, tx_id, PREMINE_AMOUNT) &&
+      verify_asset_surjection_proof(tx, tx_id) &&
+      collect_rangeproofs_data_from_tx(tx, tx_id, range_proofs) &&
+      verify_multiple_zc_outs_range_proofs(range_proofs) &&
+      get_block_hash(bl) == gdefault_genesis, false, "Native genesis proof, emission or block hash mismatch");
     LOG_PRINT_GREEN("Generated genesis: " << get_block_hash(bl), LOG_LEVEL_0);
     return true;
+
   }
   //----------------------------------------------------------------------------------------------------
   const crypto::hash& get_genesis_hash(bool need_to_set, const crypto::hash& h)
@@ -4480,24 +4127,6 @@ namespace currency
   //---------------------------------------------------------------
   bool check_native_coins_amount_burnt_in_outs(const transaction& tx, const uint64_t amount, uint64_t* p_amount_burnt /* = nullptr */)
   {
-    if (tx.version <= TRANSACTION_VERSION_PRE_HF4)
-    {
-      uint64_t sum_of_bare_outs_burnt = 0;
-      for (const auto& out : tx.vout)
-      {
-        VARIANT_SWITCH_BEGIN(out);
-        VARIANT_CASE_CONST(tx_out_bare, out)
-          if (out.target.type() != typeid(txout_to_key))
-            continue;
-        const txout_to_key& o = boost::get<txout_to_key>(out.target);
-        if (o.key == null_pkey)
-          sum_of_bare_outs_burnt += out.amount;
-        VARIANT_SWITCH_END();
-      }
-      if (p_amount_burnt)
-        *p_amount_burnt = sum_of_bare_outs_burnt;
-      return sum_of_bare_outs_burnt >= amount;
-    }
 
     // post HF-4 txs
     // assuming: zero out pubkey, explicit asset_id, zero amount blinding mask
@@ -5395,7 +5024,7 @@ namespace currency
 
   const boost::multiprecision::uint1024_t adjusting_multiplier = get_adjuster_for_fork_choice_rule_hf4();
 
-  boost::multiprecision::uint1024_t get_a_to_b_relative_cumulative_difficulty_hf6(const wide_difficulty_type& difficulty_pos_at_split_point,
+  boost::multiprecision::uint1024_t get_a_to_b_relative_cumulative_difficulty_native(const wide_difficulty_type& difficulty_pos_at_split_point,
     const wide_difficulty_type& difficulty_pow_at_split_point,
     const difficulties& a_diff,
     const difficulties& b_diff)

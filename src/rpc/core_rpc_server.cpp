@@ -140,6 +140,7 @@ namespace currency
     //
     // unconditional values 
     //
+    res.protocol_version = CURRENT_TRANSACTION_VERSION;
     res.height = m_core.get_current_blockchain_size();
     res.tx_count = m_core.get_blockchain_storage().get_total_transactions() - res.height; //without coinbase
     res.tx_pool_size = m_core.get_pool_transactions_count();
@@ -366,7 +367,7 @@ namespace currency
       res.status = API_RETURN_CODE_FAIL;
       return false;
     }
-    res.current_hardfork = compatibility_wire_marker(res.current_height);
+    res.protocol_version = CURRENT_TRANSACTION_VERSION;
 
     for(auto& b: bs)
     {
@@ -394,7 +395,7 @@ namespace currency
     LOG_PRINT_L2("[on_get_blocks]: Prevalidating....");
 
     res.current_height   = m_core.get_blockchain_storage().get_current_blockchain_size();
-    res.current_hardfork = compatibility_wire_marker(res.current_height);
+    res.protocol_version = CURRENT_TRANSACTION_VERSION;
 
     if (req.block_ids.empty())
     {
@@ -898,7 +899,7 @@ namespace currency
     //fill destinations
     std::string legacy_tx_wide_payment_id;
     epee::json_rpc::error er_local{};
-    bool r = rpc_fill_destinations_helper(req.destinations, ftp.prepared_destinations, ftp.extra, true, er_local, legacy_tx_wide_payment_id, false, req.origin_gateway_id, [&](const std::string& address, currency::address_v& addr_v, std::string& embedded_payment_id) {
+    bool r = rpc_fill_destinations_helper(req.destinations, ftp.prepared_destinations, ftp.extra, er_local, legacy_tx_wide_payment_id, false, req.origin_gateway_id, [&](const std::string& address, currency::address_v& addr_v, std::string& embedded_payment_id) {
       tools::core_fast_rpc_proxy tmp_proxy(*this);
       if (!tmp_proxy.get_transfer_address(address, addr_v, embedded_payment_id))
       {
@@ -953,7 +954,6 @@ namespace currency
     ftp.tx_outs_attr  = CURRENCY_TO_KEY_OUT_RELAXED;
     ftp.tx_version    = m_core.get_current_tx_version();
     ftp.spend_pub_key = req.origin_gateway_id;
-    ftp.tx_hardfork_id = m_core.get_current_hardfork_id();
 
     if (req.service_entries_permanent)
       ftp.extra.insert(ftp.extra.end(), req.service_entries.begin(), req.service_entries.end());
@@ -1199,7 +1199,6 @@ namespace currency
     ftp.tx_outs_attr = CURRENCY_TO_KEY_OUT_RELAXED;
     ftp.tx_version = m_core.get_current_tx_version();
     ftp.spend_pub_key = req.address_id;
-    ftp.tx_hardfork_id = m_core.get_current_hardfork_id();
     ftp.extra.push_back(gwdo);
 
     bool r = currency::construct_tx(dummy_keys, ftp, ftx);
@@ -2347,7 +2346,6 @@ namespace currency
   //------------------------------------------------------------------------------------------------------------------------------
   uint64_t core_rpc_server::get_block_reward(const block& blk, const crypto::hash& h)
   {
-    if (blk.miner_tx.version >= TRANSACTION_VERSION_POST_HF4)
     {
       uint64_t reward_with_fee = 0;
       m_core.get_blockchain_storage().get_block_reward_by_hash(h, reward_with_fee);

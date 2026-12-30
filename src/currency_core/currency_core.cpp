@@ -96,13 +96,9 @@ namespace currency
   //-----------------------------------------------------------------------------------------------
   uint64_t core::get_current_tx_version() const
   {
-    return get_tx_version(m_blockchain_storage.get_current_blockchain_size());
+    return CURRENT_TRANSACTION_VERSION;
   }
   //-----------------------------------------------------------------------------------------------
-  size_t core::get_current_hardfork_id() const
-  {
-    return m_blockchain_storage.get_current_hardfork_id();
-  }
   //-----------------------------------------------------------------------------------------------
   uint64_t core::get_top_block_height() const
   {

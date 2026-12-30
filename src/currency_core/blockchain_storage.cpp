@@ -614,13 +614,12 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
   } 
 
   // A fixed protocol never rolls back the database to an activation height.
-  // Until the native wire codec lands, reject incompatible modern-devnet history.
   if (m_db_blocks.size() > 1)
   {
     auto first = m_db_blocks[1];
     CHECK_AND_ASSERT_MES(first->bl.major_version == CURRENT_BLOCK_MAJOR_VERSION &&
-      first->bl.miner_tx.version == CURRENT_TRANSACTION_VERSION &&
-      first->bl.miner_tx.hardfork_id == ZANO_HARDFORK_07,
+      first->bl.minor_version == CURRENT_BLOCK_MINOR_VERSION &&
+      first->bl.miner_tx.version == CURRENT_TRANSACTION_VERSION,
       false, "Incompatible CryptoPlatform protocol history; refusing to truncate the devnet database");
   }
 
@@ -1500,7 +1499,6 @@ wide_difficulty_type blockchain_storage::calc_diff_at_h_from_timestamps(std::vec
 {
   wide_difficulty_type dif;
   TIME_MEASURE_START_PD(target_calculating_calc);
-  if (is_ordinary_block_height(h))
   {
     dif = next_difficulty_2(timestamps, commulative_difficulties, pos ? global_difficulty_pos_target : global_difficulty_pow_target, pos ? global_difficulty_pos_starter : global_difficulty_pow_starter);
 #if defined(TESTNET) && (CURRENCY_FORMATION_VERSION > 103)
@@ -1511,10 +1509,6 @@ wide_difficulty_type blockchain_storage::calc_diff_at_h_from_timestamps(std::vec
     }
 #endif 
 
-  }
-  else
-  {
-    dif = next_difficulty_1(timestamps, commulative_difficulties, pos ? global_difficulty_pos_target : global_difficulty_pow_target, pos ? global_difficulty_pos_starter : global_difficulty_pow_starter);
   }
   TIME_MEASURE_FINISH_PD(target_calculating_calc);
   return dif;
@@ -1645,40 +1639,14 @@ bool blockchain_storage::prevalidate_miner_transaction(const block& b, uint64_t 
   }
   if (pos)
   {
-    if (uses_ordinary_rules_at_height(height)) // TODO @#@# consider moving to validate_native_transaction
-      CHECK_AND_ASSERT_MES(b.miner_tx.vin[1].type() == typeid(txin_zc_input), false, "coinstake tx has incorrect type of input #1: " << b.miner_tx.vin[1].type().name());
-    else
-      CHECK_AND_ASSERT_MES(b.miner_tx.vin[1].type() == typeid(txin_to_key), false, "coinstake tx has incorrect type of input #1: " << b.miner_tx.vin[1].type().name());
+    {
+CHECK_AND_ASSERT_MES(b.miner_tx.vin[1].type() == typeid(txin_zc_input), false, "coinstake tx has incorrect type of input #1: " << b.miner_tx.vin[1].type().name());
+}
   }
 
-  if (uses_ordinary_rules_at_height(height))
-  {
-    if (!uses_ordinary_rules_at_height(height))
-    {
-      // new rules that allow different unlock time in coinbase outputs
-      uint64_t max_unlock_time = 0;
-      uint64_t min_unlock_time = 0;
-      bool r = get_tx_max_min_unlock_time(b.miner_tx, max_unlock_time, min_unlock_time);
-      CHECK_AND_ASSERT_MES(r && min_unlock_time >= height + CURRENCY_MINED_MONEY_UNLOCK_WINDOW,
-        false,
-        "coinbase transaction has wrong min_unlock_time: " << min_unlock_time << ", expected to be greater than or equal to " << height + CURRENCY_MINED_MONEY_UNLOCK_WINDOW);
-    }
-  }
-  else
-  {
-    // pre-hard fork rules that don't allow different unlock time in coinbase outputs
-    uint64_t max_unlock_time = 0;
-    uint64_t min_unlock_time = 0;
-    bool r = get_tx_max_min_unlock_time(b.miner_tx, max_unlock_time, min_unlock_time);
-    CHECK_AND_ASSERT_MES(r && max_unlock_time == min_unlock_time && min_unlock_time == height + CURRENCY_MINED_MONEY_UNLOCK_WINDOW,
-      false,
-      "coinbase transaction has wrong min_unlock_time: " << min_unlock_time << " or max_unlock_time: " << max_unlock_time <<
-      ", expected: " << height + CURRENCY_MINED_MONEY_UNLOCK_WINDOW);
-  }
 
   CHECK_AND_ASSERT_MES(b.miner_tx.attachment.empty(), false, "coinbase transaction has attachments; attachments are not allowed for coinbase transactions.");
 
-  if (uses_ordinary_rules_at_height(height)) // TODO @#@# consider moving to validate_native_transaction
   {
     // TODO: consider moving these to hardfork specific validation
     CHECK_AND_ASSERT_MES(b.miner_tx.proofs.size() == 2 || b.miner_tx.proofs.size() == 3, false, "coinbase transaction has incorrect number of proofs (" << b.miner_tx.proofs.size() << "), expected 3");
@@ -1690,23 +1658,6 @@ bool blockchain_storage::prevalidate_miner_transaction(const block& b, uint64_t 
     CHECK_AND_ASSERT_MES(bp_count == 1, false, "unexpected number of balance proofs:" << bp_count);
     size_t gw_outs = count_type_in_variant_container<tx_out_gateway>(b.miner_tx.vout);
     CHECK_AND_ASSERT_MES(gw_outs == 0, false, "coinbase transaction has gateway outputs; gateway outputs are not allowed for coinbase transactions.");
-  }
-  else if (uses_ordinary_rules_at_height(height)) // TODO @#@# consider moving to validate_native_transaction
-  {
-    CHECK_AND_ASSERT_MES(b.miner_tx.proofs.size() == 3, false, "coinbase transaction has incorrect number of proofs (" << b.miner_tx.proofs.size() << "), expected 3");
-    CHECK_AND_ASSERT_MES(b.miner_tx.proofs[0].type() == typeid(zc_asset_surjection_proof), false, "coinbase transaction has incorrect type of proof #0 (expected: zc_asset_surjection_proof)");
-    CHECK_AND_ASSERT_MES(b.miner_tx.proofs[1].type() == typeid(zc_outs_range_proof), false, "coinbase transaction has incorrect type of proof #1 (expected: zc_outs_range_proof)");
-    CHECK_AND_ASSERT_MES(b.miner_tx.proofs[2].type() == typeid(zc_balance_proof), false, "coinbase transaction has incorrect type of proof #2 (expected: zc_balance_proof)");
-  }
-  else
-  {
-    if(!check_bare_outs_overflow(b.miner_tx))
-    {
-      LOG_PRINT_RED_L0("miner transaction have money overflow in block " << get_block_hash(b));
-      return false;
-    }
-
-    CHECK_AND_ASSERT_MES(b.miner_tx.proofs.size() == 0, false, "pre-HF4 coinbase shoudn't have non-empty proofs containter");
   }
 
   return true;
@@ -1730,21 +1681,17 @@ bool blockchain_storage::validate_miner_transaction(const transaction& miner_tx,
                                                     uint64_t block_reward_without_fee) const
 {
   uint64_t block_reward = block_reward_without_fee;
-  // before HF4: add tx fee to the block reward; after HF4: burn fees, so they don't count in block_reward
-  if (miner_tx.version < TRANSACTION_VERSION_POST_HF4)
-  {
-    block_reward += fee;
-  }
+  // Native transaction fees are burned.
 
-  crypto::hash tx_id_for_post_hf4_era = miner_tx.version > TRANSACTION_VERSION_PRE_HF4 ? get_transaction_hash(miner_tx) : null_hash; // used in the input context for the proofs for txs ver >= 2
-  if (!check_tx_balance(miner_tx, tx_id_for_post_hf4_era, block_reward))
+  crypto::hash miner_tx_id = get_transaction_hash(miner_tx); // used in the input context for the proofs for txs ver >= 2
+  if (!check_tx_balance(miner_tx, miner_tx_id, block_reward))
   {
     LOG_ERROR("coinbase transaction balance check failed. Block reward is " << print_money_brief(block_reward) << " (" << print_money(block_reward_without_fee) << "+" << print_money(fee) << "), tx:");
     LOG_PRINT_L0(currency::obj_to_json_str(miner_tx));
     return false;
   }
 
-  if (!verify_asset_surjection_proof(miner_tx, tx_id_for_post_hf4_era))
+  if (!verify_asset_surjection_proof(miner_tx, miner_tx_id))
   {
     LOG_ERROR("asset surjection proof verification failed for miner tx");
     return false;
@@ -1853,7 +1800,7 @@ bool blockchain_storage::create_block_template(const create_block_template_param
   
 
   height = m_db_blocks.size();
-  b.major_version = (is_ordinary_block_height(height) ? CURRENT_BLOCK_MAJOR_VERSION : BLOCK_MAJOR_VERSION_GENESIS);
+  b.major_version = CURRENT_BLOCK_MAJOR_VERSION;
 
   b.minor_version = CURRENT_BLOCK_MINOR_VERSION;
   b.prev_id = get_top_block_id();
@@ -1903,10 +1850,8 @@ bool blockchain_storage::create_block_template(const create_block_template_param
 
   resp.txs_fee = fee;
 
-  size_t tx_hardfork_id = 0;
-  size_t tx_version = get_tx_version_and_hardfork_id(height, tx_hardfork_id);
+  const size_t tx_version = CURRENT_TRANSACTION_VERSION;
 
-  if (tx_hardfork_id >= ZANO_HARDFORK_06)
   {
     etc_coinbase_block_cumulative_size entry = {};
     entry.v = txs_size;
@@ -1926,7 +1871,7 @@ bool blockchain_storage::create_block_template(const create_block_template_param
                                                    resp.block_reward_without_fee,
                                                    resp.block_reward,
                                                    tx_version,
-                                                   tx_hardfork_id,
+
                                                    ex_nonce, 
                                                    CURRENCY_MINER_TX_MAX_OUTS, 
                                                    pos,
@@ -1935,14 +1880,8 @@ bool blockchain_storage::create_block_template(const create_block_template_param
   CHECK_AND_ASSERT_MES(r, false, "Failed to construc miner tx, first chance");
   uint64_t coinbase_size = get_object_blobsize(b.miner_tx);
   // "- 100" - to reserve room for PoS additions into miner tx
-  if (b.miner_tx.hardfork_id >= ZANO_HARDFORK_06)
   {
-    CHECK_AND_ASSERT_MES(coinbase_size < CURRENCY_COINBASE_BLOB_RESERVED_SIZE_HF6, false, "Failed to get block template (coinbase_size = " << coinbase_size << ") << coinbase structue: "
-      << ENDL << obj_to_json_str(b.miner_tx));
-  }
-  else
-  {
-    CHECK_AND_ASSERT_MES(coinbase_size < CURRENCY_COINBASE_BLOB_RESERVED_SIZE - 100, false, "Failed to get block template (coinbase_size = " << coinbase_size << ") << coinbase structue: "
+    CHECK_AND_ASSERT_MES(coinbase_size < CURRENCY_NATIVE_COINBASE_BLOB_RESERVED_SIZE, false, "Failed to get block template (coinbase_size = " << coinbase_size << ") << coinbase structue: "
       << ENDL << obj_to_json_str(b.miner_tx));
   }
 
@@ -2323,10 +2262,9 @@ bool blockchain_storage::handle_alternative_block(const block& b, const crypto::
     if (pos_block)
     {
       ss_pow_pos_info << "PoS:\t" << abei.stake_hash << ", stake amount: ";
-      if (abei.bl.miner_tx.version >= TRANSACTION_VERSION_POST_HF4)
-        ss_pow_pos_info << "hidden";
-      else
-        ss_pow_pos_info << print_money_brief(pos_amount) << ", final_difficulty: " << pos_diff_final;
+      {
+ss_pow_pos_info << "hidden";
+}
       proof = abei.stake_hash;
     }
     else
@@ -2416,30 +2354,7 @@ bool blockchain_storage::is_reorganize_required(const block_extended_info& main_
   const block_extended_info& alt_chain_bei = alt_chain.back()->second;
   const block_extended_info& connection_point = alt_chain.front()->second;
 
-  if (!is_ordinary_block_height(connection_point.height))
   {
-    //use pre-hard fork #1, old-style comparing
-    if (main_chain_bei.cumulative_diff_adjusted < alt_chain_bei.cumulative_diff_adjusted)
-      return true;
-    else if (main_chain_bei.cumulative_diff_adjusted > alt_chain_bei.cumulative_diff_adjusted)
-      return false;
-    else // main_chain_bei.cumulative_diff_adjusted == alt_chain_bei.cumulative_diff_adjusted
-    {
-      if (!is_pos_block(main_chain_bei.bl))
-        return false; // do not reorganize on the same cummul diff if it's a PoW block
-
-                      //in case of simultaneous PoS blocks are happened on the same height (quite common for PoS) 
-                      //we also try to weight them to guarantee consensus in network
-      if (std::memcmp(&main_chain_bei.stake_hash, &proof_alt, sizeof(main_chain_bei.stake_hash)) >= 0)
-        return false;
-
-      LOG_PRINT_L2("[is_reorganize_required]:TRUE, \"by order of memcmp\" main_stake_hash:" << &main_chain_bei.stake_hash << ", alt_stake_hash" << proof_alt);
-      return true;
-    }
-  }
-  else if (is_ordinary_block_height(alt_chain_bei.height))
-  {
-    if (is_ordinary_block_height(alt_chain_bei.height))
     {
       uint64_t split_length = alt_chain_bei.height > m_db_blocks.back()->height ? m_db_blocks.back()->height - connection_point.height: alt_chain_bei.height - connection_point.height;
       if (split_length < 30)
@@ -2484,16 +2399,10 @@ bool blockchain_storage::is_reorganize_required(const block_extended_info& main_
 
     boost::multiprecision::uint1024_t alt = 0;
     boost::multiprecision::uint1024_t main = 0;
-    if (!is_ordinary_block_height(alt_chain_bei.height))
-    {
-      alt = get_a_to_b_relative_cumulative_difficulty(difficulty_pos_at_split_point, difficulty_pow_at_split_point, alt_cumul_diff, main_cumul_diff);
-      main = get_a_to_b_relative_cumulative_difficulty(difficulty_pos_at_split_point, difficulty_pow_at_split_point, main_cumul_diff, alt_cumul_diff);
-    }
-    else
     {
       //HF6 formula
-      alt = get_a_to_b_relative_cumulative_difficulty_hf6(difficulty_pos_at_split_point, difficulty_pow_at_split_point, alt_cumul_diff, main_cumul_diff);
-      main = get_a_to_b_relative_cumulative_difficulty_hf6(difficulty_pos_at_split_point, difficulty_pow_at_split_point, main_cumul_diff, alt_cumul_diff);
+      alt = get_a_to_b_relative_cumulative_difficulty_native(difficulty_pos_at_split_point, difficulty_pow_at_split_point, alt_cumul_diff, main_cumul_diff);
+      main = get_a_to_b_relative_cumulative_difficulty_native(difficulty_pos_at_split_point, difficulty_pow_at_split_point, main_cumul_diff, alt_cumul_diff);
     }
     LOG_PRINT_L1("[FORK_CHOICE]: " << ENDL 
       << "difficulty_pow_at_split_point:" << difficulty_pow_at_split_point << ENDL
@@ -2511,7 +2420,6 @@ bool blockchain_storage::is_reorganize_required(const block_extended_info& main_
       return false;
     else
     {
-      if (is_ordinary_block_height(alt_chain_bei.height))
       {
         // prefer blocks with more summary fee(to motivate stakers include transactions)
 
@@ -2544,10 +2452,6 @@ bool blockchain_storage::is_reorganize_required(const block_extended_info& main_
       LOG_PRINT_L1("[is_reorganize_required]:TRUE, \"by order of memcmp\" main_stake_hash:" << &main_chain_bei.stake_hash << ", alt_stake_hash" << proof_alt);
       return true;
     }
-  }
-  else
-  {
-    ASSERT_MES_AND_THROW("Unknown version of block");
   }
 }
 
@@ -2704,7 +2608,6 @@ bool blockchain_storage::get_main_block_rpc_details(uint64_t i, block_rpc_extend
   bei.is_orphan = false;
   bei.total_fee = 0;
   bei.total_txs_size = 0;
-  if (true/*!ignore_transactions*/)
   {
     crypto::hash coinbase_id = get_coinbase_hash_cached(*core_bei_ptr);
     //load transactions details
@@ -3361,17 +3264,17 @@ bool blockchain_storage::get_random_outs_for_amounts4(const COMMAND_RPC_GET_RAND
   TIME_MEASURE_START_MS(total_time_ms);
 
   const uint64_t chain_size = get_current_blockchain_size();
+  if (chain_size < CURRENCY_MINED_MONEY_UNLOCK_WINDOW)
+    return false;
   const uint64_t top_block_height = chain_size - CURRENCY_MINED_MONEY_UNLOCK_WINDOW;
   const uint64_t height_limit = (req.height_upper_limit && req.height_upper_limit <= top_block_height) ? req.height_upper_limit : top_block_height;
-  const uint64_t hf4_active_after_height = 0;
   res.blocks_batches.clear();
   res.blocks_batches.reserve(req.batches.size());
 
-  uint64_t total_heights_requested = 0, total_blocks_found = 0, total_blocks_loaded = 0, total_collects = 0, total_seeds_skipped_pre_hf4 = 0, total_passes = 0;
+  uint64_t total_heights_requested = 0, total_blocks_found = 0, total_blocks_loaded = 0, total_collects = 0, total_passes = 0;
 
   for(size_t i = 0; i < req.batches.size(); ++i)
   {
-    const bool zc_outs_only = (req.batches[i].input_amount == 0);
 
     std::unordered_set<uint64_t> seen_heights;
     std::unordered_set<uint64_t> picked_heights;
@@ -3403,11 +3306,6 @@ bool blockchain_storage::get_random_outs_for_amounts4(const COMMAND_RPC_GET_RAND
         if (seed_height > height_limit)
           seed_height = height_limit;
 
-        if (zc_outs_only && seed_height + MAX_SEARCH_DELTA_HEIGHT <= hf4_active_after_height)
-        {
-          ++total_seeds_skipped_pre_hf4;
-          continue;
-        }
 
         uint64_t delta = 0;
         int step_direction = +1;
@@ -3434,9 +3332,6 @@ bool blockchain_storage::get_random_outs_for_amounts4(const COMMAND_RPC_GET_RAND
             }
           }
 
-          // pre-HF4 filter
-          if (inside_range && zc_outs_only && candidate_height <= hf4_active_after_height)
-            inside_range = false;
 
           if (inside_range && candidate_height < m_db_blocks.size())
           {
@@ -3505,7 +3400,6 @@ bool blockchain_storage::get_random_outs_for_amounts4(const COMMAND_RPC_GET_RAND
   TIME_MEASURE_FINISH_MS(total_time_ms);
   LOG_PRINT_L1("[GET_RANDOM_OUTS4]: " << req.batches.size() << " batches, heights requested: " << total_heights_requested
     << ", blocks found: " << total_blocks_found << ", blocks loaded: " << total_blocks_loaded
-    << ", collects: " << total_collects << ", seeds skipped as pre-HF4: " << total_seeds_skipped_pre_hf4
     << ", passes: " << total_passes << ", timing: " << total_time_ms << " ms");
   return true;
 }
@@ -5032,7 +4926,6 @@ bool blockchain_storage::pop_asset_info(const asset_descriptor_operation& ado, c
   
   assets_container::t_value_type local_asset_hist = *asset_history_ptr;
 
-  if (uses_ordinary_rules_at_height(height))
   {
     // NEW HF5 handling
     asset_descriptor_operation& last_ado = local_asset_hist.back(); // above we made sure that the history isn't empty
@@ -5079,11 +4972,6 @@ bool blockchain_storage::pop_asset_info(const asset_descriptor_operation& ado, c
       CHECK_AND_ASSERT_MES(false, false, "invalid operation: " << (int)ado.operation_type);
     }
   }
-  else
-  {
-    // HF4
-    local_asset_hist.pop_back();
-  }
 
   // both HF4 and HF5
   if (local_asset_hist.size())
@@ -5103,7 +4991,6 @@ bool blockchain_storage::validate_ado_ownership(asset_op_verification_context& a
   CHECK_AND_ASSERT_MES(last_ado.opt_descriptor.has_value(), false, "last ado is missing opt_descriptor; asset id: " << avc.asset_id);
   const asset_descriptor_base& last_adb = last_ado.opt_descriptor.get();
 
-  if (uses_ordinary_rules_at_height(avc.height))
   {
     if (last_adb.owner_eth_pub_key.has_value())
     {
@@ -5131,91 +5018,11 @@ bool blockchain_storage::validate_ado_ownership(asset_op_verification_context& a
   return crypto::verify_schnorr_sig(avc.tx_id, last_adb.owner, aoop.gss);
 }
 //------------------------------------------------------------------
-bool blockchain_storage::validate_asset_operation_hf4(asset_op_verification_context& avc) const
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-  CHECK_AND_ASSERT_MES(!uses_ordinary_rules_at_height(avc.height), false, "validate_asset_operation_hf4 was called in HF5");
 
-  CHECK_AND_ASSERT_MES(get_or_calculate_asset_id(avc.ado, &avc.asset_id_pt, &avc.asset_id), false, "get_or_calculate_asset_id failed");
-  avc.asset_op_history = m_db_assets.find(avc.asset_id);
-
-  const asset_descriptor_operation& ado = avc.ado;
-
-  bool need_to_validate_ao_amount_commitment = true;
-
-  if (ado.operation_type == ASSET_DESCRIPTOR_OPERATION_REGISTER)
-  {
-    CHECK_AND_ASSERT_MES(!avc.asset_op_history, false, "asset with id " << avc.asset_id << " has already been registered");
-    CHECK_AND_ASSERT_MES(ado.opt_descriptor.has_value(), false, "opt_descriptor is missing while registering asset " << avc.asset_id);
-
-    // CZ please review the following two added lines, do we need them _here_? I think they should go to hardfork_specific_terms...
-    // anyway, we musn't miss these checks for the sake of consensus
-    CHECK_AND_ASSERT_MES(!ado.opt_descriptor.get().owner_eth_pub_key.has_value(), false, "owner_eth_pub_key is prohibited before HF5");
-    CHECK_AND_ASSERT_MES(!ado.opt_asset_id_salt.has_value(), false, "opt_asset_id_salt is prohibited before HF5");
-
-    CHECK_AND_ASSERT_MES(ado.opt_descriptor.has_value(), false, "opt_descriptor is missing while registering asset " << avc.asset_id);
-    avc.amount_to_validate = ado.opt_descriptor.get().current_supply;
-  }
-  else
-  {
-    CHECK_AND_ASSERT_MES(avc.asset_op_history && avc.asset_op_history->size() > 0, false, "asset with id " << avc.asset_id << " has not been registered");
-    const asset_descriptor_operation& last_ado = avc.asset_op_history->back();
-    CHECK_AND_ASSERT_MES(last_ado.opt_descriptor.has_value(), false, "opt_descriptor is missing in last ado, op: " << (int)ado.operation_type);
-    const asset_descriptor_base& last_adb = last_ado.opt_descriptor.get();
-    CHECK_AND_ASSERT_MES(ado.opt_descriptor.has_value(), false, "opt_descriptor is missing in ado, op: " << (int)ado.operation_type);
-    const asset_descriptor_base adb = ado.opt_descriptor.get();
-
-    // check ownership permission
-    if (ado.operation_type == ASSET_DESCRIPTOR_OPERATION_EMIT || ado.operation_type == ASSET_DESCRIPTOR_OPERATION_UPDATE)
-    {
-      bool r = validate_ado_ownership(avc);
-      CHECK_AND_ASSERT_MES(r, false, "Failed to validate ownership of asset_descriptor_operation, rejecting");
-    }
-
-    avc.amount_to_validate = 0;
-    if (ado.operation_type == ASSET_DESCRIPTOR_OPERATION_UPDATE)
-    {
-      //check that total current_supply haven't changed
-      CHECK_AND_ASSERT_MES(adb.current_supply == last_adb.current_supply, false, "update operation attempted to change emission, failed");
-      CHECK_AND_ASSERT_MES(validate_ado_update_allowed(adb, last_adb), false, "update operation modifies asset descriptor in a prohibited manner");
-      need_to_validate_ao_amount_commitment = false;
-    }
-    else if (ado.operation_type == ASSET_DESCRIPTOR_OPERATION_EMIT)
-    {
-      CHECK_AND_ASSERT_MES(adb.current_supply > last_adb.current_supply, false, "emit operation does not increase the current supply, failed");
-      CHECK_AND_ASSERT_MES(validate_ado_update_allowed(adb, last_adb), false, "emit operation modifies asset descriptor in a prohibited manner");
-      CHECK_AND_ASSERT_MES(adb.meta_info == last_adb.meta_info, false, "emit operation is not allowed to update meta info");
-      avc.amount_to_validate = adb.current_supply - last_adb.current_supply;
-    }
-    else if (ado.operation_type == ASSET_DESCRIPTOR_OPERATION_PUBLIC_BURN)
-    {
-      CHECK_AND_ASSERT_MES(adb.current_supply < last_adb.current_supply, false, "burn operation does not decrease the current supply, failed");
-      CHECK_AND_ASSERT_MES(validate_ado_update_allowed(adb, last_adb), false, "burn operation modifies asset descriptor in a prohibited manner");
-      CHECK_AND_ASSERT_MES(adb.meta_info == last_adb.meta_info, false, "burn operation is not allowed to update meta info");
-      avc.amount_to_validate = last_adb.current_supply - adb.current_supply;
-    }
-    else
-    {
-      LOG_ERROR("Unknown operation type: " << (int)ado.operation_type);
-      return false;
-    }
-  }
-
-  if (need_to_validate_ao_amount_commitment)
-  {
-    bool r = validate_asset_operation_amount_commitment(avc);
-    CHECK_AND_ASSERT_MES(r, false, "Balance proof validation failed for asset_descriptor_operation");
-  }
-
-  return true;
-}
 //------------------------------------------------------------------
-bool blockchain_storage::validate_asset_operation_hf5(asset_op_verification_context& avc) const
+bool blockchain_storage::validate_native_asset_operation(asset_op_verification_context& avc) const
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
-  bool hf5_active = uses_ordinary_rules_at_height(avc.height);
-  bool hf6_active = uses_ordinary_rules_at_height(avc.height);
-  CHECK_AND_ASSERT_MES(hf5_active, false, "validate_asset_operation was called before HF5");
 
   CHECK_AND_ASSERT_MES(get_or_calculate_asset_id(avc.ado, &avc.asset_id_pt, &avc.asset_id), false, "get_or_calculate_asset_id failed");
   avc.asset_op_history = m_db_assets.find(avc.asset_id);
@@ -5230,7 +5037,7 @@ bool blockchain_storage::validate_asset_operation_hf5(asset_op_verification_cont
     CHECK_AND_ASSERT_MES(ado.opt_descriptor.has_value(), false, "opt_descriptor is missing while registering asset " << avc.asset_id);
     avc.amount_to_validate = ado.opt_descriptor.get().current_supply;
     // HF5 specific
-    CHECK_AND_ASSERT_MES(validate_ado_initial(ado.opt_descriptor.get(), hf6_active), false, "validate_ado_initial failed!");
+    CHECK_AND_ASSERT_MES(validate_ado_initial(ado.opt_descriptor.get()), false, "validate_ado_initial failed!");
     CHECK_AND_ASSERT_MES(ado.opt_amount.has_value() && avc.amount_to_validate == ado.opt_amount.get(), false, "opt_amount is missing or incorrect");
   }
   else
@@ -5253,7 +5060,7 @@ bool blockchain_storage::validate_asset_operation_hf5(asset_op_verification_cont
       CHECK_AND_ASSERT_MES(ado.opt_descriptor.has_value(), false, "opt_descriptor is missing (update)");
       //check that total current_supply haven't changed
       CHECK_AND_ASSERT_MES(ado.opt_descriptor.get().current_supply == last_adb.current_supply, false, "update operation attempted to change emission, failed");
-      CHECK_AND_ASSERT_MES(validate_ado_update_allowed(ado.opt_descriptor.get(), last_adb, hf6_active), false, "update operation modifies asset descriptor in a prohibited manner");
+      CHECK_AND_ASSERT_MES(validate_ado_update_allowed(ado.opt_descriptor.get(), last_adb), false, "update operation modifies asset descriptor in a prohibited manner");
       need_to_validate_ao_amount_commitment = false;
     }
     else if (ado.operation_type == ASSET_DESCRIPTOR_OPERATION_EMIT)
@@ -5305,13 +5112,8 @@ bool blockchain_storage::validate_asset_operation_hf5(asset_op_verification_cont
 //------------------------------------------------------------------
 bool blockchain_storage::validate_asset_operation(asset_op_verification_context& avc, uint64_t height) const
 {
-  if (uses_ordinary_rules_at_height(height))
   {
-    return validate_asset_operation_hf5(avc); // HF5, HF6
-  }
-  else
-  {
-    return validate_asset_operation_hf4(avc);
+    return validate_native_asset_operation(avc); // HF5, HF6
   }
 }
 //------------------------------------------------------------------
@@ -5322,7 +5124,6 @@ bool blockchain_storage::put_asset_info(const transaction& tx, const crypto::has
   asset_op_verification_context avc = { tx, tx_id, ado, height };
   CHECK_AND_ASSERT_MES(validate_asset_operation(avc, height), false, "asset operation validation failed");
 
-  if (uses_ordinary_rules_at_height(height))
   {
     // NEW HF5 handling here
 
@@ -5387,34 +5188,6 @@ bool blockchain_storage::put_asset_info(const transaction& tx, const crypto::has
     
     m_db_assets.set(avc.asset_id, local_asset_history);
   }
-  else
-  {
-    // HF4
-    assets_container::t_value_type local_asset_history{};
-    if (avc.asset_op_history)
-      local_asset_history = *avc.asset_op_history;
-    local_asset_history.push_back(ado);
-    m_db_assets.set(avc.asset_id, local_asset_history);
-
-    const asset_descriptor_base& adb = ado.opt_descriptor.get(); // in HF4 descriptor must always be present, validated in validate_asset_operation_hf4()
-    switch(ado.operation_type)
-    {
-    case ASSET_DESCRIPTOR_OPERATION_REGISTER:
-      LOG_PRINT_MAGENTA("[ASSET_REGISTERED]: " << print_money_brief(adb.current_supply, adb.decimal_point) << ", " << avc.asset_id << ": " << adb.ticker << ", \"" << adb.full_name << "\"", LOG_LEVEL_1);
-      break;
-    case ASSET_DESCRIPTOR_OPERATION_UPDATE:
-      LOG_PRINT_MAGENTA("[ASSET_UPDATED]: " << avc.asset_id << ": " << adb.ticker << ", \"" << adb.full_name << "\"", LOG_LEVEL_1);
-      break;
-    case ASSET_DESCRIPTOR_OPERATION_EMIT:
-      LOG_PRINT_MAGENTA("[ASSET_EMITTED]: " << print_money_brief(avc.amount_to_validate, adb.decimal_point) << ", " << avc.asset_id << ": " << adb.ticker << ", \"" << adb.full_name << "\"", LOG_LEVEL_1);
-      break;
-    case ASSET_DESCRIPTOR_OPERATION_PUBLIC_BURN:
-      LOG_PRINT_MAGENTA("[ASSET_BURNT]: " << print_money_brief(avc.amount_to_validate, adb.decimal_point) << ", " << avc.asset_id << ": " << adb.ticker << ", \"" << adb.full_name << "\"", LOG_LEVEL_1);
-      break;
-    default:
-      LOG_ERROR("Unknown operation type: " << (int)ado.operation_type);
-    }
-  }
 
   return true;
 }
@@ -5445,7 +5218,7 @@ uint64_t blockchain_storage::validate_alias_reward(const transaction& tx, const 
   uint64_t burnt_amount = 0;
   CHECK_AND_ASSERT_MES(check_native_coins_amount_burnt_in_outs(tx, fee_for_alias, &burnt_amount), false,
     "registration of alias '" << alias << "' failed due to incorrect reward; expected reward: " << print_money_brief(fee_for_alias)
-    << "; burnt amount: " << (tx.version <= TRANSACTION_VERSION_PRE_HF4 ? print_money_brief(burnt_amount) : std::string("hidden"))
+    << "; burnt amount: " << std::string("hidden")
     << "; tx: " << get_transaction_hash(tx));
 
   return true;
@@ -6028,7 +5801,7 @@ bool blockchain_storage::add_transaction_from_block(const transaction& tx, const
   static const std::string hidden("hidden");
   LOG_PRINT_L1("Added tx to blockchain: " << tx_id << " via block at " << bl_height << " id " << print16(bl_id)
     << ", ins: " << tx.vin.size() << ", outs: " << tx.vout.size()
-    << ", outs sum: " << (tx.version > TRANSACTION_VERSION_PRE_HF4 ? hidden : print_money_brief(get_outs_money_amount(tx)))
+    << ", outs sum: " << hidden
     << " (fee: " << (is_coinbase(tx) ? "0 [coinbase]" : print_money_brief(get_tx_fee(tx))) << ")");
   TIME_MEASURE_FINISH_PD_COND(need_to_profile, tx_print_log);
 
@@ -6195,7 +5968,7 @@ bool blockchain_storage::validate_all_aliases_for_new_median_mode()
         {
           LOG_PRINT_RED_L0("[" << i <<  "]Detected collision on alias: " << tei.m_alias.m_alias 
             << ", expected fee: " << print_money_brief(fee_for_alias) << " (median: " << print_money_brief(median_fee) << ")"
-            << " found reward: " << (tx_ptr->tx.version <= TRANSACTION_VERSION_PRE_HF4 ? print_money_brief(burnt_amount) : std::string("hidden")) << "; tx_id: " << tx_id);
+            << " found reward: " << std::string("hidden") << "; tx_id: " << tx_id);
         }
       }
     }
@@ -6286,8 +6059,6 @@ bool blockchain_storage::print_tx_outputs_lookup(const crypto::hash& tx_id)const
 //------------------------------------------------------------------
 bool check_tx_explicit_asset_id_rules(const transaction& tx, bool all_tx_ins_have_explicit_native_asset_ids)
 {
-  if (tx.version <= TRANSACTION_VERSION_PRE_HF4)
-    return true;
 
   bool r = false;
   // if all tx inputs have explicit native asset id AND it does not emit a new asset THEN all confidential outputs must have explicit asset id (native coin)
@@ -6542,7 +6313,6 @@ struct outputs_visitor
   bool handle_output(std::shared_ptr<const transaction_chain_entry> source_tx_ptr, const transaction& validated_tx, const tx_out_v& out_v, uint64_t out_i)
   {
     //as in hardfork 6 lock time entries are not allowed anymore, we would need now explicitly check coinbase outputs for needed confirmation time
-    if (m_bch.has_non_genesis_context())
     {
       if (is_coinbase(source_tx_ptr->tx))
       {
@@ -7338,16 +7108,10 @@ bool blockchain_storage::validate_native_transaction(const transaction& tx, cons
   return validate_native_transaction(tx, tx_id, block_height);
 }
 //------------------------------------------------------------------
-size_t blockchain_storage::get_current_hardfork_id() const
-{
-  return compatibility_wire_marker(this->get_current_blockchain_size());
-}
+
 //------------------------------------------------------------------
 bool blockchain_storage::validate_native_transaction(const transaction& tx, const crypto::hash& tx_id, uint64_t block_height) const
 {
-  // The preparation branch still has the old compiled genesis coinbase.
-  // Never apply its exception to any other height or transaction.
-  // Remove this exception when the native genesis codec is introduced.
   if (block_height == 0)
   {
     block genesis{};
@@ -7356,12 +7120,9 @@ bool blockchain_storage::validate_native_transaction(const transaction& tx, cons
     CHECK_AND_ASSERT_MES(is_coinbase(tx) && tx_to_blob(tx, actual_blob) &&
       tx_to_blob(genesis.miner_tx, expected_blob) && actual_blob == expected_blob,
       false, "Only the configured genesis coinbase is allowed at height zero");
-    return true;
   }
 
   CHECK_AND_ASSERT_MES(tx.version == CURRENT_TRANSACTION_VERSION, false, "Unsupported transaction version");
-  // Temporary wire compatibility with the modern devnet. Not a rule selector.
-  CHECK_AND_ASSERT_MES(tx.hardfork_id == ZANO_HARDFORK_07, false, "Invalid compatibility marker");
   CHECK_AND_ASSERT_MES(validate_native_transaction_types(tx), false, "Transaction contains a disallowed type: " << tx_id);
   CHECK_AND_ASSERT_MES(tx.vin.size() <= CURRENCY_TX_MAX_ALLOWED_INPUTS, false, "Too many inputs");
   CHECK_AND_ASSERT_MES(tx.vout.size() <= CURRENCY_TX_MAX_ALLOWED_OUTS, false, "Too many outputs");
@@ -7384,51 +7145,7 @@ bool blockchain_storage::validate_native_transaction(const transaction& tx, cons
   return true;
 }
 //------------------------------------------------------------------
-bool blockchain_storage::validate_pre_zarcanum_pos_coinbase_outs_unlock_time(const transaction& miner_tx, uint64_t staked_amount, uint64_t source_max_unlock_time)const
-{
-  uint64_t major_unlock_time = get_tx_x_detail<etc_tx_details_unlock_time>(miner_tx);
-  if (major_unlock_time)
-  {
-    //if there was etc_tx_details_unlock_time present in tx, then ignore etc_tx_details_unlock_time2
-    if (major_unlock_time < source_max_unlock_time)
-      return false;
-    else
-      return true;
-  }
-  
-  uint64_t block_height = get_block_height(miner_tx);
-  CHECK_AND_ASSERT_MES(is_ordinary_block_height(block_height), false, "error in block [" << block_height << "]: etc_tx_details_unlock_time was not found but etc_tx_details_unlock_time2 can exist only after hard fork 1 at height " << 0);
 
-  //etc_tx_details_unlock_time2 can be kept only after hard_fork_1 point
-  etc_tx_details_unlock_time2 ut2 = AUTO_VAL_INIT(ut2);
-  bool found = get_type_in_variant_container(miner_tx.extra, ut2);
-  CHECK_AND_ASSERT_MES(found, false, "etc_tx_details_unlock_time2 was not found in tx extra");
-  CHECK_AND_ASSERT_MES(ut2.unlock_time_array.size() == miner_tx.vout.size(), false, "ut2.unlock_time_array.size()<" << ut2.unlock_time_array.size() 
-    << "> != miner_tx.vout.size()<" << miner_tx.vout.size() << ">");
-  
-  uint64_t amount_of_coins_in_unlock_in_range = 0; // amount of outputs locked for at least the same time
-
-  for (uint64_t i = 0; i != miner_tx.vout.size(); i++)
-  {
-    uint64_t unlock_value = ut2.unlock_time_array[i];
-    CHECK_AND_ASSERT_MES(should_unlock_value_be_treated_as_block_height(unlock_value), false, "output #" << i << " is locked by time, not by height, which is not allowed for PoS coinbase");
-    if (unlock_value >= source_max_unlock_time)
-    {
-      VARIANT_SWITCH_BEGIN(miner_tx.vout[i]);
-      VARIANT_CASE_CONST(tx_out_bare, o)
-        amount_of_coins_in_unlock_in_range += o.amount;
-      VARIANT_CASE_CONST(tx_out_zarcanum, toz)
-        //@#@      
-      VARIANT_SWITCH_END();
-    }
-  }
-  
-  if (amount_of_coins_in_unlock_in_range >= staked_amount)
-    return true;
-  LOG_ERROR("amount_of_coins_in_unlock_in_range<" << amount_of_coins_in_unlock_in_range << "> is less then staked_amount<" << staked_amount);
-  return false;
-
-}
 //------------------------------------------------------------------
 bool blockchain_storage::validate_pos_block(const block& b,   
                                             wide_difficulty_type basic_diff, 
@@ -7461,20 +7178,6 @@ bool blockchain_storage::validate_pos_block(const block& b,
 
   const uint64_t validating_height = for_altchain ? (split_height + alt_chain.size()) : m_db_blocks.size();
 
-  if (!uses_ordinary_rules_at_height(validating_height))
-  {
-    // the following check is de-facto not applicable since 2021-10, but left intact to avoid consensus issues
-    // PoS blocks don't use etc_tx_time anymore to store actual timestamp; instead, they use tx_service_attachment in mining tx extra
-    // TODO: remove this entire section after HF4 -- sowle
-    uint64_t actual_ts = get_block_timestamp_from_miner_tx_extra(b);
-    if ((actual_ts > b.timestamp && actual_ts - b.timestamp > POS_MAX_ACTUAL_TIMESTAMP_TO_MINED) ||
-      (actual_ts < b.timestamp && b.timestamp - actual_ts > POS_MAX_ACTUAL_TIMESTAMP_TO_MINED)
-       )
-    {
-      LOG_PRINT_L0("PoS block actual timestamp " << actual_ts << " differs from b.timestamp " << b.timestamp << " by " << ((int64_t)actual_ts - (int64_t)b.timestamp) << " s, it's more than allowed " << POS_MAX_ACTUAL_TIMESTAMP_TO_MINED << " s.");
-      return false;
-    }
-  }
 
   // build kernel and calculate hash
   stake_kernel sk = AUTO_VAL_INIT(sk);
@@ -7486,9 +7189,8 @@ bool blockchain_storage::validate_pos_block(const block& b,
   CHECK_AND_ASSERT_MES(r, false, "failed to build kernel_stake");
   kernel_hash = crypto::cn_fast_hash(&sk, sizeof(sk));
 
-  if (uses_ordinary_rules_at_height(validating_height))
   {
-    CHECK_AND_ASSERT_MES(b.miner_tx.version > TRANSACTION_VERSION_PRE_HF4, false, "Zarcanum PoS: miner tx with version " << b.miner_tx.version << " is not allowed");
+    CHECK_AND_ASSERT_MES(b.miner_tx.version == CURRENT_TRANSACTION_VERSION, false, "Zarcanum PoS: miner tx with version " << b.miner_tx.version << " is not allowed");
     CHECK_AND_ASSERT_MES(b.miner_tx.vin[1].type() == typeid(txin_zc_input), false, "incorrect input 1 type: " << b.miner_tx.vin[1].type().name() << ", txin_zc_input expected");
     const txin_zc_input& stake_input = boost::get<txin_zc_input>(b.miner_tx.vin[1]);
     CHECK_AND_ASSERT_MES(b.miner_tx.signatures.size() == 1, false, "incorrect number of stake input signatures: " << b.miner_tx.signatures.size());
@@ -7543,68 +7245,6 @@ bool blockchain_storage::validate_pos_block(const block& b,
     }
 
     return true;
-  }
-  else
-  {
-    // old PoS non-hidden amount scheme
-    CHECK_AND_ASSERT_MES(b.miner_tx.version <= TRANSACTION_VERSION_PRE_HF4, false, "PoS miner tx has incorrect version: " << b.miner_tx.version);
-    CHECK_AND_ASSERT_MES(b.miner_tx.vin[1].type() == typeid(txin_to_key), false, "incorrect input 1 type: " << b.miner_tx.vin[1].type().name() << ", txin_to_key expected");
-    const txin_to_key& intk = boost::get<txin_to_key>(b.miner_tx.vin[1]);
-    amount = intk.amount;
-
-    CHECK_AND_ASSERT_MES(intk.key_offsets.size(), false, "wrong miner transaction");
-
-    CHECK_AND_ASSERT_MES(amount!=0, false, "failed to build kernel_stake, amount == 0");
-
-    LOG_PRINT_L2("STAKE KERNEL for bl ID: " << get_block_hash(b) << ENDL
-      << print_stake_kernel_info(sk)
-      << "amount: " << print_money(amount) << ENDL
-      << "kernel_hash: " << kernel_hash);
-
-    final_diff = basic_diff / amount;
-    if (!check_hash(kernel_hash, final_diff))
-    {
-      LOG_ERROR("PoS difficulty check failed for block " << get_block_hash(b) << " @ HEIGHT " << get_block_height(b) << ":" << ENDL
-        << "  basic_diff:  " << basic_diff << ENDL
-        << "  final_diff:  " << final_diff << ENDL
-        << "  amount:      " << print_money_brief(amount) << ENDL
-        << "  kernel_hash: " << kernel_hash << ENDL
-        );
-      return false;
-    }
-
-    //validate signature
-    uint64_t max_related_block_height = 0;
-    const txin_to_key& coinstake_in = boost::get<txin_to_key>(b.miner_tx.vin[1]);
-
-    if (!for_altchain)
-    {
-      // Do coinstake input validation for main chain only.
-      // Txs in alternative PoS blocks (including miner_tx) are validated by validate_alt_block_txs()
-      uint64_t source_max_unlock_time_for_pos_coinbase = 0;
-      r = check_tx_input(b.miner_tx, 1, coinstake_in, id, max_related_block_height, source_max_unlock_time_for_pos_coinbase);
-      CHECK_AND_ASSERT_MES(r, false, "Failed to validate coinstake input in miner tx, block_id = " << get_block_hash(b));
-
-      if (is_ordinary_block_height(get_block_height(b)))
-      {
-        uint64_t last_pow_h = get_last_x_block_height(false);
-        CHECK_AND_ASSERT_MES(max_related_block_height <= last_pow_h, false, "Failed to validate coinbase in PoS block, condition failed: max_related_block_height(" << max_related_block_height << ") <= last_pow_h(" << last_pow_h << ")");
-        //let's check that coinbase amount and unlock time
-        r = validate_pre_zarcanum_pos_coinbase_outs_unlock_time(b.miner_tx, coinstake_in.amount, source_max_unlock_time_for_pos_coinbase);
-        CHECK_AND_ASSERT_MES(r, false, "Failed to validate_pre_zarcanum_pos_coinbase_outs_unlock_time() in miner tx, block_id = " << get_block_hash(b)
-          << "source_max_unlock_time_for_pos_coinbase=" << source_max_unlock_time_for_pos_coinbase);
-      }
-      else
-      {
-        CHECK_AND_ASSERT_MES(is_tx_spendtime_unlocked(source_max_unlock_time_for_pos_coinbase), false, "Failed to validate coinbase in PoS block, condition failed: is_tx_spendtime_unlocked(source_max_unlock_time_for_pos_coinbase)(" << source_max_unlock_time_for_pos_coinbase << ")");
-      }
-    }
-
-    uint64_t block_height = for_altchain ? split_height + alt_chain.size() : m_db_blocks.size();
-    uint64_t coinstake_age = block_height - max_related_block_height - 1;
-
-    CHECK_AND_ASSERT_MES(coinstake_age >= m_core_runtime_config.min_coinstake_age, false,
-      "Coinstake age is: " << coinstake_age << " is less than minimum expected: " << m_core_runtime_config.min_coinstake_age);
   }
 
   return true;
@@ -7850,20 +7490,11 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
       instead of complicated two-phase template construction and adjustment of cumulative size with block reward we
       use CURRENCY_COINBASE_BLOB_RESERVED_SIZE as penalty-free coinbase transaction reservation.
   */
-  if (!has_non_genesis_context())
-  {//pre-HF6 zone
-    if (coinbase_blob_size > CURRENCY_COINBASE_BLOB_RESERVED_SIZE)
-    {
-      cumulative_block_size += coinbase_blob_size;
-      LOG_PRINT_CYAN("Big coinbase transaction detected: coinbase_blob_size = " << coinbase_blob_size, LOG_LEVEL_0);
-    }
-  }
-  else
   {//HF6 zone
-    if (coinbase_blob_size > CURRENCY_COINBASE_BLOB_RESERVED_SIZE_HF6)
+    if (coinbase_blob_size > CURRENCY_NATIVE_COINBASE_BLOB_RESERVED_SIZE)
     {
       LOG_PRINT_L0("Block with id: " << id << " has too big miner transaction blob size: " << coinbase_blob_size
-        << ", which is more than allowed by CURRENCY_COINBASE_BLOB_RESERVED_SIZE = " << CURRENCY_COINBASE_BLOB_RESERVED_SIZE << " under ZANO_HARDFORK_06");
+        << ", which is more than allowed by CURRENCY_COINBASE_BLOB_RESERVED_SIZE = " << CURRENCY_COINBASE_BLOB_RESERVED_SIZE << " under native protocol");
       bvc.m_verification_failed = true;
       return false;
     }
@@ -8021,7 +7652,6 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
     return false;
   }
 
-  if (has_non_genesis_context())
   {
     etc_coinbase_block_cumulative_size ecbs = AUTO_VAL_INIT(ecbs);
     bool r = get_type_in_variant_container(bl.miner_tx.extra, ecbs);
@@ -8029,7 +7659,7 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
     {
       purge_block_data_from_blockchain(bl, tx_processed_count);
       add_block_as_invalid(bl, id);
-      LOG_PRINT_RED_L0("Block with id " << id << " added as invalid because of missing etc_coinbase_block_cumulative_size in coinbase extra under ZANO_HARDFORK_06");
+      LOG_PRINT_RED_L0("Block with id " << id << " added as invalid because of missing etc_coinbase_block_cumulative_size in coinbase extra under native protocol");
       bvc.m_verification_failed = true;
       return false;
     }
@@ -8045,7 +7675,7 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
       {
         purge_block_data_from_blockchain(bl, tx_processed_count);
         add_block_as_invalid(bl, id);
-        LOG_PRINT_RED_L0("Block with id " << id << " added as invalid because of missmatch of cumulative_block_size(" << cumulative_block_size << ") and etc_coinbase_block_cumulative_size(" << ecbs.v << ") in coinbase extra under ZANO_HARDFORK_06");
+        LOG_PRINT_RED_L0("Block with id " << id << " added as invalid because of missmatch of cumulative_block_size(" << cumulative_block_size << ") and etc_coinbase_block_cumulative_size(" << ecbs.v << ") in coinbase extra under native protocol");
         bvc.m_verification_failed = true;
         return false;
       }
@@ -8171,7 +7801,6 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
     return false;
   }
   bei.already_generated_coins = already_generated_coins - burned_coins + block_reward_without_fee;
-  if (bei.bl.miner_tx.version >= TRANSACTION_VERSION_POST_HF4)
   {
     bei.already_generated_coins -= fee_summary;
   }
@@ -8247,10 +7876,9 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
     powpos_str_entry << "PoW:\t" << proof_hash;
     timestamp_str_entry << ", block ts: " << bei.bl.timestamp << " (diff: " << std::showpos << ts_diff << "s)";
   }
-  if(bei.bl.miner_tx.version >= TRANSACTION_VERSION_POST_HF4)
-    block_reward_entry << "block reward: " << print_money_brief(block_reward_without_fee) << ", fee burnt: " << print_money_brief(fee_summary);
-  else
-    block_reward_entry << "block reward: " << print_money_brief(block_reward_without_fee + fee_summary) << " (" << print_money_brief(block_reward_without_fee) << " + " << print_money_brief(fee_summary) << ")";
+  {
+block_reward_entry << "block reward: " << print_money_brief(block_reward_without_fee) << ", fee burnt: " << print_money_brief(fee_summary);
+}
   //explanation of this code will be provided later with public announce
   set_lost_tx_unmixable_for_height(bei.height);
     
@@ -8388,24 +8016,16 @@ bool blockchain_storage::update_next_comulative_size_limit()
   return true;
 }
 //------------------------------------------------------------------
-bool blockchain_storage::has_non_genesis_context() const
-{
-  return is_ordinary_block_height(m_db_blocks.size());
-}
+
 //------------------------------------------------------------------
-bool blockchain_storage::uses_ordinary_rules_at_height(uint64_t height) const
-{
-  return is_ordinary_block_height(height != UINT64_MAX ? height : m_db_blocks.size());
-}
+
 //------------------------------------------------------------------
 bool blockchain_storage::prevalidate_block(const block& bl)
 {
-  const bool ordinary = is_ordinary_block_height(get_block_height(bl));
-  const uint8_t expected_major = ordinary ? CURRENT_BLOCK_MAJOR_VERSION : BLOCK_MAJOR_VERSION_GENESIS;
-  const uint8_t expected_minor = ordinary ? CURRENT_BLOCK_MINOR_VERSION : BLOCK_MINOR_VERSION_GENESIS;
-  CHECK_AND_ASSERT_MES(bl.major_version == expected_major && bl.minor_version == expected_minor,
-    false, "Unsupported block version: " << static_cast<unsigned>(bl.major_version) << "." << static_cast<unsigned>(bl.minor_version));
+
+  CHECK_AND_ASSERT_MES(bl.major_version == CURRENT_BLOCK_MAJOR_VERSION && bl.minor_version == CURRENT_BLOCK_MINOR_VERSION, false, "Unsupported block version");
   return true;
+
 }
 //------------------------------------------------------------------
 bool blockchain_storage::add_new_block(const block& bl, block_verification_context& bvc)
@@ -9122,7 +8742,6 @@ bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
     *p_max_related_block_height = max_related_block_height;
 
   uint64_t alt_bl_h = split_height + alt_chain.size() + 1;
-  if (is_ordinary_block_height(alt_bl_h))
   {
     if (alt_bl_h - max_related_block_height < CURRENCY_HF4_MANDATORY_MIN_COINAGE)
     {
@@ -9409,17 +9028,9 @@ bool blockchain_storage::validate_alt_block_txs(const block& b, const crypto::ha
 
     ki_lookup_time_total += ki_lookup;
 
-    if (uses_ordinary_rules_at_height(height))
     {
       CHECK_AND_ASSERT_MES(height - max_related_block_height >= CURRENCY_HF4_MANDATORY_MIN_COINAGE, false, "Coinage rule broken (altblock): h = " <<
         abei.height << ", max_related_block_height=" << max_related_block_height << ", miner tx: " << get_transaction_hash(b.miner_tx));
-    }
-    else
-    {
-      // legacy check of stake age (consider removing old hardforks alt block checks -- sowle)
-      uint64_t coinstake_age = height - max_related_block_height - 1;
-      CHECK_AND_ASSERT_MES(coinstake_age >= m_core_runtime_config.min_coinstake_age, false,
-        "miner tx's coinstake age is " << coinstake_age << ", that is less than minimum required " << m_core_runtime_config.min_coinstake_age << "; max_related_block_height == " << max_related_block_height);
     }
   }
   update_alt_out_indexes_for_tx_in_block(b.miner_tx, abei);
