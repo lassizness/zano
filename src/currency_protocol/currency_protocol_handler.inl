@@ -1159,11 +1159,6 @@ namespace currency
     return is_remote_client_version_allowed(build_number);
   }
   //------------------------------------------------------------------------------------------------------------------------
-  template<class t_core>
-  bool t_currency_protocol_handler<t_core>::is_hardfork_active(size_t hardfork_id) const
-  {
-    return m_core.get_blockchain_storage().is_hardfork_active(hardfork_id);
-  }
   //------------------------------------------------------------------------------------------------------------------------
   //-----------------------------------------------------------------------------------------------------------------------  
   template<class t_core>

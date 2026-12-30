@@ -651,7 +651,7 @@ namespace tools
   {
     WALLET_RPC_BEGIN_TRY_ENTRY();
 
-    bool hf6_active = w.get_wallet()->is_in_hardfork_zone(ZANO_HARDFORK_06);
+    bool hf6_active = w.get_wallet()->has_non_genesis_context();
 
     if (req.fee < w.get_wallet()->get_core_runtime_config().tx_pool_min_fee)
     {
@@ -713,7 +713,7 @@ namespace tools
           return false;
         }
       }
-      if (!currency::set_payment_id_to_tx(attachments, legacy_tx_wide_payment_id, w.get_wallet()->is_in_hardfork_zone(ZANO_HARDFORK_04_ZARCANUM)))
+      if (!currency::set_payment_id_to_tx(attachments, legacy_tx_wide_payment_id, w.get_wallet()->has_non_genesis_context()))
       {
         er.code = WALLET_RPC_ERROR_CODE_WRONG_PAYMENT_ID;
         er.message = std::string("legacy payment id ") + legacy_tx_wide_payment_id + " is invalid and can't be set";

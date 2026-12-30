@@ -354,8 +354,8 @@ namespace currency
     bool shuffle = true,
     uint64_t flags = 0);
 
-  uint64_t get_tx_version_and_hardfork_id(uint64_t tx_expected_block_height, const hard_forks_descriptor& hfd, size_t& tx_hardfork_id); // returns tx version and tx hardfork id based on the height of the block where the transaction is expected to be
-  uint64_t get_tx_version(uint64_t tx_expected_block_height, const hard_forks_descriptor& hfd); // returns tx version based on the height of the block where the transaction is expected to be
+  uint64_t get_tx_version_and_hardfork_id(uint64_t tx_expected_block_height, size_t& tx_hardfork_id); // returns tx version and tx hardfork id based on the height of the block where the transaction is expected to be
+  uint64_t get_tx_version(uint64_t tx_expected_block_height); // returns tx version based on the height of the block where the transaction is expected to be
   bool construct_tx(const account_keys& sender_account_keys,  const finalize_tx_param& param, finalized_tx& result);
   bool get_or_calculate_asset_id(const asset_descriptor_operation& ado, crypto::point_t* p_result_point, crypto::public_key* p_result_pub_key);
   const asset_descriptor_base& get_native_coin_asset_descriptor();
@@ -940,7 +940,7 @@ namespace currency
   template <typename container_t>
   void create_and_add_tx_payer_to_container_from_address(container_t& container, const account_public_address& addr, uint64_t top_block_height, const core_runtime_config& crc)
   {
-    if (crc.is_hardfork_active_for_height(2, top_block_height))
+    if (is_ordinary_block_height(top_block_height))
     {
       // after hardfork 2
       //tx_payer result = AUTO_VAL_INIT(result);
@@ -962,7 +962,7 @@ namespace currency
   template <typename container_t>
   void create_and_add_tx_receiver_to_container_from_address(container_t& container, const account_public_address& addr, uint64_t top_block_height, const core_runtime_config& crc)
   {
-    if (crc.is_hardfork_active_for_height(2, top_block_height))
+    if (is_ordinary_block_height(top_block_height))
     {
       // after hardfork 2
       //tx_receiver result = AUTO_VAL_INIT(result);

@@ -1144,7 +1144,7 @@ namespace currency
     uint64_t best_money;
 
     size_t blob_reserved_size = CURRENCY_COINBASE_BLOB_RESERVED_SIZE;
-    if (m_blockchain.is_hardfork_active(ZANO_HARDFORK_06))
+    if (m_blockchain.has_non_genesis_context())
     {
       blob_reserved_size = CURRENCY_COINBASE_BLOB_RESERVED_SIZE_HF6;
     }

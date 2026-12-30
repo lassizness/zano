@@ -3296,28 +3296,16 @@ namespace currency
 
 
   //---------------------------------------------------------------
-  uint64_t get_tx_version_and_hardfork_id(uint64_t tx_expected_block_height, const hard_forks_descriptor& hfd, size_t& tx_hardfork_id)
+  uint64_t get_tx_version_and_hardfork_id(uint64_t tx_expected_block_height, size_t& tx_hardfork_id)
   {
-    tx_hardfork_id = hfd.get_the_most_recent_hardfork_id_for_height(tx_expected_block_height);
-    if (!hfd.is_hardfork_active_for_height(ZANO_HARDFORK_04_ZARCANUM, tx_expected_block_height))
-    {
-      return TRANSACTION_VERSION_PRE_HF4;
-    }
-    if (!hfd.is_hardfork_active_for_height(ZANO_HARDFORK_05, tx_expected_block_height))
-    {
-      return TRANSACTION_VERSION_POST_HF4;
-    }
-    if (!hfd.is_hardfork_active_for_height(ZANO_HARDFORK_06, tx_expected_block_height))
-    {
-      return TRANSACTION_VERSION_POST_HF5;
-    }
-    return CURRENT_TRANSACTION_VERSION;
+    tx_hardfork_id = compatibility_wire_marker(tx_expected_block_height);
+    return is_ordinary_block_height(tx_expected_block_height) ? CURRENT_TRANSACTION_VERSION : TRANSACTION_VERSION_PRE_HF4;
   }
   //---------------------------------------------------------------
-  uint64_t get_tx_version(uint64_t tx_expected_block_height, const hard_forks_descriptor& hfd)
+  uint64_t get_tx_version(uint64_t tx_expected_block_height)
   {
     [[maybe_unused]] size_t tx_hardfork_id{};
-    return get_tx_version_and_hardfork_id(tx_expected_block_height, hfd, tx_hardfork_id);
+    return get_tx_version_and_hardfork_id(tx_expected_block_height, tx_hardfork_id);
   }
   //---------------------------------------------------------------
   // TODO @#@# this function is obsolete and needs to be re-written

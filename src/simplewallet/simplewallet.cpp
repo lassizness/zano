@@ -1880,8 +1880,8 @@ bool simple_wallet::transfer_impl(const std::vector<std::string> &args_, uint64_
   CONFIRM_WITH_PASSWORD();
   SIMPLE_WALLET_BEGIN_TRY_ENTRY();
 
-  const bool hf4_active = m_wallet->is_in_hardfork_zone(ZANO_HARDFORK_04_ZARCANUM);
-  const bool hf6_active = m_wallet->is_in_hardfork_zone(ZANO_HARDFORK_06);
+  const bool hf4_active = m_wallet->has_non_genesis_context();
+  const bool hf6_active = m_wallet->has_non_genesis_context();
 
   if (!try_connect_to_daemon())
     return true;

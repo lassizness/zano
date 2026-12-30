@@ -526,7 +526,7 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
         {
           auto db_tx_ptr = m_db.begin_transaction_obj();
           std::unordered_map<uint64_t, uint32_t> gindices;
-          for (size_t height = ZANO_HARDFORK_04_AFTER_HEIGHT + 1, size = m_db_blocks.size(); height < size; ++height)
+          for (size_t height = 1, size = m_db_blocks.size(); height < size; ++height)
           {
             auto block_ptr = m_db_blocks[height];
             gindices.clear();
@@ -1500,7 +1500,7 @@ wide_difficulty_type blockchain_storage::calc_diff_at_h_from_timestamps(std::vec
 {
   wide_difficulty_type dif;
   TIME_MEASURE_START_PD(target_calculating_calc);
-  if (m_core_runtime_config.is_hardfork_active_for_height(1, h))
+  if (is_ordinary_block_height(h))
   {
     dif = next_difficulty_2(timestamps, commulative_difficulties, pos ? global_difficulty_pos_target : global_difficulty_pow_target, pos ? global_difficulty_pos_starter : global_difficulty_pow_starter);
 #if defined(TESTNET) && (CURRENCY_FORMATION_VERSION > 103)
@@ -1645,15 +1645,15 @@ bool blockchain_storage::prevalidate_miner_transaction(const block& b, uint64_t 
   }
   if (pos)
   {
-    if (is_hardfork_active_for_height(ZANO_HARDFORK_04_ZARCANUM, height)) // TODO @#@# consider moving to validate_tx_for_hardfork_specific_terms
+    if (uses_ordinary_rules_at_height(height)) // TODO @#@# consider moving to validate_native_transaction
       CHECK_AND_ASSERT_MES(b.miner_tx.vin[1].type() == typeid(txin_zc_input), false, "coinstake tx has incorrect type of input #1: " << b.miner_tx.vin[1].type().name());
     else
       CHECK_AND_ASSERT_MES(b.miner_tx.vin[1].type() == typeid(txin_to_key), false, "coinstake tx has incorrect type of input #1: " << b.miner_tx.vin[1].type().name());
   }
 
-  if (is_hardfork_active_for_height(ZANO_HARDFORK_01, height))
+  if (uses_ordinary_rules_at_height(height))
   {
-    if (!is_hardfork_active_for_height(ZANO_HARDFORK_06, height))
+    if (!uses_ordinary_rules_at_height(height))
     {
       // new rules that allow different unlock time in coinbase outputs
       uint64_t max_unlock_time = 0;
@@ -1678,7 +1678,7 @@ bool blockchain_storage::prevalidate_miner_transaction(const block& b, uint64_t 
 
   CHECK_AND_ASSERT_MES(b.miner_tx.attachment.empty(), false, "coinbase transaction has attachments; attachments are not allowed for coinbase transactions.");
 
-  if (is_hardfork_active_for_height(ZANO_HARDFORK_06, height)) // TODO @#@# consider moving to validate_tx_for_hardfork_specific_terms
+  if (uses_ordinary_rules_at_height(height)) // TODO @#@# consider moving to validate_native_transaction
   {
     // TODO: consider moving these to hardfork specific validation
     CHECK_AND_ASSERT_MES(b.miner_tx.proofs.size() == 2 || b.miner_tx.proofs.size() == 3, false, "coinbase transaction has incorrect number of proofs (" << b.miner_tx.proofs.size() << "), expected 3");
@@ -1691,7 +1691,7 @@ bool blockchain_storage::prevalidate_miner_transaction(const block& b, uint64_t 
     size_t gw_outs = count_type_in_variant_container<tx_out_gateway>(b.miner_tx.vout);
     CHECK_AND_ASSERT_MES(gw_outs == 0, false, "coinbase transaction has gateway outputs; gateway outputs are not allowed for coinbase transactions.");
   }
-  else if (is_hardfork_active_for_height(ZANO_HARDFORK_04_ZARCANUM, height)) // TODO @#@# consider moving to validate_tx_for_hardfork_specific_terms
+  else if (uses_ordinary_rules_at_height(height)) // TODO @#@# consider moving to validate_native_transaction
   {
     CHECK_AND_ASSERT_MES(b.miner_tx.proofs.size() == 3, false, "coinbase transaction has incorrect number of proofs (" << b.miner_tx.proofs.size() << "), expected 3");
     CHECK_AND_ASSERT_MES(b.miner_tx.proofs[0].type() == typeid(zc_asset_surjection_proof), false, "coinbase transaction has incorrect type of proof #0 (expected: zc_asset_surjection_proof)");
@@ -1853,7 +1853,7 @@ bool blockchain_storage::create_block_template(const create_block_template_param
   
 
   height = m_db_blocks.size();
-  b.major_version = m_core_runtime_config.hard_forks.get_block_major_version_by_height(height);
+  b.major_version = (is_ordinary_block_height(height) ? CURRENT_BLOCK_MAJOR_VERSION : BLOCK_MAJOR_VERSION_GENESIS);
 
   b.minor_version = CURRENT_BLOCK_MINOR_VERSION;
   b.prev_id = get_top_block_id();
@@ -1904,7 +1904,7 @@ bool blockchain_storage::create_block_template(const create_block_template_param
   resp.txs_fee = fee;
 
   size_t tx_hardfork_id = 0;
-  size_t tx_version = get_tx_version_and_hardfork_id(height, m_core_runtime_config.hard_forks, tx_hardfork_id);
+  size_t tx_version = get_tx_version_and_hardfork_id(height, tx_hardfork_id);
 
   if (tx_hardfork_id >= ZANO_HARDFORK_06)
   {
@@ -2416,7 +2416,7 @@ bool blockchain_storage::is_reorganize_required(const block_extended_info& main_
   const block_extended_info& alt_chain_bei = alt_chain.back()->second;
   const block_extended_info& connection_point = alt_chain.front()->second;
 
-  if (!m_core_runtime_config.is_hardfork_active_for_height(1, connection_point.height))
+  if (!is_ordinary_block_height(connection_point.height))
   {
     //use pre-hard fork #1, old-style comparing
     if (main_chain_bei.cumulative_diff_adjusted < alt_chain_bei.cumulative_diff_adjusted)
@@ -2437,9 +2437,9 @@ bool blockchain_storage::is_reorganize_required(const block_extended_info& main_
       return true;
     }
   }
-  else if (m_core_runtime_config.is_hardfork_active_for_height(1, alt_chain_bei.height))
+  else if (is_ordinary_block_height(alt_chain_bei.height))
   {
-    if (m_core_runtime_config.is_hardfork_active_for_height(ZANO_HARDFORK_06, alt_chain_bei.height))
+    if (is_ordinary_block_height(alt_chain_bei.height))
     {
       uint64_t split_length = alt_chain_bei.height > m_db_blocks.back()->height ? m_db_blocks.back()->height - connection_point.height: alt_chain_bei.height - connection_point.height;
       if (split_length < 30)
@@ -2484,7 +2484,7 @@ bool blockchain_storage::is_reorganize_required(const block_extended_info& main_
 
     boost::multiprecision::uint1024_t alt = 0;
     boost::multiprecision::uint1024_t main = 0;
-    if (!m_core_runtime_config.is_hardfork_active_for_height(ZANO_HARDFORK_06, alt_chain_bei.height))
+    if (!is_ordinary_block_height(alt_chain_bei.height))
     {
       alt = get_a_to_b_relative_cumulative_difficulty(difficulty_pos_at_split_point, difficulty_pow_at_split_point, alt_cumul_diff, main_cumul_diff);
       main = get_a_to_b_relative_cumulative_difficulty(difficulty_pos_at_split_point, difficulty_pow_at_split_point, main_cumul_diff, alt_cumul_diff);
@@ -2511,7 +2511,7 @@ bool blockchain_storage::is_reorganize_required(const block_extended_info& main_
       return false;
     else
     {
-      if (m_core_runtime_config.is_hardfork_active_for_height(ZANO_HARDFORK_04_ZARCANUM, alt_chain_bei.height))
+      if (is_ordinary_block_height(alt_chain_bei.height))
       {
         // prefer blocks with more summary fee(to motivate stakers include transactions)
 
@@ -3363,7 +3363,7 @@ bool blockchain_storage::get_random_outs_for_amounts4(const COMMAND_RPC_GET_RAND
   const uint64_t chain_size = get_current_blockchain_size();
   const uint64_t top_block_height = chain_size - CURRENCY_MINED_MONEY_UNLOCK_WINDOW;
   const uint64_t height_limit = (req.height_upper_limit && req.height_upper_limit <= top_block_height) ? req.height_upper_limit : top_block_height;
-  const uint64_t hf4_active_after_height = m_core_runtime_config.hard_forks.get_height_the_hardfork_active_after(ZANO_HARDFORK_04_ZARCANUM);
+  const uint64_t hf4_active_after_height = 0;
   res.blocks_batches.clear();
   res.blocks_batches.reserve(req.batches.size());
 
@@ -4023,7 +4023,7 @@ bool blockchain_storage::export_bare_outputs(const std::string& file) const
     uint64_t visited_count = 0;
   };
   std::map<uint64_t, bucket_t> buckets;
-  const uint64_t hf4_height = m_core_runtime_config.hard_forks.get_height_the_hardfork_active_after(ZANO_HARDFORK_04_ZARCANUM);
+  const uint64_t hf4_height = 0;
   uint64_t snapshot_height = 0;
   uint64_t snapshot_time = 0;
   crypto::hash genesis_id{}, hf4_id{}, snapshot_id{};
@@ -5032,7 +5032,7 @@ bool blockchain_storage::pop_asset_info(const asset_descriptor_operation& ado, c
   
   assets_container::t_value_type local_asset_hist = *asset_history_ptr;
 
-  if (is_hardfork_active_for_height(ZANO_HARDFORK_05, height))
+  if (uses_ordinary_rules_at_height(height))
   {
     // NEW HF5 handling
     asset_descriptor_operation& last_ado = local_asset_hist.back(); // above we made sure that the history isn't empty
@@ -5103,7 +5103,7 @@ bool blockchain_storage::validate_ado_ownership(asset_op_verification_context& a
   CHECK_AND_ASSERT_MES(last_ado.opt_descriptor.has_value(), false, "last ado is missing opt_descriptor; asset id: " << avc.asset_id);
   const asset_descriptor_base& last_adb = last_ado.opt_descriptor.get();
 
-  if (is_hardfork_active_for_height(ZANO_HARDFORK_05, avc.height))
+  if (uses_ordinary_rules_at_height(avc.height))
   {
     if (last_adb.owner_eth_pub_key.has_value())
     {
@@ -5134,7 +5134,7 @@ bool blockchain_storage::validate_ado_ownership(asset_op_verification_context& a
 bool blockchain_storage::validate_asset_operation_hf4(asset_op_verification_context& avc) const
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
-  CHECK_AND_ASSERT_MES(!is_hardfork_active_for_height(ZANO_HARDFORK_05, avc.height), false, "validate_asset_operation_hf4 was called in HF5");
+  CHECK_AND_ASSERT_MES(!uses_ordinary_rules_at_height(avc.height), false, "validate_asset_operation_hf4 was called in HF5");
 
   CHECK_AND_ASSERT_MES(get_or_calculate_asset_id(avc.ado, &avc.asset_id_pt, &avc.asset_id), false, "get_or_calculate_asset_id failed");
   avc.asset_op_history = m_db_assets.find(avc.asset_id);
@@ -5213,8 +5213,8 @@ bool blockchain_storage::validate_asset_operation_hf4(asset_op_verification_cont
 bool blockchain_storage::validate_asset_operation_hf5(asset_op_verification_context& avc) const
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
-  bool hf5_active = is_hardfork_active_for_height(ZANO_HARDFORK_05, avc.height);
-  bool hf6_active = is_hardfork_active_for_height(ZANO_HARDFORK_06, avc.height);
+  bool hf5_active = uses_ordinary_rules_at_height(avc.height);
+  bool hf6_active = uses_ordinary_rules_at_height(avc.height);
   CHECK_AND_ASSERT_MES(hf5_active, false, "validate_asset_operation was called before HF5");
 
   CHECK_AND_ASSERT_MES(get_or_calculate_asset_id(avc.ado, &avc.asset_id_pt, &avc.asset_id), false, "get_or_calculate_asset_id failed");
@@ -5305,7 +5305,7 @@ bool blockchain_storage::validate_asset_operation_hf5(asset_op_verification_cont
 //------------------------------------------------------------------
 bool blockchain_storage::validate_asset_operation(asset_op_verification_context& avc, uint64_t height) const
 {
-  if (is_hardfork_active_for_height(ZANO_HARDFORK_05, height))
+  if (uses_ordinary_rules_at_height(height))
   {
     return validate_asset_operation_hf5(avc); // HF5, HF6
   }
@@ -5322,7 +5322,7 @@ bool blockchain_storage::put_asset_info(const transaction& tx, const crypto::has
   asset_op_verification_context avc = { tx, tx_id, ado, height };
   CHECK_AND_ASSERT_MES(validate_asset_operation(avc, height), false, "asset operation validation failed");
 
-  if (is_hardfork_active_for_height(ZANO_HARDFORK_05, height))
+  if (uses_ordinary_rules_at_height(height))
   {
     // NEW HF5 handling here
 
@@ -6542,7 +6542,7 @@ struct outputs_visitor
   bool handle_output(std::shared_ptr<const transaction_chain_entry> source_tx_ptr, const transaction& validated_tx, const tx_out_v& out_v, uint64_t out_i)
   {
     //as in hardfork 6 lock time entries are not allowed anymore, we would need now explicitly check coinbase outputs for needed confirmation time
-    if (m_bch.is_hardfork_active(ZANO_HARDFORK_06))
+    if (m_bch.has_non_genesis_context())
     {
       if (is_coinbase(source_tx_ptr->tx))
       {
@@ -7340,7 +7340,7 @@ bool blockchain_storage::validate_native_transaction(const transaction& tx, cons
 //------------------------------------------------------------------
 size_t blockchain_storage::get_current_hardfork_id() const
 {
-  return m_core_runtime_config.hard_forks.get_the_most_recent_hardfork_id_for_height(this->get_current_blockchain_size());
+  return compatibility_wire_marker(this->get_current_blockchain_size());
 }
 //------------------------------------------------------------------
 bool blockchain_storage::validate_native_transaction(const transaction& tx, const crypto::hash& tx_id, uint64_t block_height) const
@@ -7397,7 +7397,7 @@ bool blockchain_storage::validate_pre_zarcanum_pos_coinbase_outs_unlock_time(con
   }
   
   uint64_t block_height = get_block_height(miner_tx);
-  CHECK_AND_ASSERT_MES(m_core_runtime_config.is_hardfork_active_for_height(1, block_height), false, "error in block [" << block_height << "]: etc_tx_details_unlock_time was not found but etc_tx_details_unlock_time2 can exist only after hard fork 1 at height " << m_core_runtime_config.hard_forks.get_str_height_the_hardfork_active_after(1));
+  CHECK_AND_ASSERT_MES(is_ordinary_block_height(block_height), false, "error in block [" << block_height << "]: etc_tx_details_unlock_time was not found but etc_tx_details_unlock_time2 can exist only after hard fork 1 at height " << 0);
 
   //etc_tx_details_unlock_time2 can be kept only after hard_fork_1 point
   etc_tx_details_unlock_time2 ut2 = AUTO_VAL_INIT(ut2);
@@ -7461,7 +7461,7 @@ bool blockchain_storage::validate_pos_block(const block& b,
 
   const uint64_t validating_height = for_altchain ? (split_height + alt_chain.size()) : m_db_blocks.size();
 
-  if (!is_hardfork_active_for_height(ZANO_HARDFORK_04_ZARCANUM, validating_height))
+  if (!uses_ordinary_rules_at_height(validating_height))
   {
     // the following check is de-facto not applicable since 2021-10, but left intact to avoid consensus issues
     // PoS blocks don't use etc_tx_time anymore to store actual timestamp; instead, they use tx_service_attachment in mining tx extra
@@ -7486,7 +7486,7 @@ bool blockchain_storage::validate_pos_block(const block& b,
   CHECK_AND_ASSERT_MES(r, false, "failed to build kernel_stake");
   kernel_hash = crypto::cn_fast_hash(&sk, sizeof(sk));
 
-  if (is_hardfork_active_for_height(ZANO_HARDFORK_04_ZARCANUM, validating_height))
+  if (uses_ordinary_rules_at_height(validating_height))
   {
     CHECK_AND_ASSERT_MES(b.miner_tx.version > TRANSACTION_VERSION_PRE_HF4, false, "Zarcanum PoS: miner tx with version " << b.miner_tx.version << " is not allowed");
     CHECK_AND_ASSERT_MES(b.miner_tx.vin[1].type() == typeid(txin_zc_input), false, "incorrect input 1 type: " << b.miner_tx.vin[1].type().name() << ", txin_zc_input expected");
@@ -7585,7 +7585,7 @@ bool blockchain_storage::validate_pos_block(const block& b,
       r = check_tx_input(b.miner_tx, 1, coinstake_in, id, max_related_block_height, source_max_unlock_time_for_pos_coinbase);
       CHECK_AND_ASSERT_MES(r, false, "Failed to validate coinstake input in miner tx, block_id = " << get_block_hash(b));
 
-      if (m_core_runtime_config.is_hardfork_active_for_height(1, get_block_height(b)))
+      if (is_ordinary_block_height(get_block_height(b)))
       {
         uint64_t last_pow_h = get_last_x_block_height(false);
         CHECK_AND_ASSERT_MES(max_related_block_height <= last_pow_h, false, "Failed to validate coinbase in PoS block, condition failed: max_related_block_height(" << max_related_block_height << ") <= last_pow_h(" << last_pow_h << ")");
@@ -7850,7 +7850,7 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
       instead of complicated two-phase template construction and adjustment of cumulative size with block reward we
       use CURRENCY_COINBASE_BLOB_RESERVED_SIZE as penalty-free coinbase transaction reservation.
   */
-  if (!is_hardfork_active(ZANO_HARDFORK_06))
+  if (!has_non_genesis_context())
   {//pre-HF6 zone
     if (coinbase_blob_size > CURRENCY_COINBASE_BLOB_RESERVED_SIZE)
     {
@@ -8021,7 +8021,7 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
     return false;
   }
 
-  if (is_hardfork_active(ZANO_HARDFORK_06))
+  if (has_non_genesis_context())
   {
     etc_coinbase_block_cumulative_size ecbs = AUTO_VAL_INIT(ecbs);
     bool r = get_type_in_variant_container(bl.miner_tx.extra, ecbs);
@@ -8388,68 +8388,23 @@ bool blockchain_storage::update_next_comulative_size_limit()
   return true;
 }
 //------------------------------------------------------------------
-bool blockchain_storage::is_hardfork_active(size_t hardfork_id) const
+bool blockchain_storage::has_non_genesis_context() const
 {
-  return m_core_runtime_config.is_hardfork_active_for_height(hardfork_id, m_db_blocks.size()); // note using m_db_blocks.size() ( == top_block_height + 1 )
+  return is_ordinary_block_height(m_db_blocks.size());
 }
 //------------------------------------------------------------------
-bool blockchain_storage::is_hardfork_active_for_height(size_t hardfork_id, uint64_t height) const
+bool blockchain_storage::uses_ordinary_rules_at_height(uint64_t height) const
 {
-  return m_core_runtime_config.is_hardfork_active_for_height(hardfork_id, height != UINT64_MAX ? height : m_db_blocks.size());
+  return is_ordinary_block_height(height != UINT64_MAX ? height : m_db_blocks.size());
 }
 //------------------------------------------------------------------
 bool blockchain_storage::prevalidate_block(const block& bl)
 {
-
-  uint64_t block_height = get_block_height(bl);
-
-
-  //before hard_fork1
-  if (bl.major_version == BLOCK_MAJOR_VERSION_INITIAL && get_block_height(bl) <= m_core_runtime_config.hard_forks.m_height_the_hardfork_n_active_after[1])
-    return true;
-
-  // HF0
-  if (!m_core_runtime_config.is_hardfork_active_for_height(1, block_height))
-  {
-    // at HF0 we do not check block version
-    return true;
-  }
-
-  // HF1, HF2
-  if ( m_core_runtime_config.is_hardfork_active_for_height(1, block_height) &&
-      !m_core_runtime_config.is_hardfork_active_for_height(3, block_height))
-  {
-    CHECK_AND_ASSERT_MES(bl.major_version <= HF1_BLOCK_MAJOR_VERSION, false, "HF1/HF2, incorrect block major version: " << (int)bl.major_version);
-    return true;
-  }
-
-  // HF3 and !HF4
-  if (m_core_runtime_config.is_hardfork_active_for_height(3, block_height) &&
-    !m_core_runtime_config.is_hardfork_active_for_height(4, block_height))
-  {
-    CHECK_AND_ASSERT_MES(bl.major_version == HF3_BLOCK_MAJOR_VERSION, false, "HF3 incorrect block major version: " << (int)bl.major_version);
-    CHECK_AND_ASSERT_MES(bl.minor_version <= HF3_BLOCK_MINOR_VERSION, false, "HF3 incorrect block minor version: " << (int)bl.minor_version);
-    return true;
-  }
-
-  // rule for unknown versions
-  if (bl.major_version > CURRENT_BLOCK_MAJOR_VERSION)
-  {
-    LOG_ERROR("prevalidation failed for block " << get_block_hash(bl) << ": major block version " << static_cast<size_t>(bl.major_version) << " is incorrect, " << CURRENT_BLOCK_MAJOR_VERSION << " is expected" << ENDL
-      << obj_to_json_str(bl));
-    return false;
-  }
-
-  if (bl.minor_version > CURRENT_BLOCK_MINOR_VERSION)
-  {
-    //this means that binary block is compatible, but semantics got changed due to hardfork, daemon should be updated
-    LOG_PRINT_MAGENTA("Block's MINOR_VERSION is: " << (int)bl.minor_version 
-      << ", while current build supports not bigger then " <<  CURRENT_BLOCK_MINOR_VERSION 
-      << ", please make sure you using latest version.", LOG_LEVEL_0
-    );
-    return false;
-  }
-
+  const bool ordinary = is_ordinary_block_height(get_block_height(bl));
+  const uint8_t expected_major = ordinary ? CURRENT_BLOCK_MAJOR_VERSION : BLOCK_MAJOR_VERSION_GENESIS;
+  const uint8_t expected_minor = ordinary ? CURRENT_BLOCK_MINOR_VERSION : BLOCK_MINOR_VERSION_GENESIS;
+  CHECK_AND_ASSERT_MES(bl.major_version == expected_major && bl.minor_version == expected_minor,
+    false, "Unsupported block version: " << static_cast<unsigned>(bl.major_version) << "." << static_cast<unsigned>(bl.minor_version));
   return true;
 }
 //------------------------------------------------------------------
@@ -9167,7 +9122,7 @@ bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
     *p_max_related_block_height = max_related_block_height;
 
   uint64_t alt_bl_h = split_height + alt_chain.size() + 1;
-  if (m_core_runtime_config.is_hardfork_active_for_height(ZANO_HARDFORK_04_ZARCANUM, alt_bl_h))
+  if (is_ordinary_block_height(alt_bl_h))
   {
     if (alt_bl_h - max_related_block_height < CURRENCY_HF4_MANDATORY_MIN_COINAGE)
     {
@@ -9454,7 +9409,7 @@ bool blockchain_storage::validate_alt_block_txs(const block& b, const crypto::ha
 
     ki_lookup_time_total += ki_lookup;
 
-    if (is_hardfork_active_for_height(ZANO_HARDFORK_04_ZARCANUM, height))
+    if (uses_ordinary_rules_at_height(height))
     {
       CHECK_AND_ASSERT_MES(height - max_related_block_height >= CURRENCY_HF4_MANDATORY_MIN_COINAGE, false, "Coinage rule broken (altblock): h = " <<
         abei.height << ", max_related_block_height=" << max_related_block_height << ", miner tx: " << get_transaction_hash(b.miner_tx));

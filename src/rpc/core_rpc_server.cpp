@@ -366,7 +366,7 @@ namespace currency
       res.status = API_RETURN_CODE_FAIL;
       return false;
     }
-    res.current_hardfork = m_core.get_blockchain_storage().get_core_runtime_config().hard_forks.get_the_most_recent_hardfork_id_for_height(res.current_height);
+    res.current_hardfork = compatibility_wire_marker(res.current_height);
 
     for(auto& b: bs)
     {
@@ -394,7 +394,7 @@ namespace currency
     LOG_PRINT_L2("[on_get_blocks]: Prevalidating....");
 
     res.current_height   = m_core.get_blockchain_storage().get_current_blockchain_size();
-    res.current_hardfork = m_core.get_blockchain_storage().get_core_runtime_config().hard_forks.get_the_most_recent_hardfork_id_for_height(res.current_height);
+    res.current_hardfork = compatibility_wire_marker(res.current_height);
 
     if (req.block_ids.empty())
     {

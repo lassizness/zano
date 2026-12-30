@@ -6,14 +6,7 @@
 #error Compile with -DFORK_DEVNET and the generated devnet header
 #endif
 
-static_assert(ZANO_HARDFORK_01_AFTER_HEIGHT == 0);
-static_assert(ZANO_HARDFORK_02_AFTER_HEIGHT == 0);
-static_assert(ZANO_HARDFORK_03_AFTER_HEIGHT == 0);
-static_assert(ZANO_HARDFORK_04_AFTER_HEIGHT == 0);
-static_assert(ZANO_HARDFORK_05_AFTER_HEIGHT == 0);
-static_assert(ZANO_HARDFORK_06_AFTER_HEIGHT == 0);
-static_assert(ZANO_HARDFORK_07_AFTER_HEIGHT == 0);
-static_assert(ZANO_ACTIVE_HARDFORKS_TOTAL - 1 == ZANO_HARDFORK_07);
+// Transitional wire expectations until the native codec lands.
 static_assert(CURRENT_TRANSACTION_VERSION == TRANSACTION_VERSION_POST_HF6);
 static_assert(CURRENT_BLOCK_MAJOR_VERSION == 3);
 static_assert(CURRENCY_GENESIS_NONCE != 0x43504445564e4554ULL);

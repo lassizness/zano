@@ -601,7 +601,7 @@ uint64_t wallet2::get_actual_zc_global_index()
 //----------------------------------------------------------------------------------------------------
 void wallet2::process_new_transaction(const currency::transaction& tx_from_block, uint64_t height, const currency::block& b, const std::vector<uint64_t>* pglobal_indexes)
 {
-  const bool hf6_active = is_in_hardfork_zone(ZANO_HARDFORK_06);
+  const bool hf6_active = has_non_genesis_context();
 
   // preserve an existing full pending copy when confirmation arrives via Compact
   // own the copy locally: process_unconfirmed erases the pending entry below
@@ -625,7 +625,7 @@ void wallet2::process_new_transaction(const currency::transaction& tx_from_block
   ptc.is_derived_from_coinbase = !ptc.is_pos_coinbase;
   ptc.height = height;
   WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(pglobal_indexes, "pglobal_indexes not set");
-//   if (this->is_in_hardfork_zone(ZANO_HARDFORK_04_ZARCANUM))
+//   if (this->has_non_genesis_context())
 //   {
 //     if (pglobal_indexes->size())
 //     {
@@ -1138,7 +1138,7 @@ void wallet2::accept_proposal(const crypto::hash& contract_id, uint64_t b_accept
 uint64_t wallet2::get_current_tx_version_and_hardfork_id(size_t& tx_hardfork_id)
 {
   uint64_t tx_expected_block_height = get_top_block_height() + 1;
-  return currency::get_tx_version_and_hardfork_id(tx_expected_block_height, this->m_core_runtime_config.hard_forks, tx_hardfork_id);
+  return currency::get_tx_version_and_hardfork_id(tx_expected_block_height, tx_hardfork_id);
 }
 //---------------------------------------------------------------------------------
 void wallet2::finish_contract(const crypto::hash& contract_id, const std::string& release_type, currency::transaction* p_release_tx /* = nullptr */)
@@ -1868,10 +1868,10 @@ void wallet2::pull_blocks(size_t& blocks_added, std::atomic<bool>& stop, bool& f
     throw error::no_connection_to_daemon(LOCATION_STR, "getblocks.bin");
 
   // check if wallet are "on the same hardfork" with daemon with latest height of daemon
-  if(res.current_hardfork != 0 && res.current_hardfork != get_core_runtime_config().hard_forks.get_the_most_recent_hardfork_id_for_height(res.current_height))
+  if(res.current_hardfork != 0 && res.current_hardfork != compatibility_wire_marker(res.current_height))
   {
     LOG_ERROR("Daemon currently on the hardfork (" << res.current_hardfork
-                                                   << ") at heigh (" << res.current_height << "), while wallet think it's hardfork (" << get_core_runtime_config().hard_forks.get_the_most_recent_hardfork_id_for_height(res.current_height) << ") at a given height");
+                                                   << ") at heigh (" << res.current_height << "), while wallet think it's hardfork (" << compatibility_wire_marker(res.current_height) << ") at a given height");
     m_debug_events_dispatcher.RAISE_DEBUG_EVENT(wde_pulling_hardforks_missmatch);
     m_core_proxy->set_incompatible_server_flag(true);
     THROW_IF_TRUE_WALLET_EX(true, error::wallet_internal_error, "Daemon and wallet ver validation failed, hardforks missmatch");
@@ -1921,10 +1921,10 @@ void wallet2::pull_blocks(size_t& blocks_added, std::atomic<bool>& stop, bool& f
   //check if wallet are "on the same hardfork" with daemon with latest height of daemon
   //we have two entries of the same code for now, after all daemons would be updated to lates version we can get rid of this
   //one, as older version doesn't fill current_hardfork if genesis missmatch
-  if (res.current_hardfork != 0 && res.current_hardfork != get_core_runtime_config().hard_forks.get_the_most_recent_hardfork_id_for_height(res.current_height))
+  if (res.current_hardfork != 0 && res.current_hardfork != compatibility_wire_marker(res.current_height))
   {    
     LOG_ERROR("Daemon currently on the hardfork (" << res.current_hardfork 
-      << ") at heigh (" << res.current_height << "), while wallet think it's hardfork (" << get_core_runtime_config().hard_forks.get_the_most_recent_hardfork_id_for_height(res.current_height)  << ") at a given height");
+      << ") at heigh (" << res.current_height << "), while wallet think it's hardfork (" << compatibility_wire_marker(res.current_height)  << ") at a given height");
     m_debug_events_dispatcher.RAISE_DEBUG_EVENT(wde_pulling_hardforks_missmatch);
     m_core_proxy->set_incompatible_server_flag(true);
     THROW_IF_TRUE_WALLET_EX(true, error::wallet_internal_error, "Daemon and wallet ver validation failed, hardforks missmatch");
@@ -2187,18 +2187,8 @@ bool wallet2::has_related_alias_entry_unconfirmed(const currency::transaction& t
 //----------------------------------------------------------------------------------------------------
 bool wallet2::has_bare_unspent_outputs() const
 {
-#ifdef FORK_DEVNET
-  // CryptoPlatform has legacy-format genesis outputs even for newly created wallets.
-  // Recompute from actual wallet outputs, without Zano's historical HF4 date.
+  // Recompute from actual wallet outputs until the native genesis codec lands.
   balance();
-#else
-  if (m_account.get_createtime_precise() > ZANO_HARDFORK_04_TIMESTAMP_ACTUAL)
-    return false;
-
-  [[maybe_unused]] uint64_t bal = 0;
-  if (!m_has_bare_unspent_outputs.has_value())
-    bal = balance();
-#endif
 
   WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(m_has_bare_unspent_outputs.has_value(), "m_has_bare_unspent_outputs has no value after balance()");
 
@@ -2724,7 +2714,7 @@ bool wallet2::scan_not_compliant_unconfirmed_txs()
       remove_this_tx = true;
       reason_ss << "expired, ";
     }
-    if (is_in_hardfork_zone(ZANO_HARDFORK_04_ZARCANUM) && it->second.tx.version < TRANSACTION_VERSION_POST_HF4)
+    if (has_non_genesis_context() && it->second.tx.version < TRANSACTION_VERSION_POST_HF4)
     {
       remove_this_tx = true;
       reason_ss << "not compliant with HF4, ";
@@ -4881,7 +4871,7 @@ void wallet2::get_mining_history(wallet_public::mining_history& hist, uint64_t t
 //----------------------------------------------------------------------------------------------------
 size_t wallet2::get_pos_entries_count()
 {
-  bool is_zarcanum_hf = is_in_hardfork_zone(ZANO_HARDFORK_04_ZARCANUM);
+  bool is_zarcanum_hf = has_non_genesis_context();
   size_t counter = 0;
 
   for (const auto& tr : m_transfers)
@@ -4900,7 +4890,7 @@ size_t wallet2::get_pos_entries_count()
 //----------------------------------------------------------------------------------------------------
 bool wallet2::get_pos_entries(std::vector<currency::pos_entry>& entries)
 {
-  bool is_zarcanum_hf = is_in_hardfork_zone(ZANO_HARDFORK_04_ZARCANUM);
+  bool is_zarcanum_hf = has_non_genesis_context();
   for (const auto& td : m_transfers)
   {
     uint64_t i = td.first;
@@ -4923,9 +4913,9 @@ bool wallet2::get_pos_entries(std::vector<currency::pos_entry>& entries)
   return true;
 }
 //----------------------------------------------------------------------------------------------------
-bool wallet2::is_in_hardfork_zone(uint64_t hardfork_index) const
+bool wallet2::has_non_genesis_context() const
 {
-  return m_core_runtime_config.is_hardfork_active_for_height(hardfork_index, get_blockchain_current_size());
+  return is_ordinary_block_height(get_blockchain_current_size());
 }
 //----------------------------------------------------------------------------------------------------
 bool wallet2::proxy_to_daemon(const std::string& uri, const std::string& body, int& response_code, std::string& response_body)
@@ -5111,7 +5101,7 @@ void wallet2::plan_decoy_batches_for_sources( size_t fake_outputs_count_, const 
       }
     }
 
-    const bool real_is_post = m_core_runtime_config.is_hardfork_active_for_height(ZANO_HARDFORK_04_ZARCANUM, td.m_ptx_wallet_info->m_block_height);
+    const bool real_is_post = is_ordinary_block_height(td.m_ptx_wallet_info->m_block_height);
 
     plans.push_back(mix_input_plan
     {
@@ -5145,7 +5135,7 @@ void wallet2::distribute_decoys_and_build_sources(const currency::COMMAND_RPC_GE
     uint64_t block_height;
   };
   std::vector<std::unordered_map<uint64_t, indexed_output>> indexed_outputs(req4.batches.size());
-  const uint64_t hf4_height = m_core_runtime_config.hard_forks.get_height_the_hardfork_active_after(ZANO_HARDFORK_04_ZARCANUM);
+  const uint64_t hf4_height = 0;
   for (size_t i = 0; i < req4.batches.size(); ++i)
   {
     const auto& requested = req4.batches[i];
@@ -5208,7 +5198,7 @@ void wallet2::distribute_decoys_and_build_sources(const currency::COMMAND_RPC_GE
         std::vector<out_entry> coinbase_candidates, noncb_candidates;
         build_pools_from_blocks(
           blocks, td.m_global_output_index,
-          /* is_post_hf4 */   [&](uint64_t h)                               { return m_core_runtime_config.is_hardfork_active_for_height(ZANO_HARDFORK_04_ZARCANUM, h); },
+          /* is_post_hf4 */   [&](uint64_t h)                               { return is_ordinary_block_height(h); },
           /* block_allowed */ [&](uint64_t /*blk_h*/, bool blk_is_post_hf4) { return (plan.is_real_output_post_hf4 == blk_is_post_hf4); },
           /* entry_allowed */ [&](const out_entry& /*oe*/)                  { return true; },
           coinbase_candidates, noncb_candidates);
@@ -5327,7 +5317,7 @@ bool wallet2::prepare_pos_zc_input_and_ring(const transfer_details& td, const cu
       auto& batch = decoys_req.batches.at(0);
       batch.input_amount = 0;
       batch.heights.resize(required_decoys_count + 1);  // request outs by heights distribution
-      const uint64_t hf4_height = m_core_runtime_config.hard_forks.get_height_the_hardfork_active_after(ZANO_HARDFORK_04_ZARCANUM);
+      const uint64_t hf4_height = 0;
       build_distribution_for_input(batch.heights, td.m_ptx_wallet_info->m_block_height, hf4_height + 1, decoy_selection_generator::dist_kind::coinbase);
     }
     r = m_core_proxy->call_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4(decoys_req, decoys_resp);
@@ -5340,7 +5330,7 @@ bool wallet2::prepare_pos_zc_input_and_ring(const transfer_details& td, const cu
     std::vector<out_entry> noncb_candidates;
 
     build_pools_from_blocks(decoys_resp.blocks_batches.at(0).blocks, td.m_global_output_index,
-      /* is_post_hf4 block = */ [&](uint64_t h) -> bool                             { return m_core_runtime_config.is_hardfork_active_for_height(ZANO_HARDFORK_04_ZARCANUM, h); },
+      /* is_post_hf4 block = */ [&](uint64_t h) -> bool                             { return is_ordinary_block_height(h); },
       /* block_allowed = */ [&](uint64_t blk_height, bool blk_is_post_hf4) -> bool  { return blk_is_post_hf4; }, // PoS stacke only zcarcanum-era outputs
       /* entry_allowed = */ [&](const out_entry& oe) -> bool                        { (void)oe; return true; },
       coinbase_candidates, noncb_candidates
@@ -5613,7 +5603,7 @@ bool wallet2::fill_mining_context(mining_context& ctx)
     return false;
 
   ctx = mining_context{};
-  ctx.init(wide_difficulty_type(pos_details_resp.pos_basic_difficulty), pos_details_resp.sm, is_in_hardfork_zone(ZANO_HARDFORK_04_ZARCANUM));
+  ctx.init(wide_difficulty_type(pos_details_resp.pos_basic_difficulty), pos_details_resp.sm, has_non_genesis_context());
 
   ctx.last_block_hash = pos_details_resp.last_block_hash;
   ctx.is_pos_allowed = pos_details_resp.pos_mining_allowed;
@@ -5961,7 +5951,7 @@ bool wallet2::is_transfer_unlocked(const transfer_details& td, bool for_pos_mini
 
 
   uint64_t unlock_time = get_tx_unlock_time(td.m_ptx_wallet_info->m_tx, td.m_internal_output_index);
-  if (for_pos_mining && m_core_runtime_config.is_hardfork_active_for_height(1, get_blockchain_current_size()))
+  if (for_pos_mining && is_ordinary_block_height(get_blockchain_current_size()))
   {
     //allowed of staking locked coins with 
     stake_lock_time = unlock_time;
@@ -6047,7 +6037,7 @@ void wallet2::update_offer_by_id(const crypto::hash& tx_id, uint64_t of_ind, con
 //----------------------------------------------------------------------------------------------------
 void wallet2::push_alias_info_to_extra_according_to_hf_status(const currency::extra_alias_entry& ai, std::vector<currency::extra_v>& extra)
 {
-  if (m_core_runtime_config.is_hardfork_active_for_height(2, get_top_block_height()))
+  if (is_ordinary_block_height(get_top_block_height()))
   {
     // after HF2
     extra.push_back(ai);
@@ -6130,7 +6120,7 @@ void wallet2::request_alias_registration(currency::extra_alias_entry& ai, curren
 //----------------------------------------------------------------------------------------------------
 void wallet2::fill_ado_version_based_onhardfork(currency::asset_descriptor_operation& asset_reg_info)
 {
-  if (!is_in_hardfork_zone(ZANO_HARDFORK_05))
+  if (!has_non_genesis_context())
   {
     asset_reg_info.version = ASSET_DESCRIPTOR_OPERATION_HF4_VER;
   }
@@ -6142,7 +6132,7 @@ void wallet2::fill_ado_version_based_onhardfork(currency::asset_descriptor_opera
 //----------------------------------------------------------------------------------------------------
 void wallet2::fill_adb_version_based_onhardfork(currency::asset_descriptor_base& asset_base)
 {
-  if (!is_in_hardfork_zone(ZANO_HARDFORK_05))
+  if (!has_non_genesis_context())
   {
     asset_base.version = ASSET_DESCRIPTOR_BASE_HF4_VER;
   }
@@ -6213,7 +6203,7 @@ void wallet2::deploy_new_asset(const currency::asset_descriptor_base& asset_info
   asset_reg_info.opt_descriptor = asset_info;
   fill_adb_version_based_onhardfork(*asset_reg_info.opt_descriptor);
   asset_reg_info.operation_type = ASSET_DESCRIPTOR_OPERATION_REGISTER;
-  if (is_in_hardfork_zone(ZANO_HARDFORK_05))
+  if (has_non_genesis_context())
   {
     asset_reg_info.opt_asset_id_salt = crypto::rand<uint32_t>();
   }
@@ -6247,7 +6237,7 @@ void wallet2::emit_asset(const crypto::public_key& asset_id, const std::vector<c
 
   asset_descriptor_operation asset_emmit_info{};
   fill_ado_version_based_onhardfork(asset_emmit_info);
-  if (!is_in_hardfork_zone(ZANO_HARDFORK_05))
+  if (!has_non_genesis_context())
   {
     //pre hard fork5
     currency::asset_descriptor_base last_adb{};
@@ -6377,7 +6367,7 @@ void wallet2::burn_asset(const crypto::public_key& asset_id, uint64_t amount_to_
 {
   asset_descriptor_operation asset_burn_info{};
   fill_ado_version_based_onhardfork(asset_burn_info);
-  if (!is_in_hardfork_zone(ZANO_HARDFORK_05))
+  if (!has_non_genesis_context())
   {
     currency::asset_descriptor_base last_adb{};
 
@@ -7416,7 +7406,7 @@ bool wallet2::prepare_tx_sources(size_t fake_outputs_count_, bool use_all_decoys
 {
   prefetch_global_indicies_if_needed(selected_indices);
 
-  const uint64_t hf4_height = m_core_runtime_config.hard_forks.get_height_the_hardfork_active_after(ZANO_HARDFORK_04_ZARCANUM);
+  const uint64_t hf4_height = 0;
 
   COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request  req4  = AUTO_VAL_INIT(req4);
   COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::response resp4 = AUTO_VAL_INIT(resp4);
@@ -8330,7 +8320,7 @@ bool wallet2::get_tx_key(const crypto::hash& txid, crypto::secret_key& tx_key) c
 //----------------------------------------------------------------------------------------------------
 bool wallet2::is_need_to_split_outputs()
 {
-  return !is_in_hardfork_zone(ZANO_HARDFORK_04_ZARCANUM);
+  return !has_non_genesis_context();
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::restore_key_images_in_wo_wallet(const std::wstring& filename, const std::string& password) const
@@ -8488,7 +8478,7 @@ void wallet2::prepare_tx_destinations(const assets_selection_context& needed_mon
     processed_assets.insert(el.first);
   }
 
-  if (is_in_hardfork_zone(ZANO_HARDFORK_04_ZARCANUM))
+  if (has_non_genesis_context())
   {
     // special case for asset minting destinations
     for (auto& dst : dsts)
@@ -8542,7 +8532,7 @@ void wallet2::prepare_tx_destinations(uint64_t needed_money,
 {
   WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(found_money >= needed_money, "found_money = " << print_money_brief(found_money) << " is less than needed_money = " << print_money_brief(needed_money) << ", assed_id: " << asset_id);
 
-  if (is_in_hardfork_zone(ZANO_HARDFORK_04_ZARCANUM))
+  if (has_non_genesis_context())
   {
     for (auto& dst : dsts)
     {
@@ -8821,7 +8811,7 @@ void wallet2::check_and_throw_if_self_directed_tx_with_payment_id_requested(cons
   payment_id_t pid;
   bool has_tx_wide_payment_id = get_tx_wide_payment_id_from_decrypted_container(ctp.attachments, pid) && !pid.empty();
 
-  if (is_in_hardfork_zone(ZANO_HARDFORK_06))
+  if (has_non_genesis_context())
   {
     // In HF6 we forbid any transaction that has at least one self-directed output with intrinsic payment id
     // OR if all outpus are self-directed and legacy tx-wide payment id is set.
@@ -8847,7 +8837,7 @@ void wallet2::check_and_throw_if_self_directed_tx_with_payment_id_requested(cons
     }
     WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(!self_directed_tx || !has_tx_wide_payment_id, "sending funds to yourself with tx-wide payment id is not allowed");
   }
-  else if (is_in_hardfork_zone(ZANO_HARDFORK_04_ZARCANUM))
+  else if (has_non_genesis_context())
   {
     // If someone sends coins to his own address, all tx outputs will be detected as own outputs.
     // It's totally okay unless payment id is used, because it would be impossible to distinguish
@@ -9060,7 +9050,7 @@ void wallet2::sweep_below(const crypto::public_key& asset_id, size_t fake_outs_c
 
   currency::finalize_tx_param ftp{};
   ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
-  bool is_hf4 = this->is_in_hardfork_zone(ZANO_HARDFORK_04_ZARCANUM);
+  bool is_hf4 = this->has_non_genesis_context();
   if (!payment_id.empty())
     set_payment_id_to_tx(ftp.attachments, payment_id, is_hf4);
   // put encrypted payer info into the extra

@@ -371,60 +371,7 @@ static_assert((BC_OFFERS_CURRENT_OFFERS_SERVICE_ARCHIVE_VER) < 256, "Boost offer
 #define BLOCK_MINOR_VERSION_GENESIS                     0
 #define BLOCK_MAJOR_VERSION_INITIAL                     0
 
-/////// Hard forks setup //////////////////////////////
-#ifdef FORK_DEVNET
-// CryptoPlatform starts with the latest supported protocol. Height 0 is the
-// special legacy-format genesis; all current rules govern every ordinary block.
-// AFTER_HEIGHT is exclusive. Keep the descriptor for future protocol upgrades.
-#define ZANO_HARDFORK_01_AFTER_HEIGHT                   0
-#define ZANO_HARDFORK_02_AFTER_HEIGHT                   0
-#define ZANO_HARDFORK_03_AFTER_HEIGHT                   0
-#define ZANO_HARDFORK_04_AFTER_HEIGHT                   0
-#define ZANO_HARDFORK_04_TIMESTAMP_ACTUAL               0ull // no historical HF4 timestamp on this network
-#define ZANO_HARDFORK_05_AFTER_HEIGHT                   0
-#define ZANO_HARDFORK_05_MIN_BUILD_VER                  382
-#define ZANO_HARDFORK_06_AFTER_HEIGHT                   0
-#define ZANO_HARDFORK_06_MIN_BUILD_VER                  501
-#define ZANO_HARDFORK_07_AFTER_HEIGHT                   0
-#define ZANO_HARDFORK_07_MIN_BUILD_VER                  600
-#elif !defined(TESTNET)
-// Mainnet
-#define ZANO_HARDFORK_01_AFTER_HEIGHT                   194624    // 2019-09-21 20:25:16
-#define ZANO_HARDFORK_02_AFTER_HEIGHT                   999999    // 2021-04-05 09:11:45
-#define ZANO_HARDFORK_03_AFTER_HEIGHT                   1082577   // 2021-06-01 23:28:10
-
-#define ZANO_HARDFORK_04_AFTER_HEIGHT                   2555000   // 2024-03-21 11:49:55
-#define ZANO_HARDFORK_04_TIMESTAMP_ACTUAL               1711021795ull // block 2555000, 2024-03-21 11:49:55 UTC
-
-#define ZANO_HARDFORK_05_AFTER_HEIGHT                   3076400   // 2025-03-18 15:13:39
-#define ZANO_HARDFORK_05_MIN_BUILD_VER                  382
-
-#define ZANO_HARDFORK_06_AFTER_HEIGHT                   3833000
-#define ZANO_HARDFORK_06_MIN_BUILD_VER                  501
-
-#define ZANO_HARDFORK_07_AFTER_HEIGHT                   3833000
-#define ZANO_HARDFORK_07_MIN_BUILD_VER                  600
-#else
-// Testnet
-#define ZANO_HARDFORK_01_AFTER_HEIGHT                   0
-#define ZANO_HARDFORK_02_AFTER_HEIGHT                   0
-#define ZANO_HARDFORK_03_AFTER_HEIGHT                   0
-
-#define ZANO_HARDFORK_04_AFTER_HEIGHT                   850
-#define ZANO_HARDFORK_04_TIMESTAMP_ACTUAL               1778000000ull // 2026-05-05 16:53:20 UTC
-
-#define ZANO_HARDFORK_05_AFTER_HEIGHT                   851
-#define ZANO_HARDFORK_05_MIN_BUILD_VER                  474
-
-#define ZANO_HARDFORK_06_AFTER_HEIGHT                   1050
-#define ZANO_HARDFORK_06_MIN_BUILD_VER                  474
-
-#define ZANO_HARDFORK_07_AFTER_HEIGHT                   500000
-#define ZANO_HARDFORK_07_MIN_BUILD_VER                  600
-
-#endif
-
-
+// Transitional legacy wire constants. These are not activation rules.
 #define ZANO_HARDFORK_00_INITAL                         0
 #define ZANO_HARDFORK_01                                1
 #define ZANO_HARDFORK_02                                2

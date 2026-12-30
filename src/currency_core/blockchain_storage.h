@@ -379,8 +379,8 @@ namespace currency
     std::shared_ptr<const gateway_address_data> get_gateway_address_info(const gateway_address_id_type& address_id) const;
 
     // returns true as soon as the hardfork is active for the NEXT upcoming block (not for the top block in the blockchain storage)
-    bool is_hardfork_active(size_t hardfork_id) const;
-    bool is_hardfork_active_for_height(size_t hardfork_id, uint64_t height) const;
+    bool has_non_genesis_context() const;
+    bool uses_ordinary_rules_at_height(uint64_t height) const;
     bool fill_tx_rpc_inputs(tx_rpc_extended_info& tei, const transaction& tx) const;
     bool fill_tx_rpc_details(tx_rpc_extended_info& tei, const transaction& tx, const transaction_chain_entry* ptce, const crypto::hash& h, uint64_t timestamp, bool is_short = false) const;
 
@@ -825,7 +825,7 @@ namespace currency
   template<class visitor_t>
   bool blockchain_storage::scan_outputkeys_for_indexes(const transaction &validated_tx, const txin_v& verified_input, visitor_t& vis, uint64_t& max_related_block_height, scan_for_keys_context& scan_context) const
   {
-    bool hf4 = this->is_hardfork_active(ZANO_HARDFORK_04_ZARCANUM);
+    bool hf4 = this->has_non_genesis_context();
 
     uint64_t amount = get_amount_from_variant(verified_input);
     const std::vector<txout_ref_v>& key_offsets = get_key_offsets_from_txin_v(verified_input);
@@ -944,7 +944,7 @@ namespace currency
       ++output_index;
     }
 
-    if (scan_context.check_hf4_coinage_rule && m_core_runtime_config.is_hardfork_active_for_height(ZANO_HARDFORK_04_ZARCANUM, this->get_current_blockchain_size()))
+    if (scan_context.check_hf4_coinage_rule && is_ordinary_block_height(this->get_current_blockchain_size()))
     { 
       //with hard fork 4 make it network rule to have at least 10 confirmations
       
