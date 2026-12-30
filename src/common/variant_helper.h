@@ -37,7 +37,6 @@ usage:
  
 
       VARIANT_SWITCH_BEGIN(s);
-      VARIANT_CASE(void_sig, v);
       VARIANT_CASE(NLSAG_sig, signatures);
       VARIANT_CASE(zarcanum_sig, s);
       //@#@

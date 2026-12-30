@@ -119,7 +119,6 @@ struct gen_crypted_attachments : test_chain_unit_enchanced
   mutable size_t crypted_tx_height;
   mutable uint64_t bc_height_before;
   mutable uint64_t offers_before_canel;
-  mutable currency::tx_payer pr;
   mutable currency::tx_comment cm;
   //mutable currency::tx_message ms;
 };

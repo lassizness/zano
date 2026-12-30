@@ -1666,13 +1666,12 @@ gen_wallet_decrypted_payload_items::gen_wallet_decrypted_payload_items()
   : m_on_transfer2_called(false)
 {
     m_hardforks.set_hardfork_height(1, 0);
-    m_hardforks.set_hardfork_height(2, 0); // tx_payer requires HF2
 }
 
 bool gen_wallet_decrypted_payload_items::generate(std::vector<test_event_entry>& events) const
 {
   // Test outline
-  // NOTE: All transactions are sending with same attachments: tx_payer, tx_comment and tx_message
+  // NOTE: All transactions are sending with same attachments: tx_comment and tx_message
   // 1. Miner sends 10000 test coins to Alice, tx is in the pool.
   // 2. check that Alice's wallet gets correct on_transfer2 notification when refreshing.
   // 3. That tx is added into a block.
@@ -1715,8 +1714,6 @@ bool gen_wallet_decrypted_payload_items::generate(std::vector<test_event_entry>&
   REFRESH_TEST_WALLET_AT_GEN_TIME(events, alice_wlt, blk_0r, CURRENCY_MINED_MONEY_UNLOCK_WINDOW);
 
   // these attachments will be used across all the transactions in this test
-  currency::tx_payer a_tx_payer = AUTO_VAL_INIT(a_tx_payer);
-  a_tx_payer.acc_addr = miner_acc.get_keys().account_address;
   currency::tx_comment a_tx_comment = AUTO_VAL_INIT(a_tx_comment);
   a_tx_comment.comment = "Comandante Che Guevara";
   std::string a_tx_message = AUTO_VAL_INIT(a_tx_message);
@@ -1728,7 +1725,6 @@ bool gen_wallet_decrypted_payload_items::generate(std::vector<test_event_entry>&
     std::vector<currency::payload_items_v> decrypted_attachments;
     currency::keypair k = currency::keypair::generate();
     transaction t{};
-    t.attachment.push_back(a_tx_payer);
     t.attachment.push_back(a_tx_message);
     t.extra.push_back(a_tx_comment);
     add_tx_pub_key_to_extra(t, k.pub);
@@ -1738,7 +1734,7 @@ bool gen_wallet_decrypted_payload_items::generate(std::vector<test_event_entry>&
     CHECK_AND_ASSERT_MES(r, false, "encrypt_payload_items + decrypt_attachments failed to work together");
   }
 
-  MAKE_TX_EXTRA_ATTACH_FEE(events, tx_0, miner_acc, alice_acc, MK_TEST_COINS(10000), TESTS_DEFAULT_FEE, blk_0r, std::vector<currency::payload_items_v>({ a_tx_comment }), std::vector<currency::payload_items_v>({ a_tx_payer, a_tx_message }));
+  MAKE_TX_EXTRA_ATTACH_FEE(events, tx_0, miner_acc, alice_acc, MK_TEST_COINS(10000), TESTS_DEFAULT_FEE, blk_0r, std::vector<currency::payload_items_v>({ a_tx_comment }), std::vector<currency::payload_items_v>({ a_tx_message }));
   MAKE_NEXT_BLOCK(events, blk_1, blk_0r, miner_acc); // don't put tx_0 into this block, the block is only necessary to trigger tx_pool scan on in wallet2::refresh()
 
   // wallet callback must be passed as shared_ptr, so to avoid deleting "this" construct shared_ptr with custom null-deleter
@@ -1746,7 +1742,6 @@ bool gen_wallet_decrypted_payload_items::generate(std::vector<test_event_entry>&
   alice_wlt->callback(cb_ptr);
 
   m_comment_to_be_checked = a_tx_comment.comment;
-  m_address_to_be_checked = get_account_address_as_str(miner_acc.get_public_address());
   m_on_transfer2_called = false;
   REFRESH_TEST_WALLET_AT_GEN_TIME(events, alice_wlt, blk_1, 1);
   CHECK_AND_ASSERT_MES(m_on_transfer2_called, false, "on_transfer2() was not called (1)");
@@ -1761,12 +1756,11 @@ bool gen_wallet_decrypted_payload_items::generate(std::vector<test_event_entry>&
   // Do the same in opposite direction: alice -> miner. Unlock money, received by Alice first.
   REWIND_BLOCKS_N(events, blk_2r, blk_2, miner_acc, WALLET_DEFAULT_TX_SPENDABLE_AGE);
 
-  MAKE_TX_EXTRA_ATTACH_FEE(events, tx_1, alice_acc, miner_acc, MK_TEST_COINS(100), TESTS_DEFAULT_FEE, blk_2r, std::vector<currency::payload_items_v>({ a_tx_comment }), std::vector<currency::payload_items_v>({ a_tx_payer, a_tx_message }));
+  MAKE_TX_EXTRA_ATTACH_FEE(events, tx_1, alice_acc, miner_acc, MK_TEST_COINS(100), TESTS_DEFAULT_FEE, blk_2r, std::vector<currency::payload_items_v>({ a_tx_comment }), std::vector<currency::payload_items_v>({ a_tx_message }));
   //LOG_PRINT_L0("tx_1: " << get_transaction_hash(tx_1) << ENDL << obj_to_json_str(tx_1) << ENDL);
   MAKE_NEXT_BLOCK(events, blk_3, blk_2r, miner_acc); // don't put tx_1 into this block, the block is only necessary to trigger tx_pool scan on in wallet2::refresh()
 
   // Spend tx was not sent via Alice wallet instance, so wallet can't obtain destination address and pass it to callback (although, it decrypts attachments & extra)
-  m_address_to_be_checked = ""; // So we just check callback with empty address
   m_on_transfer2_called = false;
   REFRESH_TEST_WALLET_AT_GEN_TIME(events, alice_wlt, blk_3, WALLET_DEFAULT_TX_SPENDABLE_AGE + 1);
   CHECK_AND_ASSERT_MES(m_on_transfer2_called, false, "on_transfer2() was not called (3)");
@@ -1793,9 +1787,8 @@ bool gen_wallet_decrypted_payload_items::generate(std::vector<test_event_entry>&
 
   REFRESH_TEST_WALLET_AT_GEN_TIME(events, alice_wlt, blk_4r, WALLET_DEFAULT_TX_SPENDABLE_AGE);
   m_comment_to_be_checked = a_tx_comment.comment;
-  m_address_to_be_checked = get_account_address_as_str(bob_acc.get_public_address()); // note, that a_tx_payer is NOT refering to Bob's account, but in the callback we should get correct sender addr
   m_on_transfer2_called = false;
-  MAKE_TEST_WALLET_TX_EXTRA_ATTACH(events, tx_2, alice_wlt, MK_TEST_COINS(2000), bob_acc, std::vector<currency::extra_v>({ a_tx_comment }), std::vector<currency::attachment_v>({ a_tx_payer, a_tx_message }));
+  MAKE_TEST_WALLET_TX_EXTRA_ATTACH(events, tx_2, alice_wlt, MK_TEST_COINS(2000), bob_acc, std::vector<currency::extra_v>({ a_tx_comment }), std::vector<currency::attachment_v>({ a_tx_message }));
   CHECK_AND_ASSERT_MES(m_on_transfer2_called, false, "on_transfer2() was not called (5)");
 
   MAKE_NEXT_BLOCK(events, blk_5, blk_4r, miner_acc); // don't put tx_2 into this block, the block is only necessary to trigger tx_pool scan on in wallet2::refresh()
@@ -1816,8 +1809,7 @@ bool gen_wallet_decrypted_payload_items::generate(std::vector<test_event_entry>&
   CREATE_TEST_WALLET(bob_wlt, bob_acc, blk_0);
   REFRESH_TEST_WALLET_AT_GEN_TIME(events, bob_wlt, blk_6r, CURRENCY_MINED_MONEY_UNLOCK_WINDOW + 2 + WALLET_DEFAULT_TX_SPENDABLE_AGE + 2 + WALLET_DEFAULT_TX_SPENDABLE_AGE + 2 + WALLET_DEFAULT_TX_SPENDABLE_AGE);
 
-  a_tx_payer.acc_addr = bob_acc.get_public_address(); // here we specify correct payer address, as it will not be masked by wallet
-  MAKE_TEST_WALLET_TX_EXTRA_ATTACH(events, tx_3, bob_wlt, MK_TEST_COINS(200), alice_acc, std::vector<currency::extra_v>({ a_tx_comment }), std::vector<currency::attachment_v>({ a_tx_payer, a_tx_message }));
+  MAKE_TEST_WALLET_TX_EXTRA_ATTACH(events, tx_3, bob_wlt, MK_TEST_COINS(200), alice_acc, std::vector<currency::extra_v>({ a_tx_comment }), std::vector<currency::attachment_v>({ a_tx_message }));
 
   MAKE_NEXT_BLOCK(events, blk_7, blk_6r, miner_acc); // don't put tx_3 into this block, the block is only necessary to trigger tx_pool scan on in wallet2::refresh()
 
@@ -1838,13 +1830,7 @@ void gen_wallet_decrypted_payload_items::on_transfer2(const tools::wallet_public
 {
   m_on_transfer2_called = true;
   //try {
-    std::string remote_addresses;
-    for (auto it : wti.remote_addresses)
-      remote_addresses += remote_addresses.empty() ? it : (", " + it);
-
     CHECK_AND_ASSERT_THROW_MES(wti.comment == m_comment_to_be_checked, "Wrong wti comment for tx " << wti.tx_hash << ", got: '" << wti.comment << "', expected: '" << m_comment_to_be_checked << "'");
-    bool condition = ((m_address_to_be_checked.empty() && wti.remote_addresses.empty()) || std::count(wti.remote_addresses.begin(), wti.remote_addresses.end(), m_address_to_be_checked) == 1);
-    CHECK_AND_ASSERT_THROW_MES(condition, "Wrongs wti remote address for tx " << wti.tx_hash << ", remote addrs got: " << remote_addresses << std::endl << "  remote addr expected: " << m_address_to_be_checked);
   //}
   //catch (...) { LOG_ERROR("!!!!!!!\n!!!!!!!\n!!!!!!!!\n!!!!!!\n!!!!!!!!\n!!!!!!!\n"); }
 }
@@ -3768,7 +3754,6 @@ bool wallet_sending_to_integrated_address::c1(currency::core& c, size_t ev_index
     if (wti.tx_wide_payment_id.empty())
       return true; // skip another outputs
     CHECK_AND_ASSERT_MES(wti.tx_wide_payment_id == payment_id, false, "incorrect payment id");
-    // below: tx_payer and tx_receiver are temporary disabled, @#@#TODO -- sowle
     //CHECK_AND_ASSERT_MES(wti.remote_addresses.size() == 1, false, "remote_addressed.size() = " << wti.remote_addresses.size());
     //CHECK_AND_ASSERT_MES(wti.remote_addresses[0] == alice_integrated_address, false, "incorrect remote address");
     callback_succeded = true;
@@ -3781,12 +3766,10 @@ bool wallet_sending_to_integrated_address::c1(currency::core& c, size_t ev_index
   destinations.push_back(tx_destination_entry(MK_TEST_COINS(2), m_accounts[ALICE_ACC_IDX].get_public_address()));
 
   std::vector<payload_items_v> extra, attachments;
-  // add tx_receiver to show the recipient in wti
   uint64_t top_block_height = 0;
   crypto::hash stub_hash;
   r = c.get_blockchain_top(top_block_height, stub_hash);
   CHECK_AND_ASSERT_MES(r, false, "get_blockchain_top failed");
-  currency::create_and_add_tx_receiver_to_container_from_address(extra, m_accounts[ALICE_ACC_IDX].get_public_address(), top_block_height, miner_wlt->get_core_runtime_config());
   // add payment_id
   set_payment_id_to_tx(attachments, payment_id);
 

@@ -446,7 +446,6 @@ namespace currency
   bool add_padding_to_tx(transaction& tx, size_t count);
   bool is_service_tx(const transaction& tx);
   bool does_tx_have_only_mixin_inputs(const transaction& tx);
-  bool is_showing_sender_addres(const transaction& tx);
   bool check_native_coins_amount_burnt_in_outs(const transaction& tx, const uint64_t amount, uint64_t* p_amount_burnt = nullptr);
   std::string print_stake_kernel_info(const stake_kernel& sk);
   std::string dump_ring_sig_data(const crypto::hash& hash_for_sig, const crypto::key_image& k_image, const std::vector<const crypto::public_key*>& output_keys_ptrs, const std::vector<crypto::signature>& sig);
@@ -926,27 +925,6 @@ namespace currency
     return boost::get<tx_out_bare>(o);
   }
   //---------------------------------------------------------------
-  template <typename container_t>
-  void create_and_add_tx_payer_to_container_from_address(container_t& container, const account_public_address& addr, uint64_t top_block_height, const core_runtime_config& crc)
-  {
-    {
-      // after hardfork 2
-      //tx_payer result = AUTO_VAL_INIT(result);
-      //result.acc_addr = addr;
-      //container.push_back(result);
-    }
-  }
-  //---------------------------------------------------------------
-  template <typename container_t>
-  void create_and_add_tx_receiver_to_container_from_address(container_t& container, const account_public_address& addr, uint64_t top_block_height, const core_runtime_config& crc)
-  {
-    {
-      // after hardfork 2
-      //tx_receiver result = AUTO_VAL_INIT(result);
-      //result.acc_addr = addr;
-      //container.push_back(result);
-    }
-  }
   /*
   //---------------------------------------------------------------
   template<typename invocable_t>
@@ -1123,36 +1101,6 @@ namespace currency
       tv.type = "comment";
       tv.short_view = std::to_string(ee.comment.size()) + " bytes(encrypted)";
       tv.details_view = epee::string_tools::buff_to_hex_nodelimer(ee.comment);
-
-      return true;
-    }
-    bool operator()(const tx_payer& ee)
-    {
-      //const tx_payer& ee = boost::get<tx_payer>(extra);
-      tv.type = "payer";
-      tv.short_view = "(encrypted)";
-
-      return true;
-    }
-    bool operator()(const tx_payer_old&)
-    {
-      tv.type = "payer_old";
-      tv.short_view = "(encrypted)";
-
-      return true;
-    }
-    bool operator()(const tx_receiver& ee)
-    {
-      //const tx_payer& ee = boost::get<tx_payer>(extra);
-      tv.type = "receiver";
-      tv.short_view = "(encrypted)";
-
-      return true;
-    }
-    bool operator()(const tx_receiver_old& ee)
-    {
-      tv.type = "receiver_old";
-      tv.short_view = "(encrypted)";
 
       return true;
     }

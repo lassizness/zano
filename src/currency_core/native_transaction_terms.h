@@ -62,19 +62,23 @@ namespace currency
 
 
     // The native rules are independent of chain height and transaction-supplied identifiers.
-    // Legacy variants are rejected even if decoded into internal types.
+    // The wire codec rejects disallowed alternatives before decoding their body.
+    // Keep this table for container/cardinality validation and internal objects.
+    template<uint8_t Containers>
+    using wire_variant_for_terms = std::conditional_t<(Containers & input) != 0, txin_v,
+      std::conditional_t<(Containers & output) != 0, tx_out_v,
+      std::conditional_t<(Containers & (extra | attach)) != 0, payload_items_v,
+      std::conditional_t<(Containers & signtr) != 0, signature_v, proof_v>>>>;
     #define DEFINE_TERMS(allowed, containers, Type) \
       template <> struct type_terms_traits<Type> { \
         static constexpr allowance permitted = allowed; \
         static constexpr uint8_t container_mask = containers; \
-      };
+      }; \
+      static_assert(variant_wire_allowed<wire_variant_for_terms<(containers)>, Type>::value == ((allowed) != no), \
+        "Wire and semantic rules must agree");
 
     DEFINE_TERMS(many, extra|attach, tx_service_attachment);
     DEFINE_TERMS(one, extra, tx_comment);
-    DEFINE_TERMS(no, extra|attach, tx_payer_old);
-    DEFINE_TERMS(no, extra|attach, tx_receiver_old);
-    DEFINE_TERMS(no, extra|attach, tx_payer);
-    DEFINE_TERMS(no, extra|attach, tx_receiver);
     DEFINE_TERMS(many, extra, tx_derivation_hint);
     DEFINE_TERMS(many, extra|attach, std::string);
     DEFINE_TERMS(many, extra|attach, tx_crypto_checksum);
@@ -103,7 +107,6 @@ namespace currency
     DEFINE_TERMS(many, output, tx_out_zarcanum);
     DEFINE_TERMS(no, output, tx_out_gateway);
     DEFINE_TERMS(no, signtr, NLSAG_sig);
-    DEFINE_TERMS(no, signtr, void_sig);
     DEFINE_TERMS(many, signtr, ZC_sig);
     DEFINE_TERMS(many, signtr, zarcanum_sig);
     DEFINE_TERMS(no, signtr, gateway_sig);

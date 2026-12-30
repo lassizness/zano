@@ -147,7 +147,6 @@ struct gen_wallet_decrypted_payload_items : public wallet_test, virtual public t
 private:
   mutable bool          m_on_transfer2_called;
   mutable std::string   m_comment_to_be_checked;
-  mutable std::string   m_address_to_be_checked;
 
 };
 

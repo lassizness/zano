@@ -590,48 +590,6 @@ namespace currency
     END_SERIALIZE()
   };
 
-  struct tx_payer_old
-  {
-    account_public_address_old acc_addr;
-
-    BEGIN_SERIALIZE()
-      FIELD(acc_addr)
-    END_SERIALIZE()
-  };
-
-  struct tx_payer
-  {
-    tx_payer() = default;
-    tx_payer(const tx_payer_old& old) : acc_addr(account_public_address::from_old(old.acc_addr)) {}
-
-    account_public_address acc_addr{};
-
-    BEGIN_SERIALIZE()
-      FIELD(acc_addr)
-    END_SERIALIZE()
-  };
-
-  struct tx_receiver_old
-  {
-    account_public_address_old acc_addr;
-
-    BEGIN_SERIALIZE()
-      FIELD(acc_addr)
-    END_SERIALIZE()
-  };
-
-  struct tx_receiver
-  {
-    tx_receiver() = default;
-    tx_receiver(const tx_receiver_old& old) : acc_addr(account_public_address::from_old(old.acc_addr)) {}
-
-    account_public_address acc_addr{};
-
-    BEGIN_SERIALIZE()
-      FIELD(acc_addr)
-    END_SERIALIZE()
-  };
-
   struct tx_crypto_checksum
   {
     //we put tx encrypted key_derivation into tx attachment/extra, to let sender decrypt attachments that had been encrypted. 
@@ -1117,10 +1075,10 @@ namespace currency
 
 
 
-  typedef boost::mpl::vector25<
-    tx_service_attachment, tx_comment, tx_payer_old, tx_receiver_old, tx_derivation_hint, std::string, tx_crypto_checksum, etc_tx_time, etc_tx_details_unlock_time, etc_tx_details_expiration_time,
+  typedef boost::mpl::vector21<
+    tx_service_attachment, tx_comment, tx_derivation_hint, std::string, tx_crypto_checksum, etc_tx_time, etc_tx_details_unlock_time, etc_tx_details_expiration_time,
     etc_tx_details_flags, crypto::public_key, extra_attachment_info, extra_alias_entry_old, extra_user_data, extra_padding, etc_tx_flags16_t, etc_tx_details_unlock_time2,
-    tx_payer, tx_receiver, extra_alias_entry, zarcanum_tx_data_v1, asset_descriptor_operation, 
+    extra_alias_entry, zarcanum_tx_data_v1, asset_descriptor_operation, 
     //hf6
     gateway_address_descriptor_operation, 
     etc_coinbase_block_cumulative_size
@@ -1152,16 +1110,6 @@ namespace currency
     //END_BOOST_SERIALIZATION_TOTAL_FIELDS(1)
   };
 
-  struct void_sig
-  {
-    //TODO:
-    BEGIN_SERIALIZE_OBJECT()
-    END_SERIALIZE()
-
-    //BEGIN_BOOST_SERIALIZATION()
-    //END_BOOST_SERIALIZATION_TOTAL_FIELDS(0)
-  };
-
   typedef boost::variant<crypto::generic_schnorr_sig_s, crypto::eth_signature, crypto::eddsa_signature> gateway_signature_v;
 
   struct gateway_sig
@@ -1179,12 +1127,54 @@ namespace currency
   };
 
 
-  typedef boost::variant<NLSAG_sig, void_sig, ZC_sig, zarcanum_sig, gateway_sig> signature_v;
+  typedef boost::variant<NLSAG_sig, ZC_sig, zarcanum_sig, gateway_sig> signature_v;
 
   typedef boost::variant<zc_asset_surjection_proof, zc_outs_range_proof, zc_balance_proof, asset_operation_proof, asset_operation_ownership_proof, asset_operation_ownership_proof_eth, gateway_address_ownership_proof, zc_gw_balance_proof> proof_v;
 
 
 
+} // namespace currency
+
+// Native protocol v1: explicit wire allowlists. The remaining old alternatives
+// are internal types only; their tags cannot be read or written by the codec.
+// Tags of all allowed alternatives remain unchanged.
+template<class T, class... Allowed>
+using native_wire_one_of = std::bool_constant<(std::is_same_v<T, Allowed> || ...)>;
+
+template<class T>
+struct variant_wire_allowed<currency::txin_v, T> :
+  native_wire_one_of<T, currency::txin_gen, currency::txin_zc_input> {};
+
+template<class T>
+struct variant_wire_allowed<currency::tx_out_v, T> :
+  native_wire_one_of<T, currency::tx_out_zarcanum> {};
+
+template<class T>
+struct variant_wire_allowed<currency::txout_ref_v, T> :
+  native_wire_one_of<T, uint64_t> {};
+
+template<class T>
+struct variant_wire_allowed<currency::signature_v, T> :
+  native_wire_one_of<T, currency::ZC_sig, currency::zarcanum_sig> {};
+
+template<class T>
+struct variant_wire_allowed<currency::proof_v, T> :
+  native_wire_one_of<T, currency::zc_asset_surjection_proof, currency::zc_outs_range_proof,
+    currency::zc_balance_proof, currency::asset_operation_proof,
+    currency::asset_operation_ownership_proof, currency::asset_operation_ownership_proof_eth> {};
+
+template<class T>
+struct variant_wire_allowed<currency::payload_items_v, T> :
+  native_wire_one_of<T, currency::tx_service_attachment, currency::tx_comment,
+    currency::tx_derivation_hint, std::string, currency::tx_crypto_checksum,
+    currency::etc_tx_time, currency::etc_tx_details_expiration_time,
+    currency::etc_tx_details_flags, crypto::public_key, currency::extra_attachment_info,
+    currency::extra_user_data, currency::extra_padding, currency::etc_tx_flags16_t,
+    currency::extra_alias_entry, currency::zarcanum_tx_data_v1,
+    currency::asset_descriptor_operation, currency::etc_coinbase_block_cumulative_size> {};
+
+namespace currency
+{
   class transaction_prefix
   {
   public:
@@ -1343,7 +1333,6 @@ namespace currency
   bool operator ==(const currency::block& a, const currency::block& b);
   bool operator ==(const currency::extra_attachment_info& a, const currency::extra_attachment_info& b);
   bool operator ==(const currency::NLSAG_sig& a, const currency::NLSAG_sig& b);
-  bool operator ==(const currency::void_sig& a, const currency::void_sig& b);
   bool operator ==(const currency::ZC_sig& a, const currency::ZC_sig& b);
   bool operator ==(const currency::zarcanum_sig& a, const currency::zarcanum_sig& b);
   bool operator ==(const currency::ref_by_id& a, const currency::ref_by_id& b);
@@ -1380,8 +1369,6 @@ LOOP_BACK_BOOST_SERIALIZATION_VERSION(currency::asset_descriptor_base);
 
 // txin_v variant currency
 SET_VARIANT_TAGS(currency::txin_gen, 0, "gen");
-SET_VARIANT_TAGS(currency::txin_to_key, 1, "key");
-SET_VARIANT_TAGS(currency::txin_multisig, 2, "multisig");
 // txout_target_v variant definitions
 SET_VARIANT_TAGS(currency::txout_to_key, 3, "key");
 SET_VARIANT_TAGS(currency::txout_multisig, 4, "multisig");
@@ -1389,13 +1376,11 @@ SET_VARIANT_TAGS(currency::transaction, 5, "tx");
 SET_VARIANT_TAGS(currency::block, 6, "block");
 //attachment_v definitions 
 SET_VARIANT_TAGS(currency::tx_comment, 7, "comment");
-SET_VARIANT_TAGS(currency::tx_payer_old, 8, "payer");
 SET_VARIANT_TAGS(std::string, 9, "string");
 SET_VARIANT_TAGS(currency::tx_crypto_checksum, 10, "checksum");
 SET_VARIANT_TAGS(currency::tx_derivation_hint, 11, "derivation_hint");
 SET_VARIANT_TAGS(currency::tx_service_attachment, 12, "attachment");
 //SET_VARIANT_TAGS(currency::tx_onetime_secret_key, 13, "sec_key");
-SET_VARIANT_TAGS(currency::etc_tx_details_unlock_time, 14, "unlock_time");
 SET_VARIANT_TAGS(currency::etc_tx_details_expiration_time, 15, "expiration_time");
 SET_VARIANT_TAGS(currency::etc_tx_details_flags, 16, "flags");
 //txin_etc_details_v definitions 
@@ -1403,23 +1388,16 @@ SET_VARIANT_TAGS(currency::signed_parts, 17, "signed_outs");
 //extra_v definitions
 SET_VARIANT_TAGS(currency::extra_attachment_info, 18, "extra_attach_info");
 SET_VARIANT_TAGS(currency::extra_user_data, 19, "user_data");
-SET_VARIANT_TAGS(currency::extra_alias_entry_old, 20, "alias_entry");
 SET_VARIANT_TAGS(currency::extra_padding, 21, "extra_padding");
 SET_VARIANT_TAGS(crypto::public_key, 22, "pub_key");
 SET_VARIANT_TAGS(currency::etc_tx_flags16_t, 23, "etc_tx_flags16");
 SET_VARIANT_TAGS(uint16_t, 24, "derive_xor");
 //txout_v 
-SET_VARIANT_TAGS(currency::ref_by_id, 25, "ref_by_id");
 SET_VARIANT_TAGS(uint64_t, 26, "uint64_t");
 //etc
 SET_VARIANT_TAGS(currency::etc_tx_time, 27, "etc_tx_time");
 SET_VARIANT_TAGS(uint32_t, 28, "uint32_t");
-SET_VARIANT_TAGS(currency::tx_receiver_old, 29, "payer"); // -- original
-//SET_VARIANT_TAGS(currency::tx_receiver_old, 29, "receiver");
-SET_VARIANT_TAGS(currency::etc_tx_details_unlock_time2, 30, "unlock_time2");
 
-SET_VARIANT_TAGS(currency::tx_payer, 31, "payer2");
-SET_VARIANT_TAGS(currency::tx_receiver, 32, "receiver2");
 
 // @#@ TODO @#@
 SET_VARIANT_TAGS(currency::extra_alias_entry, 33, "alias_entry2");
@@ -1428,7 +1406,6 @@ SET_VARIANT_TAGS(currency::extra_alias_entry, 33, "alias_entry2");
 SET_VARIANT_TAGS(currency::txin_dummy, 34, "none"); // <- CZ, can be reused for gateway -- sowle
 //SET_VARIANT_TAGS(currency::txout_htlc, 35, "txout_htlc");
 
-SET_VARIANT_TAGS(currency::tx_out_bare, 36, "tx_out_bare");
 
 // Zarcanum
 SET_VARIANT_TAGS(currency::txin_zc_input, 37, "txin_zc_input");
@@ -1436,9 +1413,7 @@ SET_VARIANT_TAGS(currency::tx_out_zarcanum_v1, 38, "tx_out_zarcanum_v1");
 SET_VARIANT_TAGS(currency::zarcanum_tx_data_v1, 39, "zarcanum_tx_data_v1");
 SET_VARIANT_TAGS(crypto::bpp_signature_serialized, 40, "bpp_signature_serialized");
 SET_VARIANT_TAGS(crypto::bppe_signature_serialized, 41, "bppe_signature_serialized");
-SET_VARIANT_TAGS(currency::NLSAG_sig, 42, "NLSAG_sig");
 SET_VARIANT_TAGS(currency::ZC_sig, 43, "ZC_sig");
-SET_VARIANT_TAGS(currency::void_sig, 44, "void_sig");
 SET_VARIANT_TAGS(currency::zarcanum_sig, 45, "zarcanum_sig");
 SET_VARIANT_TAGS(currency::zc_asset_surjection_proof, 46, "zc_asset_surjection_proof");
 SET_VARIANT_TAGS(currency::zc_outs_range_proof, 47, "zc_outs_range_proof");
@@ -1455,23 +1430,17 @@ SET_VARIANT_TAGS(currency::dummy, 62, "dummy");
 SET_VARIANT_TAGS(currency::tx_out_zarcanum, 63, "tx_out_zarcanum");
 
 //Gateway addresses
-SET_VARIANT_TAGS(currency::txin_gateway, 65, "txin_gateway");
-SET_VARIANT_TAGS(currency::tx_out_gateway, 66, "tx_out_gateway");
-SET_VARIANT_TAGS(currency::gateway_sig, 67, "gateway_signature");
 SET_VARIANT_TAGS(crypto::eddsa_signature, 68, "eddsa_signature");
 SET_VARIANT_TAGS(crypto::eddsa_public_key, 69, "eddsa_public_key");
 SET_VARIANT_TAGS(crypto::signature, 70, "schnorr_signature");
 SET_VARIANT_TAGS(crypto::eth_signature, 71, "eth_signature");
 
 SET_VARIANT_TAGS(currency::account_public_address, 72, "account_public_address");
-SET_VARIANT_TAGS(currency::gateway_address_descriptor_operation, 73, "gateway_address_descriptor_operation");
 
 SET_VARIANT_TAGS(currency::gateway_address_descriptor_operation_register, 74, "gateway_address_descriptor_operation_register");
 SET_VARIANT_TAGS(currency::gateway_address_descriptor_operation_update, 75, "gateway_address_descriptor_operation_update"); 
 
-SET_VARIANT_TAGS(currency::gateway_address_ownership_proof, 76, "gateway_address_ownership_proof");
 SET_VARIANT_TAGS(crypto::generic_schnorr_sig_s, 70, "generic_schnorr_sig_s");
-SET_VARIANT_TAGS(currency::zc_gw_balance_proof, 77, "zc_gw_balance_proof");
 
 SET_VARIANT_TAGS(currency::etc_coinbase_block_cumulative_size, 78, "etc_coinbase_block_cumulative_size");
 

@@ -13,15 +13,59 @@ static_assert(type_terms_traits<txin_gateway>::permitted == no);
 static_assert(type_terms_traits<txin_to_key>::permitted == no);
 static_assert(type_terms_traits<txin_multisig>::permitted == no);
 static_assert(type_terms_traits<NLSAG_sig>::permitted == no);
-static_assert(type_terms_traits<void_sig>::permitted == no);
 static_assert(type_terms_traits<gateway_address_descriptor_operation>::permitted == no);
 static_assert(type_terms_traits<zc_balance_proof>::permitted == one);
 static_assert(type_terms_traits<zc_outs_range_proof>::permitted == many);
 static_assert(type_terms_traits<zarcanum_sig>::permitted == many);
 static_assert(type_terms_traits<asset_descriptor_operation>::permitted == one);
 
+template<class Variant, class T>
+bool rejects_wire_alternative(unsigned char tag, T value)
+{
+  static_assert(!variant_wire_allowed<Variant, T>::value);
+  std::string body;
+  if (!t_serializable_object_to_blob(value, body))
+    return false;
+  Variant decoded{};
+  const std::string encoded = std::string(1, static_cast<char>(tag)) + body;
+  if (t_unserializable_object_from_blob(decoded, encoded))
+    return false;
+  Variant old{value};
+  std::string rejected;
+  return !t_serializable_object_to_blob(old, rejected);
+}
+
+template<class Variant>
+bool rejects_removed_tag(unsigned char tag)
+{
+  std::istringstream input(std::string(1, static_cast<char>(tag)) + std::string(128, '\0'));
+  binary_archive<false> archive(input);
+  Variant decoded{};
+  const bool rejected = !::do_serialize(archive, decoded);
+  input.clear();
+  return rejected && input.tellg() == std::streampos(1); // no legacy payload bytes read
+}
+
 int main()
 {
+  // Disallowed variants must fail both codec directions before semantic checks.
+  if (!rejects_wire_alternative<txin_v>(1, txin_to_key{}) ||
+      !rejects_wire_alternative<txin_v>(2, txin_multisig{}) ||
+      !rejects_wire_alternative<tx_out_v>(36, tx_out_bare{}) ||
+      !rejects_wire_alternative<signature_v>(42, NLSAG_sig{}) ||
+      !rejects_wire_alternative<txout_ref_v>(25, ref_by_id{}) ||
+      !rejects_removed_tag<signature_v>(44))
+    return 26;
+  for (unsigned char tag : {8, 14, 20, 29, 30, 31, 32, 73})
+    if (!rejects_removed_tag<payload_items_v>(tag))
+      return 27;
+  if (!rejects_removed_tag<txin_v>(65) ||
+      !rejects_removed_tag<tx_out_v>(66) ||
+      !rejects_removed_tag<signature_v>(67) ||
+      !rejects_removed_tag<proof_v>(76) ||
+      !rejects_removed_tag<proof_v>(77))
+    return 28;
+
   // Type validation is intentionally narrower than overall transaction validity.
   transaction tx{};
   txin_zc_input zc_input{};

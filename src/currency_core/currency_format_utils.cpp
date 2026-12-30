@@ -524,26 +524,6 @@ namespace currency
     return generate_tx_balance_proof_native(tx_id, ogc, block_reward_for_miner_tx, tx_to_add_proof_to);
   }
   //------------------------------------------------------------------
-  bool apply_unlock_time(const std::vector<tx_destination_entry>& destinations, transaction& tx)
-  {
-    currency::etc_tx_details_unlock_time2 unlock_time2 = AUTO_VAL_INIT(unlock_time2);
-    unlock_time2.unlock_time_array.resize(destinations.size());
-    bool found_unlock_time = false;
-    for (size_t i = 0; i != unlock_time2.unlock_time_array.size(); i++)
-    {
-      if (destinations[i].unlock_time)
-      {
-        found_unlock_time = true;
-        unlock_time2.unlock_time_array[i] = destinations[i].unlock_time;
-      }
-    }
-    if (found_unlock_time)
-    {
-      tx.extra.push_back(unlock_time2);
-    }
-
-    return true;
-  }
   //---------------------------------------------------------------
   bool construct_miner_tx(size_t height, size_t median_size, const boost::multiprecision::uint128_t& already_generated_coins,
     size_t current_block_size,
@@ -627,8 +607,6 @@ namespace currency
     if (extra_nonce.size())
       if (!add_tx_extra_userdata(tx, extra_nonce))
         return false;
-
-    //at this moment we do apply_unlock_time only for coin_base transactions and only before hf6
 
     //we always add extra_padding with 2 bytes length to make possible for get_block_template to adjust cumulative size
     tx.extra.push_back(extra_padding());
@@ -1609,26 +1587,6 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
       crypto::chacha_crypt_legacy(comment.comment, m_key);
       m_was_crypted_entries = true;
     }
-    void operator()(tx_payer& pr)
-    {
-      crypto::chacha_crypt_legacy(pr.acc_addr, m_key);
-      m_was_crypted_entries = true;
-    }
-    void operator()(tx_receiver& m)
-    {
-      crypto::chacha_crypt_legacy(m.acc_addr, m_key);
-      m_was_crypted_entries = true;
-    }
-    void operator()(tx_payer_old& pr)
-    {
-      crypto::chacha_crypt_legacy(pr.acc_addr, m_key);
-      m_was_crypted_entries = true;
-    }
-    void operator()(tx_receiver_old& m)
-    {
-      crypto::chacha_crypt_legacy(m.acc_addr, m_key);
-      m_was_crypted_entries = true;
-    }
     void operator()(tx_service_attachment& sa)
     {
       const std::string original_body = sa.body;
@@ -1757,30 +1715,6 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
       rdecrypted_att.push_back(local_sa);
     }
 
-    void operator()(const tx_payer& pr)
-    {
-      tx_payer payer_local = pr;
-      crypto::chacha_crypt_legacy(payer_local.acc_addr, rkey);
-      rdecrypted_att.push_back(payer_local);
-    }
-    void operator()(const tx_receiver& pr)
-    {
-      tx_receiver receiver_local = pr;
-      crypto::chacha_crypt_legacy(receiver_local.acc_addr, rkey);
-      rdecrypted_att.push_back(receiver_local);
-    }
-    void operator()(const tx_payer_old& pr)
-    {
-      tx_payer_old payer_local = pr;
-      crypto::chacha_crypt_legacy(payer_local.acc_addr, rkey);
-      rdecrypted_att.push_back(payer_local);
-    }
-    void operator()(const tx_receiver_old& pr)
-    {
-      tx_receiver_old receiver_local = pr;
-      crypto::chacha_crypt_legacy(receiver_local.acc_addr, rkey);
-      rdecrypted_att.push_back(receiver_local);
-    }
     template<typename attachment_t>
     void operator()(const attachment_t& att)
     {
@@ -1962,7 +1896,7 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
       x.fee = currency::get_tx_fee(x.tx);
     else
       x.fee = 0;
-    x.show_sender = currency::is_showing_sender_addres(x.tx);
+    x.show_sender = false; // Native transactions do not carry sender-address metadata.
     
     if (x.tx_type == GUI_TX_TYPE_NEW_ALIAS || x.tx_type == GUI_TX_TYPE_UPDATE_ALIAS)
     {
@@ -2436,6 +2370,9 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     result.ftp = ftp;
     CHECK_AND_ASSERT_MES(sources.size() <= CURRENCY_TX_MAX_ALLOWED_INPUTS,    false, "Too many inputs: "  << sources.size()      << ", max allowed: " << CURRENCY_TX_MAX_ALLOWED_INPUTS << ". Tx cannot be constructed.");
     CHECK_AND_ASSERT_MES(ftp.tx_version == CURRENT_TRANSACTION_VERSION, false, "Unsupported transaction version");
+    CHECK_AND_ASSERT_MES(unlock_time == 0, false, "Explicit transaction timelocks are not supported by native v1");
+    for (const auto& dest : destinations)
+      CHECK_AND_ASSERT_MES(dest.unlock_time == 0, false, "Explicit output timelocks are not supported by native v1");
     uint64_t tx_max_allowed_outs = CURRENCY_TX_MAX_ALLOWED_OUTS;
     CHECK_AND_ASSERT_MES(destinations.size() <= tx_max_allowed_outs, false, "Too many outputs: " << destinations.size() << ", max allowed: " << tx_max_allowed_outs   << ". Tx cannot be constructed.");
 
@@ -2455,9 +2392,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
       tx.proofs.clear();
 
       tx.version = ftp.tx_version;
-
-      if (unlock_time != 0)
-        set_tx_unlock_time(tx, unlock_time);
 
       if (flags != 0)
         set_tx_flags(tx, flags);
@@ -3852,21 +3786,17 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     return true;
   }
   //---------------------------------------------------------------
-  bool is_showing_sender_addres(const transaction& tx)
-  {
-    return have_type_in_variant_container<tx_payer>(tx.attachment) || have_type_in_variant_container<tx_payer_old>(tx.attachment);
-  }
   //---------------------------------------------------------------
   bool does_tx_have_only_mixin_inputs(const transaction& tx)
   {
-    for (const auto& e : tx.vin)
+    if (tx.vin.empty())
+      return false;
+    for (const auto& in : tx.vin)
     {
-      if (e.type() != typeid(txin_to_key) || e.type() != typeid(txin_multisig))
-        return false;
-      if (boost::get<txin_to_key>(e).key_offsets.size() < 2)
+      const auto* zc = boost::get<txin_zc_input>(&in);
+      if (!zc || zc->key_offsets.size() < 2)
         return false;
     }
-
     return true;
   }
   //---------------------------------------------------------------
@@ -4649,12 +4579,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     return a.s == b.s;
   }
   //--------------------------------------------------------------------------------
-  bool operator ==(const currency::void_sig& a, const currency::void_sig& b)
-  {
-    //@#@
-    ASSERT_MES_AND_THROW("not implemented yet");
-    return false;
-  }
   //--------------------------------------------------------------------------------
   bool operator ==(const currency::ZC_sig& a, const currency::ZC_sig& b)
   {
@@ -5000,27 +4924,7 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
       }
     }
 
-    if (wti.is_income_mode_encryption())
-    {
-      account_public_address sender_address = AUTO_VAL_INIT(sender_address);
-      wti.show_sender = handle_2_alternative_types_in_variant_container<tx_payer, tx_payer_old>(decrypted_att, [&](const tx_payer& p) { sender_address = p.acc_addr; return false; /* <- continue? */ });
-      if (wti.show_sender)
-        if (!wti.remote_addresses.size())
-          wti.remote_addresses.push_back(currency::get_account_address_as_str(sender_address));
-    }
-    else
-    {
-      if (wti.remote_addresses.empty())
-      {
-        handle_2_alternative_types_in_variant_container<tx_receiver, tx_receiver_old>(decrypted_att, [&](const tx_receiver& p) {
-          std::string addr_str;
-          addr_str = currency::get_account_address_as_str(p.acc_addr, wti.tx_wide_payment_id); // it will be an integrated address if there's a payment id provided
-          wti.remote_addresses.push_back(addr_str);
-          LOG_PRINT_YELLOW("prepare_wti_decrypted_attachments, income=false, rem. addr = " << addr_str, LOG_LEVEL_0);
-          return true; // continue iterating through the container
-          });
-      }
-    }
+    wti.show_sender = false;
 
     currency::tx_comment cm;
     if (currency::get_type_in_variant_container(decrypted_att, cm))

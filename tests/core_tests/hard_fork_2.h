@@ -18,22 +18,6 @@ struct hard_fork_2_base_test : public wallet_test
   size_t m_hardfork_03_height;
 };
 
-struct hard_fork_2_tx_payer_in_wallet : public hard_fork_2_base_test
-{
-  hard_fork_2_tx_payer_in_wallet();
-  bool generate(std::vector<test_event_entry>& events) const;
-  bool c1(currency::core& c, size_t ev_index, const std::vector<test_event_entry>& events);
-};
-
-struct hard_fork_2_tx_receiver_in_wallet : public hard_fork_2_base_test
-{
-  hard_fork_2_tx_receiver_in_wallet();
-  bool generate(std::vector<test_event_entry>& events) const;
-  bool c1(currency::core& c, size_t ev_index, const std::vector<test_event_entry>& events);
-
-  mutable uint64_t m_alice_start_balance;
-};
-
 struct hard_fork_2_tx_extra_alias_entry_in_wallet : public hard_fork_2_base_test
 {
   hard_fork_2_tx_extra_alias_entry_in_wallet();
@@ -44,15 +28,6 @@ struct hard_fork_2_tx_extra_alias_entry_in_wallet : public hard_fork_2_base_test
 struct hard_fork_2_auditable_addresses_basics : public wallet_test //hard_fork_2_base_test
 {
   hard_fork_2_auditable_addresses_basics();
-  bool generate(std::vector<test_event_entry>& events) const;
-  bool c1(currency::core& c, size_t ev_index, const std::vector<test_event_entry>& events);
-};
-
-struct hard_fork_2_no_new_structures_before_hf : public hard_fork_2_base_test
-{
-  using hard_fork_2_base_test::check_block_verification_context; // this is necessary for correct work of do_check_block_verification_context, consider rafactoring
-
-  hard_fork_2_no_new_structures_before_hf();
   bool generate(std::vector<test_event_entry>& events) const;
   bool c1(currency::core& c, size_t ev_index, const std::vector<test_event_entry>& events);
 };

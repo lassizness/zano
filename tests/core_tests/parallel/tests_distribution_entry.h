@@ -285,7 +285,6 @@ inline const std::vector<test_time_hint> k_test_time_hints = {
   {"gen_double_spend_in_different_chains", 614},
   {"alt_chain_and_block_tx_fee_median @ HF 3", 610},
   {"hard_fork_1_unlock_time_2_in_normal_tx", 608},
-  {"hard_fork_2_no_new_structures_before_hf", 608},
   {"hard_fork_1_pos_locked_height_vs_time", 606},
   {"gen_double_spend_in_alt_chain_in_the_same_block<false>", 605},
   {"gen_wallet_mine_pos_block @ HF 3", 604},

@@ -1266,7 +1266,7 @@ std::string wallets_manager::get_recent_transfers(size_t wallet_id, uint64_t off
   w->get()->get_recent_transfers_history(tr_hist.history, offset, count, tr_hist.total_history_items, tr_hist.last_item_index, exclude_mining_txs);
 
   auto fix_tx = [](tools::wallet_public::wallet_transfer_info& wti) -> void {
-    wti.show_sender = currency::is_showing_sender_addres(wti.tx);
+    wti.show_sender = false;
     if (!wti.fee && !currency::is_coinbase(wti.tx))
       wti.fee = currency::get_tx_fee(wti.tx);
   };

@@ -1579,11 +1579,6 @@ void wallet2::prepare_wti(wallet_public::wallet_transfer_info& wti, const proces
 
   std::vector<currency::payload_items_v> decrypted_att;
   decrypt_payload_items(decrypt_attachment_as_income, wti.tx, m_account.get_keys(), decrypted_att);
-  if ((is_watch_only() && !decrypt_attachment_as_income) || (wti.height > 638000 && !have_type_in_variant_container<etc_tx_flags16_t>(decrypted_att)))
-  {
-    remove_field_of_type_from_extra<tx_receiver_old>(decrypted_att);
-    remove_field_of_type_from_extra<tx_payer_old>(decrypted_att);
-  }
   if (is_watch_only() && !decrypt_attachment_as_income)
   {
     remove_field_of_type_from_extra<tx_comment>(decrypted_att);
@@ -8465,10 +8460,7 @@ void wallet2::sweep_below(const crypto::public_key& asset_id, size_t fake_outs_c
   ftp.tx_version = CURRENT_TRANSACTION_VERSION;
   if (!payment_id.empty())
     set_payment_id_to_tx(ftp.attachments, payment_id);
-  // put encrypted payer info into the extra
   ftp.crypt_address = destination_addr;
-
-  currency::create_and_add_tx_payer_to_container_from_address(ftp.extra, m_account.get_public_address(), get_top_block_height(), m_core_runtime_config);
 
   ftp.flags = 0;
   // ftp.multisig_id -- not required

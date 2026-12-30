@@ -806,7 +806,6 @@ gen_crypted_attachments::gen_crypted_attachments()
   REGISTER_CALLBACK("check_offers_count_after_cancel", gen_crypted_attachments::check_offers_count_after_cancel);
 
   m_hardforks.set_hardfork_height(1, 0);
-  m_hardforks.set_hardfork_height(2, 0); // tx_payer is allowed only after HF2
 }
 
 bool gen_crypted_attachments::generate(std::vector<test_event_entry>& events) const
@@ -824,12 +823,10 @@ bool gen_crypted_attachments::generate(std::vector<test_event_entry>& events) co
   REWIND_BLOCKS_N_WITH_TIME(events, blk_5, blk_4, miner_account, CURRENCY_MINED_MONEY_UNLOCK_WINDOW);
   DO_CALLBACK(events, "set_blockchain_height");
 
-  pr.acc_addr = miner_account.get_keys().account_address;
   cm.comment = "Comandante Che Guevara";
   //ms.msg = "Hasta Siempre, Comandante";
 
   std::vector<currency::attachment_v> attachments;
-  attachments.push_back(pr);
   attachments.push_back(cm);
   //attachments.push_back(ms);
 
@@ -969,37 +966,6 @@ bool gen_crypted_attachments::check_crypted_tx(currency::core& c, size_t ev_inde
   std::vector<payload_items_v> at;
   bool r = currency::decrypt_payload_items(true, *ptx_from_bc, bob_acc.get_keys(), at);
   CHECK_EQ(r, true);
-  if (at.size() != 16)
-  {
-    std::stringstream ss;
-    for(auto& el : at)
-      ss << "    " << el.type().name() << ENDL;
-    LOG_PRINT_RED("at.size() = " << at.size() << " : " << ENDL << ss.str(), LOG_LEVEL_0);
-
-    // expected items:
-    //   public_key
-    //   etc_tx_flags16_t
-    //   tx_derivation_hint     x 10
-    //   extra_attachment_info
-    //   tx_payer
-    //   tx_comment
-    //   tx_crypto_checksum
-    //
-    // total: 16
-    CHECK_AND_ASSERT_MES(false, false, "unexpected number of decrypted items");
-  }
-
-  currency::tx_payer decrypted_pr = AUTO_VAL_INIT(decrypted_pr);
-  r = get_type_in_variant_container(at, decrypted_pr);
-  CHECK_AND_ASSERT_MES(r, false, "get_type_in_variant_container failed");
-  if (pr.acc_addr != decrypted_pr.acc_addr)
-  {
-    LOG_ERROR("decrypted wrong data: " 
-      << epee::string_tools::pod_to_hex(decrypted_pr.acc_addr)
-      << "expected:" << epee::string_tools::pod_to_hex(pr.acc_addr));
-    return false;
-  }
-
   currency::tx_comment decrypted_comment = AUTO_VAL_INIT(decrypted_comment);
   r = get_type_in_variant_container(at, decrypted_comment);
   CHECK_AND_ASSERT_MES(r, false, "get_type_in_variant_container failed");
