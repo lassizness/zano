@@ -20,360 +20,151 @@ namespace currency
   {
     CHECK_AND_ASSERT_MES(tx.version == CURRENT_TRANSACTION_VERSION, false, "unsupported tx.version: " << tx.version);
     CHECK_AND_ASSERT_MES(count_type_in_variant_container<zc_balance_proof>(tx.proofs) == 0, false, "zc_balance_proof is already present");
-    CHECK_AND_ASSERT_MES(count_type_in_variant_container<zc_gw_balance_proof>(tx.proofs) == 0, false, "zc_gw_balance_proof is already present");
-    bool r = false;
 
-    // inputs
-    uint64_t bare_inputs_native_amounts_sum = block_reward_for_miner_tx;
-    crypto::point_t bare_inputs_commitments_sum = crypto::c_point_0;
-    bool has_only_native_coin_bare_inputs = true; // txin_to_key, bgw native
     size_t confidential_inputs_count = 0;
-    for(const auto& in_v : tx.vin)
+    for (const auto& in : tx.vin)
     {
-      VARIANT_SWITCH_BEGIN(in_v)
-        VARIANT_CASE_CONST(txin_gen, in_g)
-        VARIANT_CASE_CONST(txin_to_key, in_tk)
-          bare_inputs_native_amounts_sum += in_tk.amount;
-        VARIANT_CASE_CONST(txin_zc_input, in_zc)
-          has_only_native_coin_bare_inputs = false;
-          ++confidential_inputs_count;
-        VARIANT_CASE_CONST(txin_gateway, in_gw)
-          if (in_gw.asset_id == native_coin_asset_id_1div8)
-          {
-            bare_inputs_native_amounts_sum += in_gw.amount;
-          }
-          else
-          {
-            has_only_native_coin_bare_inputs = false;
-            bare_inputs_commitments_sum += in_gw.amount * crypto::point_t(in_gw.asset_id).modify_mul8();
-          }
-    //  VARIANT_CASE_CONST(txin_confidential_gateway, in_cgw)
-    //    has_only_native_coin_bare_inputs = false;
-    //    ++confidential_inputs_count;
-        VARIANT_CASE_OTHER()
-          CHECK_AND_ASSERT_MES(false, false, "unexpected input type: " << in_v.type().name());
-      VARIANT_SWITCH_END()
+      if (boost::get<txin_zc_input>(&in))
+        ++confidential_inputs_count;
+      else
+        CHECK_AND_ASSERT_MES(boost::get<txin_gen>(&in), false, "Non-native input in balance proof");
     }
-
-    // outputs
-    
-    uint64_t bare_outs_native_amounts_sum = 0;
-    crypto::point_t bare_outs_commitments_sum = crypto::c_point_0;
-    size_t confidential_outs_count = 0;
-    for(size_t j = 0; j < tx.vout.size(); ++j)
-    {
-      const auto& out_v = tx.vout[j];
-      VARIANT_SWITCH_BEGIN(out_v)
-        VARIANT_CASE_CONST(tx_out_zarcanum, out_zc)
-          ++confidential_outs_count;
-        VARIANT_CASE_CONST(tx_out_gateway, out_gw)
-          if (out_gw.asset_id == native_coin_asset_id_1div8)
-            bare_outs_native_amounts_sum += out_gw.amount;
-          else
-            bare_outs_commitments_sum += out_gw.amount * crypto::point_t(out_gw.asset_id).modify_mul8(); // consider moving to construct_tx_out_gateway()
-    //  VARIANT_CASE_CONST(tx_out_confidential_gateway, out_cgw)
-    //    ++confidential_outs_count;
-        VARIANT_CASE_OTHER()
-          // nothing
-      VARIANT_SWITCH_END()
-    }
+    for (const auto& out : tx.vout)
+      CHECK_AND_ASSERT_MES(boost::get<tx_out_zarcanum>(&out), false, "Non-native output in balance proof");
+    for (const auto& sig : tx.signatures)
+      CHECK_AND_ASSERT_MES(boost::get<ZC_sig>(&sig) || boost::get<zarcanum_sig>(&sig), false, "Non-native signature in balance proof");
 
     uint64_t fee = 0;
     CHECK_AND_ASSERT_MES(get_tx_fee(tx, fee), false, "unable to get tx fee");
 
-    // full commitment to zero:
-    //   sum(bare non-native inputs' commitments) + (sum(bare inputs' amounts) - fee - sum(bare outs' amount)) * H
-    //   + sum(pseudo out amount commitments) + asset_op_commitment - sum(outputs' commitments) - sum(bare non-native outs' commitments)
-    crypto::point_t commitment_to_zero = bare_inputs_commitments_sum + (crypto::scalar_t(bare_inputs_native_amounts_sum) - crypto::scalar_t(fee) - crypto::scalar_t(bare_outs_native_amounts_sum)) * currency::native_coin_asset_id_pt
-        + ogc.pseudo_out_amount_commitments_sum + (ogc.ao_commitment_in_outputs ? -ogc.ao_amount_commitment : ogc.ao_amount_commitment) - ogc.amount_commitments_sum - bare_outs_commitments_sum;
-    
-    DBG_VAL_PRINT(bare_inputs_commitments_sum);
-    DBG_VAL_PRINT(bare_inputs_native_amounts_sum);
-    DBG_VAL_PRINT(fee);
-    DBG_VAL_PRINT(bare_outs_native_amounts_sum);
-    DBG_VAL_PRINT(ogc.pseudo_out_amount_commitments_sum);
-    DBG_VAL_PRINT((int)ogc.ao_commitment_in_outputs);
-    DBG_VAL_PRINT(ogc.ao_amount_commitment);
-    DBG_VAL_PRINT(ogc.amount_commitments_sum);
-    DBG_VAL_PRINT(bare_outs_commitments_sum);
-    DBG_VAL_PRINT(commitment_to_zero);
+    // The only explicit native input is the consensus-supplied coinbase reward.
+    // Balance = (reward - fee) * H + pseudo output commitments
+    //           + signed asset operation commitment - output commitments.
+    const crypto::point_t commitment_to_zero =
+      (crypto::scalar_t(block_reward_for_miner_tx) - crypto::scalar_t(fee)) * currency::native_coin_asset_id_pt
+      + ogc.pseudo_out_amount_commitments_sum
+      + (ogc.ao_commitment_in_outputs ? -ogc.ao_amount_commitment : ogc.ao_amount_commitment)
+      - ogc.amount_commitments_sum;
 
+    zc_balance_proof proof{};
+    bool r = false;
     if (confidential_inputs_count == 0)
     {
-      CHECK_AND_ASSERT_MES(count_type_in_variant_container<ZC_sig>(tx.signatures) == 0, false, "ZC_sig is unexpected");
-      CHECK_AND_ASSERT_MES(ogc.real_in_asset_id_blinding_mask_x_amount_sum.is_zero(), false, "real_in_asset_id_blinding_mask_x_amount_sum must be zero if there's no confidential inputs");
-
-      if (has_only_native_coin_bare_inputs)
-      {
-        // all inputs are bare NATIVE coins;
-        // can't compensate G-component using POAC => commitment_to_zero = lin(G)
-        // avoid X-component => all outputs must have explicit asset_id
-        // asset operation is not allowed (because of explicit asset id in outputs)
-        CHECK_AND_ASSERT_MES(ogc.asset_id_blinding_mask_x_amount_sum.is_zero(), false, "it's expected that all asset ids for this tx are obvious and thus explicit"); // because this tx has no ZC inputs => all outs clearly have native asset id
-        CHECK_AND_ASSERT_MES(ogc.ao_amount_blinding_mask.is_zero(), false, "asset emmission is not allowed for txs without ZC inputs");
-
-        // (sum(bare inputs' amounts) - fee - sum(bare outs' amount)) * H - sum(outputs' commitments) - sum(bare non-native outs' commitments) = lin(G)
-        crypto::scalar_t secret_x = -ogc.amount_blinding_masks_sum;
-  #ifndef NDEBUG
-        r = commitment_to_zero == secret_x * crypto::c_point_G;
-        CHECK_AND_ASSERT_MES(r, false, "internal error: commitment_to_zero is malformed (G)");
-  #endif
-        zc_balance_proof zc_proof{};
-        r = crypto::generate_double_schnorr_sig<crypto::gt_G, crypto::gt_G>(tx_id, commitment_to_zero, secret_x, ogc.tx_pub_key_p, ogc.tx_key.sec, zc_proof.dss);
-        CHECK_AND_ASSERT_MES(r, false, "generate_double_schnorr_sig (G, G) failed");
-        tx.proofs.push_back(std::move(zc_proof));
-      }
-      else
-      {
-        if (confidential_outs_count == 0)
-        {
-          // we don't need a balance proof in such a case
-          // but asset operations are not allowed
-          CHECK_AND_ASSERT_MES(ogc.ao_amount_blinding_mask.is_zero(), false, "asset emmission is not allowed for txs no confidential inputs and outputs");
-          CHECK_AND_ASSERT_MES(commitment_to_zero.is_zero(), false, "commitment_to_zero must be zero");
-        }
-        else
-        {
-          // all inputs are BARE native and asset coins; but have confidential outputs
-          // can't compensate G-component using POAC => lin(G) to proof
-          // outputs must NOT have explicit asset id => lin(X) to proof
-          // asset operation is allowed
-          // in main balance equation we only need to cancel out both G- and X-components
-          CHECK_AND_ASSERT_MES(!ogc.asset_id_blinding_mask_x_amount_sum.is_zero(), false, "it's expected that all asset ids for this tx are NOT explicit");
-
-          // (sum(bare inputs' amounts) - fee) * H - sum(outputs' commitments) = lin(G)
-
-          crypto::scalar_t secret_g = -ogc.amount_blinding_masks_sum;
-          crypto::scalar_t secret_x = -ogc.asset_id_blinding_mask_x_amount_sum;
-    #ifndef NDEBUG
-          CHECK_AND_ASSERT_MES(commitment_to_zero == secret_g * crypto::c_point_G + secret_x * crypto::c_point_X, false, "internal error: commitment_to_zero is malformed (G, X)");
-    #endif
-          zc_gw_balance_proof zc_gw_proof{};
-          r = crypto::generate_linear_composition_and_schnorr_sig<crypto::gt_G, crypto::gt_X, crypto::gt_G>(tx_id, commitment_to_zero, secret_g, secret_x, ogc.tx_pub_key_p, ogc.tx_key.sec, zc_gw_proof.lcss);
-          CHECK_AND_ASSERT_MES(r, false, "generate_linear_composition_and_schnorr_sig (G, X, G) failed");
-          tx.proofs.push_back(std::move(zc_gw_proof));
-        }
-      }
-    }
-    else // i.e. confidential_inputs_count != 0
-    {
-      // there're confidential inputs => in main balance equation we only need to cancel out X-component, because G-component cancelled out by choosing blinding mask for the last pseudo out amount commitment
-      // sum(bare non-native inputs' commitments) + (sum(bare inputs' amounts) - fee - sum(bare outs' amount)) * H
-      // + sum(pseudo out amount commitments) + asset_op_commitment - sum(outputs' commitments) - sum(bare non-native outs' commitments)
-      // = lin(X)
-      crypto::scalar_t secret_x = ogc.real_in_asset_id_blinding_mask_x_amount_sum - ogc.asset_id_blinding_mask_x_amount_sum;
-
-      DBG_VAL_PRINT(ogc.real_in_asset_id_blinding_mask_x_amount_sum);
-      DBG_VAL_PRINT(ogc.asset_id_blinding_mask_x_amount_sum);
-      DBG_VAL_PRINT(secret_x);
-
+      // Proof of the remaining G component (PoW coinbase / genesis).
+      CHECK_AND_ASSERT_MES(tx.signatures.empty(), false, "Unexpected input signature without confidential inputs");
+      CHECK_AND_ASSERT_MES(ogc.real_in_asset_id_blinding_mask_x_amount_sum.is_zero(), false, "Unexpected input asset blinding");
+      CHECK_AND_ASSERT_MES(ogc.asset_id_blinding_mask_x_amount_sum.is_zero(), false, "Expected explicit native asset IDs");
+      CHECK_AND_ASSERT_MES(ogc.ao_amount_blinding_mask.is_zero(), false, "Asset emission requires confidential inputs");
+      const crypto::scalar_t secret_g = -ogc.amount_blinding_masks_sum;
 #ifndef NDEBUG
-      bool commitment_to_zero_is_sane = commitment_to_zero == secret_x * crypto::c_point_X;
-      CHECK_AND_ASSERT_MES(commitment_to_zero_is_sane, false, "internal error: commitment_to_zero is malformed (X)");
+      CHECK_AND_ASSERT_MES(commitment_to_zero == secret_g * crypto::c_point_G, false, "Malformed balance (G)");
 #endif
-
-      zc_balance_proof zc_proof{};
-      r = crypto::generate_double_schnorr_sig<crypto::gt_X, crypto::gt_G>(tx_id, commitment_to_zero, secret_x, ogc.tx_pub_key_p, ogc.tx_key.sec, zc_proof.dss);
-      CHECK_AND_ASSERT_MES(r, false, "generate_double_schnorr_sig (X, G) failed");
-      tx.proofs.push_back(std::move(zc_proof));
+      r = crypto::generate_double_schnorr_sig<crypto::gt_G, crypto::gt_G>(tx_id, commitment_to_zero, secret_g, ogc.tx_pub_key_p, ogc.tx_key.sec, proof.dss);
+      CHECK_AND_ASSERT_MES(r, false, "generate_double_schnorr_sig (G, G) failed");
     }
-
+    else
+    {
+      // The G component cancels through the final pseudo output blinding.
+      // Prove the remaining X component (confidential transfer / Zarcanum stake).
+      const crypto::scalar_t secret_x = ogc.real_in_asset_id_blinding_mask_x_amount_sum - ogc.asset_id_blinding_mask_x_amount_sum;
+#ifndef NDEBUG
+      CHECK_AND_ASSERT_MES(commitment_to_zero == secret_x * crypto::c_point_X, false, "Malformed balance (X)");
+#endif
+      r = crypto::generate_double_schnorr_sig<crypto::gt_X, crypto::gt_G>(tx_id, commitment_to_zero, secret_x, ogc.tx_pub_key_p, ogc.tx_key.sec, proof.dss);
+      CHECK_AND_ASSERT_MES(r, false, "generate_double_schnorr_sig (X, G) failed");
+    }
+    tx.proofs.push_back(std::move(proof));
     return true;
   }
   //------------------------------------------------------------------
   bool verify_balance_proof_native(const transaction& tx, const crypto::hash& tx_id, uint64_t additional_inputs_amount_and_fees_for_mining_tx /* = 0 */) noexcept
   {
     TRY_ENTRY()
-    bool r = false;
     CHECK_AND_ASSERT_MES(tx.version == CURRENT_TRANSACTION_VERSION, false, "unexpected tx version: " << tx.version);
 
-    size_t zc_inputs_count = 0;
     size_t confidential_inputs_count = 0;
-    uint64_t bare_inputs_native_amounts_sum = additional_inputs_amount_and_fees_for_mining_tx;
-    crypto::point_t inputs_commitments_sum = crypto::c_point_0;
-    bool has_only_native_coin_bare_inputs = true; // txin_to_key, bgw native
-    for(const auto& in_v : tx.vin)
+    for (const auto& in : tx.vin)
     {
-      VARIANT_SWITCH_BEGIN(in_v)
-        VARIANT_CASE_CONST(txin_gen, in_g)
-        VARIANT_CASE_CONST(txin_to_key, in_tk)
-          CHECK_AND_ASSERT_MES(assign_add_with_overflow_check(in_tk.amount, bare_inputs_native_amounts_sum), false, "txin_to_key amount overflow");
-        VARIANT_CASE_CONST(txin_zc_input, in_zc)
-          has_only_native_coin_bare_inputs = false;
-          ++zc_inputs_count;
-          ++confidential_inputs_count;
-        VARIANT_CASE_CONST(txin_gateway, in_gw)
-          if (in_gw.asset_id == native_coin_asset_id_1div8)
-          {
-            CHECK_AND_ASSERT_MES(assign_add_with_overflow_check(in_gw.amount, bare_inputs_native_amounts_sum), false, "txin_gateway amount overflow");
-          }
-          else
-          {
-            has_only_native_coin_bare_inputs = false;
-            inputs_commitments_sum += in_gw.amount * crypto::point_t(in_gw.asset_id); // *1/8
-          }
-    //  VARIANT_CASE_CONST(txin_confidential_gateway, in_cgw)
-    //    has_only_native_coin_bare_inputs = false;
-    //    ++confidential_inputs_count;
-    //    inputs_commitments_sum += crypto::point_t(in_cgw.amount_commitment); // *1/8
-        VARIANT_CASE_OTHER()
-          CHECK_AND_ASSERT_MES(false, false, "unexpected input type: " << in_v.type().name());
-      VARIANT_SWITCH_END()
+      if (boost::get<txin_zc_input>(&in))
+        ++confidential_inputs_count;
+      else
+        CHECK_AND_ASSERT_MES(boost::get<txin_gen>(&in), false, "Non-native input in balance proof");
     }
 
-    uint64_t bare_outs_native_amounts_sum = 0;
-    crypto::point_t outs_commitments_sum = crypto::c_point_0; // *1/8
-    size_t confidential_outs_count = 0;
-    for(size_t j = 0; j < tx.vout.size(); ++j)
+    // Serialized commitments are premultiplied by 1/8.
+    crypto::point_t inputs_commitments_sum = crypto::c_point_0;
+    crypto::point_t outs_commitments_sum = crypto::c_point_0;
+    for (const auto& entry : tx.vout)
     {
-      const auto& out_v = tx.vout[j];
-      VARIANT_SWITCH_BEGIN(out_v)
-        VARIANT_CASE_CONST(tx_out_zarcanum, out_zc)
-          ++confidential_outs_count;
-          outs_commitments_sum += crypto::point_t(out_zc.amount_commitment); // amount_commitment premultiplied by 1/8
-        VARIANT_CASE_CONST(tx_out_gateway, out_gw)
-          if (out_gw.asset_id == native_coin_asset_id_1div8)
-            CHECK_AND_ASSERT_MES(assign_add_with_overflow_check(out_gw.amount, bare_outs_native_amounts_sum), false, "tx_out_gateway amount overflow");
-          else
-            outs_commitments_sum += out_gw.amount * crypto::point_t(out_gw.asset_id); // *1/8
-    //  VARIANT_CASE_CONST(tx_out_confidential_gateway, out_cgw)
-    //    ++confidential_outs_count;
-    //    outs_commitments_sum += crypto::point_t(out_cgw.amount_commitment);
-        VARIANT_CASE_OTHER()
-          // nothing
-      VARIANT_SWITCH_END()
+      const auto* out = boost::get<tx_out_zarcanum>(&entry);
+      CHECK_AND_ASSERT_MES(out, false, "Non-native output in balance proof");
+      outs_commitments_sum += crypto::point_t(out->amount_commitment);
     }
 
     uint64_t fee = 0;
     CHECK_AND_ASSERT_MES(get_tx_fee(tx, fee) || additional_inputs_amount_and_fees_for_mining_tx > 0, false, "unable to get fee for a non-mining tx");
+    CHECK_AND_ASSERT_MES(additional_inputs_amount_and_fees_for_mining_tx == 0 || fee == 0, false, "Coinbase must not carry a transaction fee");
 
-    CHECK_AND_ASSERT_MES(additional_inputs_amount_and_fees_for_mining_tx == 0 || fee == 0, false, "invalid tx: fee = " << print_money_brief(fee) <<
-      ", additional inputs + fees = " << print_money_brief(additional_inputs_amount_and_fees_for_mining_tx));
-
-    // take into account generated/burnt assets
-    bool has_asset_operation = false;
+    // Preserve the commitment contribution of asset registration, issuance and public burn.
     asset_descriptor_operation ado{};
     if (get_type_in_variant_container(tx.extra, ado))
     {
       if (ado.operation_type == ASSET_DESCRIPTOR_OPERATION_REGISTER || ado.operation_type == ASSET_DESCRIPTOR_OPERATION_EMIT)
       {
         CHECK_AND_ASSERT_MES(ado.opt_amount_commitment.has_value(), false, "opt_amount_commitment is missing");
-        // amount_commitment supposed to be validated earlier in validate_asset_operation_amount_commitment()
-        inputs_commitments_sum += crypto::point_t(ado.opt_amount_commitment.get()); // *1/8
-        has_asset_operation = true;
+        inputs_commitments_sum += crypto::point_t(ado.opt_amount_commitment.get());
       }
       else if (ado.operation_type == ASSET_DESCRIPTOR_OPERATION_PUBLIC_BURN)
       {
         CHECK_AND_ASSERT_MES(ado.opt_amount_commitment.has_value(), false, "opt_amount_commitment is missing");
-        outs_commitments_sum += crypto::point_t(ado.opt_amount_commitment.get()); // *1/8
-        has_asset_operation = true;
+        outs_commitments_sum += crypto::point_t(ado.opt_amount_commitment.get());
       }
     }
-    size_t zc_sigs_count = 0;
-    for(auto& sig_v : tx.signatures)
+
+    size_t confidential_signatures_count = 0;
+    for (const auto& sig : tx.signatures)
     {
-      VARIANT_SWITCH_BEGIN(sig_v);
-      VARIANT_CASE_CONST(ZC_sig, zc_sig);
-        inputs_commitments_sum += crypto::point_t(zc_sig.pseudo_out_amount_commitment); // *1/8
-        ++zc_sigs_count;
-      VARIANT_CASE_CONST(zarcanum_sig, sig);
-        inputs_commitments_sum += crypto::point_t(sig.pseudo_out_amount_commitment); // *1/8
-        ++zc_sigs_count;
-      VARIANT_SWITCH_END();
+      if (const auto* zc = boost::get<ZC_sig>(&sig))
+        inputs_commitments_sum += crypto::point_t(zc->pseudo_out_amount_commitment);
+      else if (const auto* pos = boost::get<zarcanum_sig>(&sig))
+        inputs_commitments_sum += crypto::point_t(pos->pseudo_out_amount_commitment);
+      else
+        CHECK_AND_ASSERT_MES(false, false, "Non-native signature in balance proof");
+      ++confidential_signatures_count;
     }
-    CHECK_AND_ASSERT_MES(zc_inputs_count == zc_sigs_count, false, "zc inputs count (" << zc_inputs_count << ") and zc sigs count (" << zc_sigs_count << ") missmatch");
+    CHECK_AND_ASSERT_MES(confidential_inputs_count == confidential_signatures_count, false, "Confidential input/signature count mismatch");
 
     outs_commitments_sum.modify_mul8();
     inputs_commitments_sum.modify_mul8();
 
-    // (sum(bare inputs' amounts) - fee - sum(bare outs' amounts)) * H + sum(pseudo outs commitments for ZC inputs) - sum(outputs' commitments) = lin(X)  OR  = lin(G)
-    crypto::point_t commitment_to_zero = (crypto::scalar_t(bare_inputs_native_amounts_sum) - crypto::scalar_t(fee) - crypto::scalar_t(bare_outs_native_amounts_sum)) * currency::native_coin_asset_id_pt
+    const crypto::point_t commitment_to_zero =
+      (crypto::scalar_t(additional_inputs_amount_and_fees_for_mining_tx) - crypto::scalar_t(fee)) * currency::native_coin_asset_id_pt
       + inputs_commitments_sum - outs_commitments_sum;
+    const crypto::public_key tx_pub_key = get_tx_pub_key_from_extra(tx);
 
-    crypto::public_key tx_pub_key = get_tx_pub_key_from_extra(tx);
-
-    DBG_VAL_PRINT(tx_id);
-    DBG_VAL_PRINT(tx_pub_key);
-    DBG_VAL_PRINT(bare_inputs_native_amounts_sum);
-    DBG_VAL_PRINT(fee);
-    DBG_VAL_PRINT(bare_outs_native_amounts_sum);
-    DBG_VAL_PRINT(inputs_commitments_sum);
-    DBG_VAL_PRINT(outs_commitments_sum);
-    DBG_VAL_PRINT(commitment_to_zero);
+    zc_balance_proof proof{};
+    CHECK_AND_ASSERT_MES(count_type_in_variant_container<zc_balance_proof>(tx.proofs) == 1 &&
+      get_type_in_variant_container<zc_balance_proof>(tx.proofs, proof), false, "Expected exactly one native balance proof");
 
     if (confidential_inputs_count == 0)
-    {
-      if (has_only_native_coin_bare_inputs)
-      {
-        zc_balance_proof balance_proof{};
-        r = get_type_in_variant_container<zc_balance_proof>(tx.proofs, balance_proof);
-        CHECK_AND_ASSERT_MES(r, false, "zc_balance_proof is missing in tx proofs");
-        r = crypto::verify_double_schnorr_sig<crypto::gt_G, crypto::gt_G>(tx_id, commitment_to_zero, tx_pub_key, balance_proof.dss);
-        CHECK_AND_ASSERT_MES(r, false, "verify_double_schnorr_sig (G, G) is invalid");
-      }
-      else
-      {
-        if (confidential_outs_count == 0)
-        {
-          // we don't need a balance proof in such a case
-          // but asset operations are not allowed
-          CHECK_AND_ASSERT_MES(commitment_to_zero.is_zero(), false, "commitment_to_zero is nonzero (no confidential inputs and outputs)");
-          CHECK_AND_ASSERT_MES(!has_asset_operation, false, "asset operation is not allowed (no confidential inputs and outputs)");
-        }
-        else
-        {
-          zc_gw_balance_proof balance_proof{};
-          r = get_type_in_variant_container<zc_gw_balance_proof>(tx.proofs, balance_proof);
-          CHECK_AND_ASSERT_MES(r, false, "zc_gw_balance_proof is missing in tx proofs");
-          r = crypto::verify_linear_composition_and_schnorr_sig<crypto::gt_G, crypto::gt_X, crypto::gt_G>(tx_id, commitment_to_zero, tx_pub_key, balance_proof.lcss);
-          CHECK_AND_ASSERT_MES(r, false, "verify_linear_composition_and_schnorr_sig (G, X, G) failed");
-        }
-      }
-    }
-    else // i.e. confidential_inputs_count > 0
-    {
-      zc_balance_proof balance_proof{};
-      r = get_type_in_variant_container<zc_balance_proof>(tx.proofs, balance_proof);
-      CHECK_AND_ASSERT_MES(r, false, "zc_balance_proof is missing in tx proofs");
-      r = crypto::verify_double_schnorr_sig<crypto::gt_X, crypto::gt_G>(tx_id, commitment_to_zero, tx_pub_key, balance_proof.dss);
-      CHECK_AND_ASSERT_MES(r, false, "verify_double_schnorr_sig (X, G) is invalid");
-    }
+      return crypto::verify_double_schnorr_sig<crypto::gt_G, crypto::gt_G>(tx_id, commitment_to_zero, tx_pub_key, proof.dss);
 
-    return true;
+    return crypto::verify_double_schnorr_sig<crypto::gt_X, crypto::gt_G>(tx_id, commitment_to_zero, tx_pub_key, proof.dss);
     CATCH_ENTRY_L0_RED(LOCATION_SS, false);
   }
-
-
-
-
-
-
-
-
 
   //---------------------------------------------------------------
   account_public_address get_crypt_address_from_destinations(const account_keys& sender_account_keys, const std::vector<tx_destination_entry>& destinations)
   {
     for (const auto& de : destinations)
     {
-      if (de.addr.size() == 1)
-      {
-        if (de.addr.back().type() == typeid(gateway_address_id_type))
-        {
-          account_public_address fake_account_address = AUTO_VAL_INIT(fake_account_address);// TODO: refactoring might be needed, this probably not the best idea
-          fake_account_address.spend_public_key = boost::get<gateway_address_id_type>(de.addr.back());
-          fake_account_address.view_public_key = boost::get<gateway_address_id_type>(de.addr.back());
-          return fake_account_address;
-        }
-        else if (de.addr.back().type() == typeid(account_public_address))
-        {
-          if (sender_account_keys.account_address != boost::get<account_public_address>(de.addr.back()))
-            return boost::get<account_public_address>(de.addr.back());                    // return the first destination address that is non-multisig and not equal to the sender's address
-        }
-
-      }
+      if (de.addr.size() != 1)
+        continue;
+      const auto* address = boost::get<account_public_address>(&de.addr.front());
+      if (address && sender_account_keys.account_address != *address)
+        return *address;
     }
-    return sender_account_keys.account_address; // otherwise, fallback to sender's address
+    return sender_account_keys.account_address;
   }
   //------------------------------------------------------------------
   bool is_tx_expired(const transaction& tx, uint64_t expiration_ts_median)
@@ -386,28 +177,6 @@ namespace currency
     if (expiration_time == 0)
       return false; // 0 means it never expires
     return expiration_time <= expiration_ts_median + TX_EXPIRATION_MEDIAN_SHIFT;
-  }
-  //---------------------------------------------------------------
-  uint64_t get_burned_amount(const transaction& tx)
-  {
-    uint64_t res = 0;
-    for (auto& o : tx.vout)
-    {
-      VARIANT_SWITCH_BEGIN(o);
-      VARIANT_CASE_CONST(tx_out_bare, o)
-        if (o.target.type() == typeid(txout_to_key))
-        {
-          if (boost::get<txout_to_key>(o.target).key == null_pkey)
-            res += o.amount;
-        }
-      VARIANT_CASE_CONST(tx_out_zarcanum, o)
-        // impossible to obtain amount from confidential output
-      VARIANT_CASE_CONST(tx_out_gateway, out_gw)
-        // TODO @#@# reconsider this -- sowle
-      VARIANT_CASE_THROW_ON_OTHER();        
-      VARIANT_SWITCH_END();
-    }
-    return res;
   }
   //---------------------------------------------------------------
   // Compatibility accessors: there is no explicit timelock in native transactions.

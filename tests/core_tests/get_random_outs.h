@@ -18,16 +18,6 @@ private:
   mutable uint64_t m_amount;
 };
 
-struct random_outs_and_burnt_coins : public wallet_test
-{
-  random_outs_and_burnt_coins();
-  bool generate(std::vector<test_event_entry>& events) const;
-  bool c1(currency::core& c, size_t ev_index, const std::vector<test_event_entry>& events);
-
-  mutable uint64_t m_amount;
-  static constexpr uint64_t m_fake_amounts_count = 3;
-};
-
 struct decoy_set_oob_on_multisig_out : public wallet_test
 {
   decoy_set_oob_on_multisig_out();

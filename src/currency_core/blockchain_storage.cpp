@@ -5461,38 +5461,17 @@ bool blockchain_storage::print_tx_outputs_lookup(const crypto::hash& tx_id)const
 //------------------------------------------------------------------
 bool check_tx_explicit_asset_id_rules(const transaction& tx, bool all_tx_ins_have_explicit_native_asset_ids)
 {
-
-  bool r = false;
-  // if all tx inputs have explicit native asset id AND it does not emit a new asset THEN all confidential outputs must have explicit asset id (native coin)
-  if (all_tx_ins_have_explicit_native_asset_ids && !is_asset_emitting_transaction(tx))
+  const bool require_explicit_native_id = all_tx_ins_have_explicit_native_asset_ids && !is_asset_emitting_transaction(tx);
+  for (size_t j = 0; j < tx.vout.size(); ++j)
   {
-    for(size_t j = 0, k = tx.vout.size(); j < k; ++j)
-    {
-      VARIANT_SWITCH_BEGIN(tx.vout[j])
-        VARIANT_CASE_CONST(tx_out_zarcanum, out_zc)
-          r = out_zc.blinded_asset_id == native_coin_asset_id_1div8;
-          CHECK_AND_ASSERT_MES(r, false, "output #" << j << " has a non-explicit asset id in a tx where all inputs have an explicit native asset id");
-        VARIANT_CASE_CONST(tx_out_gateway, out_gw)
-          // nothing
-        VARIANT_CASE_OTHER()
-          CHECK_AND_ASSERT_MES(false, false, "output #" << j << " has unexpected type");
-      VARIANT_SWITCH_END()
-    }
-  }
-  else // otherwise all confidential outputs must have hidden asset id (unless they burn money by sending them to null pubkey) 
-  {
-    for(size_t j = 0, k = tx.vout.size(); j < k; ++j)
-    {
-      VARIANT_SWITCH_BEGIN(tx.vout[j])
-        VARIANT_CASE_CONST(tx_out_zarcanum, out_zc)
-          r = out_zc.stealth_address == null_pkey || out_zc.blinded_asset_id != native_coin_asset_id_1div8;
-          CHECK_AND_ASSERT_MES(r, false, "output #" << j << " has an explicit asset id in a tx where not all inputs have an explicit native asset id");
-        VARIANT_CASE_CONST(tx_out_gateway, out_gw)
-          // nothing
-        VARIANT_CASE_OTHER()
-          CHECK_AND_ASSERT_MES(false, false, "output #" << j << " has unexpected type");
-      VARIANT_SWITCH_END()
-    }
+    const auto* out = boost::get<tx_out_zarcanum>(&tx.vout[j]);
+    CHECK_AND_ASSERT_MES(out, false, "Non-native output #" << j);
+    if (require_explicit_native_id)
+      CHECK_AND_ASSERT_MES(out->blinded_asset_id == native_coin_asset_id_1div8, false,
+        "output #" << j << " must have an explicit native asset ID");
+    else
+      CHECK_AND_ASSERT_MES(out->stealth_address == null_pkey || out->blinded_asset_id != native_coin_asset_id_1div8, false,
+        "output #" << j << " must hide its asset ID unless it is a burn output");
   }
   return true;
 }
@@ -5886,7 +5865,7 @@ bool blockchain_storage::fill_tx_rpc_details(tx_rpc_extended_info& tei, const tr
     return true;
 
   CHECK_AND_ASSERT_MES(fill_tx_rpc_inputs(tei, tx), false, "Non-native RPC input");
-  fill_tx_rpc_outputs(tei, tx, ptce);
+  CHECK_AND_ASSERT_MES(fill_tx_rpc_outputs(tei, tx, ptce), false, "Non-native RPC output");
   fill_tx_rpc_payload_items(tei.extra, tx.extra);
   fill_tx_rpc_payload_items(tei.attachments, tx.attachment);
 
@@ -6491,7 +6470,6 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
   size_t tx_total_inputs_count = 0;
   uint64_t tx_total_inputs_processing_time = 0;
   uint64_t fee_summary = 0;
-  uint64_t burned_coins = 0;
   std::list<crypto::key_image> block_summary_kimages;
 
   std::vector<zc_outs_range_proofs_with_commitments> range_proofs_agregated;
@@ -6577,7 +6555,6 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
     TIME_MEASURE_FINISH_PD(tx_check_inputs_time);
     tx_total_inputs_processing_time += tx_check_inputs_time;
     tx_total_inputs_count += tx.vin.size();
-    burned_coins += get_burned_amount(tx);
 
     TIME_MEASURE_START_PD(tx_prapare_append);
     uint64_t current_bc_size = get_current_blockchain_size();
@@ -6763,17 +6740,11 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
 
   //etc 
   boost::multiprecision::uint128_t already_generated_coins = m_db_blocks.size() ? m_db_blocks.back()->already_generated_coins : 0;
-  if (already_generated_coins < burned_coins)
-  {
-    LOG_ERROR("Condition failed: already_generated_coins(" << already_generated_coins << ") >= burned_coins(" << burned_coins << ")");
-    purge_block_data_from_blockchain(bl, tx_processed_count);
-    bvc.m_verification_failed = true;
-    return false;
-  }
-  bei.already_generated_coins = already_generated_coins - burned_coins + block_reward_without_fee;
-  {
-    bei.already_generated_coins -= fee_summary;
-  }
+  // Native outputs hide their amounts, including unspendable burn outputs.
+  // Never invent a public burned amount. Preserve the existing native
+  // accounting: add the consensus reward and subtract the explicit fee burn.
+  bei.already_generated_coins = already_generated_coins + block_reward_without_fee;
+  bei.already_generated_coins -= fee_summary;
 
   auto blocks_index_ptr = m_db_blocks_index.get(id);
   if (blocks_index_ptr)

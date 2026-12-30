@@ -16,7 +16,8 @@ static_assert(type_terms_traits<txin_multisig>::permitted == no);
 static_assert(type_terms_traits<NLSAG_sig>::permitted == no);
 static_assert(type_terms_traits<gateway_address_descriptor_operation>::permitted == no);
 static_assert(type_terms_traits<zc_balance_proof>::permitted == one);
-static_assert(type_terms_traits<zc_outs_range_proof>::permitted == many);
+static_assert(type_terms_traits<zc_outs_range_proof>::permitted == one);
+static_assert(type_terms_traits<zc_asset_surjection_proof>::permitted == one);
 static_assert(type_terms_traits<zarcanum_sig>::permitted == many);
 static_assert(type_terms_traits<asset_descriptor_operation>::permitted == one);
 
@@ -45,6 +46,160 @@ bool rejects_removed_tag(unsigned char tag)
   const bool rejected = !::do_serialize(archive, decoded);
   input.clear();
   return rejected && input.tellg() == std::streampos(1); // no legacy payload bytes read
+}
+
+// These are isolated balance/surjection proof fixtures, not complete blocks
+// or signed spend transactions. They exercise the exact native commitment
+// equations and the distinct PoW, transfer and Zarcanum stake proof paths.
+enum class native_proof_mode { pow, transfer, pos };
+
+bool check_native_proof_fixture(native_proof_mode mode)
+{
+  const bool confidential = mode != native_proof_mode::pow;
+  const bool coinbase = mode != native_proof_mode::transfer;
+  const uint64_t reward = coinbase ? 10 : 0;
+  const uint64_t input_amount = confidential ? 100 : 0;
+  const uint64_t fee_amount = coinbase ? 0 : 1;
+  const uint64_t output_amount = reward + input_amount - fee_amount;
+  const crypto::scalar_t amount_mask(uint64_t(7));
+  const crypto::scalar_t out_asset_mask(uint64_t(mode == native_proof_mode::transfer ? 11 : 0));
+  const crypto::scalar_t in_asset_mask(uint64_t(confidential ? 13 : 0));
+
+  transaction tx{};
+  tx_generation_context ogc{};
+  const auto signer = keypair::generate();
+  ogc.set_tx_key(signer);
+  tx.extra.emplace_back(signer.pub);
+  if (coinbase)
+    tx.vin.emplace_back(txin_gen{});
+  else
+  {
+    zarcanum_tx_data_v1 fee{};
+    fee.fee = fee_amount;
+    tx.extra.emplace_back(fee);
+  }
+
+  const auto H = native_coin_asset_id_pt;
+  const auto blinded_out = H + out_asset_mask * crypto::c_point_X;
+  const auto out_commitment = crypto::scalar_t(output_amount) * blinded_out + amount_mask * crypto::c_point_G;
+  tx_out_zarcanum out{};
+  out.blinded_asset_id = (crypto::c_scalar_1div8 * blinded_out).to_public_key();
+  out.amount_commitment = (crypto::c_scalar_1div8 * out_commitment).to_public_key();
+  out.stealth_address = signer.pub;
+  out.concealing_point = signer.pub;
+  tx.vout.emplace_back(out);
+  ogc.asset_ids.emplace_back(H);
+  ogc.amounts.emplace_back(crypto::scalar_t(output_amount));
+  ogc.amount_commitments.emplace_back(out_commitment);
+  ogc.amount_blinding_masks.emplace_back(amount_mask);
+  ogc.blinded_asset_ids.emplace_back(blinded_out);
+  ogc.asset_id_blinding_masks.emplace_back(out_asset_mask);
+  ogc.amount_commitments_sum = out_commitment;
+  ogc.amount_blinding_masks_sum = amount_mask;
+  ogc.asset_id_blinding_mask_x_amount_sum = crypto::scalar_t(output_amount) * out_asset_mask;
+
+  if (confidential)
+  {
+    txin_zc_input in{};
+    in.k_image = crypto::key_image{};
+    tx.vin.emplace_back(in);
+    const auto source_asset_id = H + in_asset_mask * crypto::c_point_X;
+    const auto pseudo_commitment = crypto::scalar_t(input_amount) * source_asset_id + amount_mask * crypto::c_point_G;
+    ogc.pseudo_out_amount_commitments_sum = pseudo_commitment;
+    ogc.real_in_asset_id_blinding_mask_x_amount_sum = crypto::scalar_t(input_amount) * in_asset_mask;
+    ogc.real_zc_ins_asset_ids.emplace_back(H);
+    if (mode == native_proof_mode::pos)
+    {
+      // Zarcanum's pseudo asset ID is explicit H even when the stake's
+      // amount commitment includes its original asset blinding.
+      ogc.pseudo_outs_blinded_asset_ids.emplace_back(H);
+      ogc.pseudo_outs_plus_real_out_blinding_masks.emplace_back(crypto::scalar_t(uint64_t(0)));
+      zarcanum_sig sig{};
+      sig.pseudo_out_amount_commitment = (crypto::c_scalar_1div8 * pseudo_commitment).to_public_key();
+      tx.signatures.emplace_back(sig);
+    }
+    else
+    {
+      ogc.pseudo_outs_blinded_asset_ids.emplace_back(source_asset_id);
+      ogc.pseudo_outs_plus_real_out_blinding_masks.emplace_back(in_asset_mask);
+      ZC_sig sig{};
+      sig.pseudo_out_amount_commitment = (crypto::c_scalar_1div8 * pseudo_commitment).to_public_key();
+      sig.pseudo_out_blinded_asset_id = (crypto::c_scalar_1div8 * source_asset_id).to_public_key();
+      tx.signatures.emplace_back(sig);
+    }
+  }
+
+  const auto context_hash = get_transaction_prefix_hash(tx);
+  if (!generate_tx_balance_proof(context_hash, ogc, reward, tx) ||
+      !check_tx_balance(tx, context_hash, reward) ||
+      !generate_asset_surjection_proof(context_hash, mode == native_proof_mode::pow, ogc, tx) ||
+      !verify_asset_surjection_proof(tx, context_hash) ||
+      !generate_zc_outs_range_proof(context_hash, ogc, tx))
+    return false;
+  std::vector<zc_outs_range_proofs_with_commitments> native_ranges;
+  if (!collect_rangeproofs_data_from_tx(tx, context_hash, native_ranges) ||
+      !verify_multiple_zc_outs_range_proofs(native_ranges))
+    return false;
+
+  // A burn output is detectable by its null stealth key, not by a clear
+  // amount. The decoy filter continues to recognize it.
+  auto burned = out;
+  burned.stealth_address = null_pkey;
+  if (is_out_burned(out) || !is_out_burned(burned))
+    return false;
+
+  transaction duplicate_range = tx;
+  for (const auto& proof : tx.proofs)
+      if (boost::get<zc_outs_range_proof>(&proof))
+        duplicate_range.proofs.push_back(proof);
+  std::vector<zc_outs_range_proofs_with_commitments> duplicate_ranges;
+  if (validate_native_transaction_types(duplicate_range) ||
+      collect_rangeproofs_data_from_tx(duplicate_range, context_hash, duplicate_ranges))
+    return false;
+  transaction duplicate_balance = tx;
+  for (const auto& proof : tx.proofs)
+      if (boost::get<zc_balance_proof>(&proof))
+        duplicate_balance.proofs.push_back(proof);
+  if (check_tx_balance(duplicate_balance, context_hash, reward))
+    return false;
+  transaction unexpected_surjection = tx;
+  if (confidential)
+  {
+    for (const auto& proof : tx.proofs)
+      if (boost::get<zc_asset_surjection_proof>(&proof))
+        unexpected_surjection.proofs.push_back(proof);
+  }
+  else
+    unexpected_surjection.proofs.emplace_back(zc_asset_surjection_proof{});
+  if (verify_asset_surjection_proof(unexpected_surjection, context_hash))
+    return false;
+
+  transaction altered = tx;
+  boost::get<tx_out_zarcanum>(altered.vout[0]).amount_commitment =
+    (crypto::c_scalar_1div8 * (out_commitment + H)).to_public_key();
+  if (check_tx_balance(altered, context_hash, reward))
+    return false;
+
+  // Direct helper admission must not revive the old in-memory variants.
+  transaction unsupported = tx;
+  unsupported.vin.emplace_back(txin_to_key{});
+  if (check_tx_balance(unsupported, context_hash, reward) ||
+      verify_asset_surjection_proof(unsupported, context_hash))
+    return false;
+  unsupported = tx;
+  unsupported.vout.emplace_back(tx_out_gateway{});
+  std::vector<zc_outs_range_proofs_with_commitments> range_proofs;
+  if (check_tx_balance(unsupported, context_hash, reward) ||
+      verify_asset_surjection_proof(unsupported, context_hash) ||
+      collect_rangeproofs_data_from_tx(unsupported, context_hash, range_proofs))
+    return false;
+  unsupported = tx;
+  unsupported.signatures.emplace_back(NLSAG_sig{});
+  if (check_tx_balance(unsupported, context_hash, reward) ||
+      verify_asset_surjection_proof(unsupported, context_hash))
+    return false;
+
+  return true;
 }
 
 int main()
@@ -116,6 +271,10 @@ int main()
   catch (...) { rejected_timelock = true; }
   if (!rejected_timelock || !no_timelock.extra.empty())
     return 36;
+
+  if (!check_native_proof_fixture(native_proof_mode::pow)) return 39;
+  if (!check_native_proof_fixture(native_proof_mode::transfer)) return 40;
+  if (!check_native_proof_fixture(native_proof_mode::pos)) return 41;
 
   // Type validation is intentionally narrower than overall transaction validity.
   transaction tx{};

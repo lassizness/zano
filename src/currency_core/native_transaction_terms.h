@@ -107,10 +107,9 @@ namespace currency
     DEFINE_TERMS(many, signtr, ZC_sig);
     DEFINE_TERMS(many, signtr, zarcanum_sig);
     DEFINE_TERMS(no, signtr, gateway_sig);
-    DEFINE_TERMS(many, proofs, zc_asset_surjection_proof);
-    DEFINE_TERMS(many, proofs, zc_outs_range_proof);
+    DEFINE_TERMS(one, proofs, zc_asset_surjection_proof);
+    DEFINE_TERMS(one, proofs, zc_outs_range_proof);
     DEFINE_TERMS(one, proofs, zc_balance_proof);
-    DEFINE_TERMS(no, proofs, zc_gw_balance_proof);
     DEFINE_TERMS(one, proofs, asset_operation_proof);
     DEFINE_TERMS(one, proofs, asset_operation_ownership_proof);
     DEFINE_TERMS(one, proofs, asset_operation_ownership_proof_eth);

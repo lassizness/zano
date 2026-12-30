@@ -223,7 +223,6 @@ inline const std::vector<test_time_hint> k_test_time_hints = {
   {"tx_coinbase_separate_sig_flag @ HF 6", 1080},
   {"hard_fork_2_incorrect_alias_update<true>", 1079},
   {"hard_fork_2_alias_update_using_old_tx<false>", 1071},
-  {"random_outs_and_burnt_coins", 1071},
   {"escrow_proposal_not_enough_money", 1066},
   {"escrow_cancellation_acceptance_expiration", 1064},
   {"hardfork_4_pop_tx_from_global_index @ HF 5", 1036},

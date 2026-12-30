@@ -54,89 +54,55 @@ namespace currency
   //--------------------------------------------------------------------------------
 
   //--------------------------------------------------------------------------------
-  bool generate_asset_surjection_proof_native(const crypto::hash& context_hash, bool has_native_coin_bare_inputs_, tx_generation_context& ogc, transaction& tx)
+  bool generate_asset_surjection_proof(const crypto::hash& context_hash, bool has_non_zc_inputs, tx_generation_context& ogc, transaction& tx)
   {
+    CHECK_AND_ASSERT_MES(tx.version == CURRENT_TRANSACTION_VERSION, false, "Unsupported transaction version");
+    CHECK_AND_ASSERT_MES(count_type_in_variant_container<zc_asset_surjection_proof>(tx.proofs) == 0, false, "Native asset surjection proof already present");
     bool r = false;
 
-    // ring:
-    // bgw asset
-    // H (if has native coin bare inputs)
-    // cgw, ZC
-    // asset emission
-
-    std::vector<crypto::point_t> bgw_cgw_native_ring_members;
-
-    bool has_only_native_coin_bare_inputs = true; // txin_to_key, bgw native
-    bool has_native_coin_bare_inputs = false;
+    bool has_generation_input = false;
     size_t confidential_inputs_count = 0;
-    for(const auto& in_v : tx.vin)
+    for (const auto& in : tx.vin)
     {
-      VARIANT_SWITCH_BEGIN(in_v)
-        VARIANT_CASE_CONST(txin_gen, in_g)
-          has_native_coin_bare_inputs = true;
-        VARIANT_CASE_CONST(txin_to_key, in_tk)
-          has_native_coin_bare_inputs = true;
-        VARIANT_CASE_CONST(txin_zc_input, in_zc)
-          has_only_native_coin_bare_inputs = false;
-          ++confidential_inputs_count;
-        VARIANT_CASE_CONST(txin_gateway, in_gw)
-          if (in_gw.asset_id == native_coin_asset_id_1div8)
-            has_native_coin_bare_inputs = true;
-          else
-          {
-            has_only_native_coin_bare_inputs = false;
-            bgw_cgw_native_ring_members.emplace_back(crypto::point_t(in_gw.asset_id).modify_mul8());
-          }
-    //  VARIANT_CASE_CONST(txin_confidential_gateway, in_cgw)
-    //    has_only_native_coin_bare_inputs = false;
-    //    bgw_cgw_native_ring_members.emplace_back(crypto::point_t(...).modify_mul8());
-    //    ++confidential_inputs_count;
-        VARIANT_CASE_OTHER()
-          CHECK_AND_ASSERT_MES(false, false, "unexpected input type: " << in_v.type().name());
-      VARIANT_SWITCH_END()
+      if (boost::get<txin_gen>(&in))
+        has_generation_input = true;
+      else if (boost::get<txin_zc_input>(&in))
+        ++confidential_inputs_count;
+      else
+        CHECK_AND_ASSERT_MES(false, false, "Non-native input in asset surjection proof");
     }
 
+    // Zarcanum stake already contributes an explicitly native pseudo asset ID;
+    // do not add a second native H ring member on the generation side.
     if (is_pos_miner_tx(tx))
     {
-      // TODO: reconsider
-      // special case for PoS miner tx after HF4 (PoS mining only allowed for native ZC inputs)
-      CHECK_AND_ASSERT_MES(has_native_coin_bare_inputs, false, "inv1");   // found, true
-      CHECK_AND_ASSERT_MES(!has_native_coin_bare_inputs_, false, "inv2"); // passed, false
-      has_native_coin_bare_inputs = false; // reset to mimic HF4 behaviour
+      CHECK_AND_ASSERT_MES(has_generation_input && !has_non_zc_inputs, false, "Invalid native PoS input context");
+      has_generation_input = false;
     }
 
-    size_t confidential_outs_count = 0;
-    for(size_t j = 0; j < tx.vout.size(); ++j)
+    for (const auto& sig : tx.signatures)
+      CHECK_AND_ASSERT_MES(boost::get<ZC_sig>(&sig) || boost::get<zarcanum_sig>(&sig), false, "Non-native signature in asset surjection proof");
+
+    const size_t confidential_outs_count = tx.vout.size();
+    CHECK_AND_ASSERT_MES(ogc.blinded_asset_ids.size() == confidential_outs_count &&
+      ogc.asset_id_blinding_masks.size() == confidential_outs_count &&
+      ogc.asset_ids.size() == confidential_outs_count, false, "Native output context size mismatch");
+    for (size_t j = 0; j < confidential_outs_count; ++j)
     {
-      const auto& out_v = tx.vout[j];
-      VARIANT_SWITCH_BEGIN(out_v)
-        VARIANT_CASE_CONST(tx_out_zarcanum, out_zc)
-          size_t confidential_out_index = confidential_outs_count;
-          ++confidential_outs_count;
-          if (has_only_native_coin_bare_inputs)
-          {
-            CHECK_AND_ASSERT_MES(out_zc.blinded_asset_id == native_coin_asset_id_1div8, false, "output #" << j << " has a non explicitly native asset id");
-            CHECK_AND_ASSERT_MES(confidential_out_index < ogc.blinded_asset_ids.size(), false, "unexpected: ogc.blinded_asset_ids.size() = " << ogc.blinded_asset_ids.size());
-            CHECK_AND_ASSERT_MES(ogc.blinded_asset_ids.size() == ogc.asset_id_blinding_masks.size(), false, "unexpected: ogc.blinded_asset_ids.size(" << ogc.blinded_asset_ids.size() << ") != ogc.asset_id_blinding_masks.size(" << ogc.asset_id_blinding_masks.size() << ")" );
-            CHECK_AND_ASSERT_MES(ogc.blinded_asset_ids[confidential_out_index] == currency::native_coin_asset_id_pt, false, "no ZC ins: out #" << j << " has a non-explicit asset id");
-            CHECK_AND_ASSERT_MES(ogc.asset_id_blinding_masks[confidential_out_index] == 0, false, "no ZC ins: out #" << j << " has non-zero asset id blinding mask");
-          }
-    //  VARIANT_CASE_CONST(tx_out_confidential_gateway, out_cgw)
-    //    ++confidential_outs_count;
-    //    CHECK_AND_ASSERT_MES(!has_only_native_coin_bare_inputs || out_cgw.blinded_asset_id == native_coin_asset_id_1div8, false, "output #" << j << " has a non explicitly native asset id");
-        VARIANT_CASE_OTHER()
-          // nothing
-      VARIANT_SWITCH_END()
+      const auto* out = boost::get<tx_out_zarcanum>(&tx.vout[j]);
+      CHECK_AND_ASSERT_MES(out, false, "Non-native output in asset surjection proof");
+      if (confidential_inputs_count == 0)
+      {
+        CHECK_AND_ASSERT_MES(out->blinded_asset_id == native_coin_asset_id_1div8, false, "Non-native coinbase asset ID");
+        CHECK_AND_ASSERT_MES(ogc.blinded_asset_ids[j] == currency::native_coin_asset_id_pt &&
+          ogc.asset_id_blinding_masks[j].is_zero(), false, "Coinbase output asset ID must be explicit");
+      }
     }
 
-    if (confidential_outs_count == 0)
-      return true; // don't need ASP
-
-    if (has_only_native_coin_bare_inputs)
-      return true; // don't need ASP, and explicit native coin asset id in outs has already been checked
-
-    if (has_native_coin_bare_inputs) // txin_gen, txin_to_key, txin_gateway(native)
-      bgw_cgw_native_ring_members.emplace_back(currency::native_coin_asset_id_pt); // additional ring member for native coin inputs
+    // Only the genesis/PoW case has no confidential input. Its explicit asset
+    // IDs have just been checked and it does not need a surjection proof.
+    if (confidential_outs_count == 0 || confidential_inputs_count == 0)
+      return true;
 
     CHECK_AND_ASSERT_MES(confidential_inputs_count == ogc.pseudo_outs_blinded_asset_ids.size(), false, "confidential_inputs_count != pseudo_outs_blinded_asset_ids");
     CHECK_AND_ASSERT_MES(confidential_inputs_count == ogc.pseudo_outs_plus_real_out_blinding_masks.size(), false, "confidential_inputs_count != pseudo_outs_plus_real_out_blinding_masks");
@@ -162,15 +128,16 @@ namespace currency
       const crypto::point_t& T = ogc.blinded_asset_ids[j];
       
       std::vector<crypto::point_t> ring;
-      ring.reserve(confidential_inputs_count);
+      ring.reserve(confidential_inputs_count + 2);
       size_t secret_index = SIZE_MAX;
       crypto::scalar_t secret = -ogc.asset_id_blinding_masks[j];
 
-      // ring members for non-confidential and native inputs
-      for(size_t i = 0; i < bgw_cgw_native_ring_members.size(); ++i)
+      // Generation reward contributes the native asset ID. For PoS the
+      // equivalent ring member is represented by its stake pseudo asset.
+      if (has_generation_input)
       {
-        ring.emplace_back(bgw_cgw_native_ring_members[i] - T);
-        if (secret_index == SIZE_MAX && bgw_cgw_native_ring_members[i] == H)
+        ring.emplace_back(currency::native_coin_asset_id_pt - T);
+        if (currency::native_coin_asset_id_pt == H)
           secret_index = ring.size() - 1;
       }
 
@@ -180,7 +147,7 @@ namespace currency
         ring.emplace_back(ogc.pseudo_outs_blinded_asset_ids[i] - T);
         if (secret_index == SIZE_MAX && ogc.real_zc_ins_asset_ids[i] == H)
         {
-          secret_index = ring.size() - 1;;
+          secret_index = ring.size() - 1;
           secret += ogc.pseudo_outs_plus_real_out_blinding_masks[i];
         }
       }
@@ -220,71 +187,50 @@ namespace currency
     return true;
   }
   //--------------------------------------------------------------------------------
-  bool verify_asset_surjection_proof_native(const transaction& tx, const crypto::hash& tx_id) noexcept
+  bool verify_asset_surjection_proof(const transaction& tx, const crypto::hash& tx_id) noexcept
   {
     TRY_ENTRY()
     CHECK_AND_ASSERT_MES(tx.version == CURRENT_TRANSACTION_VERSION, false, "unexpected tx version: " << tx.version);
 
     std::vector<crypto::point_t> pseudo_outs_blinded_asset_ids;
 
-    bool has_only_native_coin_bare_inputs = true; // txin_to_key, bgw native
-    bool has_native_coin_bare_inputs = false;
-    for(const auto& in_v : tx.vin)
+    bool has_generation_input = false;
+    size_t confidential_inputs_count = 0;
+    for (const auto& in : tx.vin)
     {
-      VARIANT_SWITCH_BEGIN(in_v)
-        VARIANT_CASE_CONST(txin_gen, in_g)
-          has_native_coin_bare_inputs = true;
-        VARIANT_CASE_CONST(txin_to_key, in_tk)
-          has_native_coin_bare_inputs = true;
-        VARIANT_CASE_CONST(txin_zc_input, in_zc)
-          has_only_native_coin_bare_inputs = false;
-        VARIANT_CASE_CONST(txin_gateway, in_gw)
-          if (in_gw.asset_id == native_coin_asset_id_1div8)
-            has_native_coin_bare_inputs = true;
-          else
-          {
-            has_only_native_coin_bare_inputs = false;
-            pseudo_outs_blinded_asset_ids.emplace_back(crypto::point_t(in_gw.asset_id).modify_mul8());
-          }
-    //  VARIANT_CASE_CONST(txin_confidential_gateway, in_cgw)
-    //    has_only_native_coin_bare_inputs = false;
-        VARIANT_CASE_OTHER()
-          CHECK_AND_ASSERT_MES(false, false, "unexpected input type: " << in_v.type().name());
-      VARIANT_SWITCH_END()
+      if (boost::get<txin_gen>(&in))
+        has_generation_input = true;
+      else if (boost::get<txin_zc_input>(&in))
+        ++confidential_inputs_count;
+      else
+        CHECK_AND_ASSERT_MES(false, false, "Non-native input in asset surjection proof");
     }
 
-    size_t confidential_outs_count = 0;
-    for(size_t j = 0; j < tx.vout.size(); ++j)
+    for (const auto& sig : tx.signatures)
+      CHECK_AND_ASSERT_MES(boost::get<ZC_sig>(&sig) || boost::get<zarcanum_sig>(&sig), false, "Non-native signature in asset surjection proof");
+
+    const size_t confidential_outs_count = tx.vout.size();
+    for (const auto& entry : tx.vout)
     {
-      const auto& out_v = tx.vout[j];
-      VARIANT_SWITCH_BEGIN(out_v)
-        VARIANT_CASE_CONST(tx_out_zarcanum, out_zc)
-          ++confidential_outs_count;
-          CHECK_AND_ASSERT_MES(!has_only_native_coin_bare_inputs || out_zc.blinded_asset_id == native_coin_asset_id_1div8, false, "output #" << j << " has a non explicitly native asset id");
-    //  VARIANT_CASE_CONST(tx_out_confidential_gateway, out_cgw)
-    //    ++confidential_outs_count;
-    //    CHECK_AND_ASSERT_MES(!has_only_native_coin_bare_inputs || out_cgw.blinded_asset_id == native_coin_asset_id_1div8, false, "output #" << j << " has a non explicitly native asset id");
-        VARIANT_CASE_OTHER()
-          // nothing
-      VARIANT_SWITCH_END()
+      const auto* out = boost::get<tx_out_zarcanum>(&entry);
+      CHECK_AND_ASSERT_MES(out, false, "Non-native output in asset surjection proof");
+      CHECK_AND_ASSERT_MES(confidential_inputs_count != 0 || out->blinded_asset_id == native_coin_asset_id_1div8,
+        false, "Coinbase asset ID must be explicit native coin");
     }
+    const size_t proof_count = count_type_in_variant_container<zc_asset_surjection_proof>(tx.proofs);
+    if (confidential_outs_count == 0 || confidential_inputs_count == 0)
+      return proof_count == 0;
+    CHECK_AND_ASSERT_MES(proof_count == 1, false, "Expected exactly one native asset surjection proof");
 
-    if (confidential_outs_count == 0)
-      return true; // don't need ASP
+    if (has_generation_input)
+      pseudo_outs_blinded_asset_ids.emplace_back(currency::native_coin_asset_id_pt);
 
-    if (has_only_native_coin_bare_inputs)
-      return true; // don't need ASP and explicit native coin asset id in outs has already been checked
-
-    if (has_native_coin_bare_inputs) // txin_gen, txin_to_key, txin_gateway(native)
-      pseudo_outs_blinded_asset_ids.emplace_back(currency::native_coin_asset_id_pt); // additional ring member for native coin inputs
-
-    // add ring members for confidential inputs
-    for(const auto& sig : tx.signatures)
+    for (const auto& sig : tx.signatures)
     {
-      if (sig.type() == typeid(ZC_sig))
-        pseudo_outs_blinded_asset_ids.emplace_back(crypto::point_t(boost::get<ZC_sig>(sig).pseudo_out_blinded_asset_id).modify_mul8());
-  //  if (... confidential gateway ...)
-  //    pseudo_outs_blinded_asset_ids.emplace_back(...);
+      if (const auto* zc = boost::get<ZC_sig>(&sig))
+        pseudo_outs_blinded_asset_ids.emplace_back(crypto::point_t(zc->pseudo_out_blinded_asset_id).modify_mul8());
+      // Zarcanum's native stake asset is represented by the single H member
+      // inserted for the generation input above.
     }
 
     // add ring member for asset emission
@@ -296,70 +242,39 @@ namespace currency
       pseudo_outs_blinded_asset_ids.emplace_back(asset_id_pt);
     }
 
-    const zc_asset_surjection_proof& sig = get_type_in_variant_container_by_ref<const zc_asset_surjection_proof>(tx.proofs); // order of proofs and uniqueness of zc_asset_surjection_proof should be check before on prevalidation
+    const zc_asset_surjection_proof& sig = get_type_in_variant_container_by_ref<const zc_asset_surjection_proof>(tx.proofs);
     CHECK_AND_ASSERT_MES(sig.bge_proofs.size() == confidential_outs_count, false, "ASP count: " << sig.bge_proofs.size() << ", confidential_outs_count: " << confidential_outs_count << " => missmatch");
 
-    // construct actual rings and verify each output
-    size_t confidential_out_index = 0;
-    for(size_t j = 0; j < tx.vout.size(); ++j)
+    // Each native output contributes one proof, in output order.
+    for (size_t j = 0; j < confidential_outs_count; ++j)
     {
-      VARIANT_SWITCH_BEGIN(tx.vout[j])
-        VARIANT_CASE_CONST(tx_out_zarcanum, out_zc)
-          crypto::point_t blinded_asset_id = crypto::point_t(out_zc.blinded_asset_id).modify_mul8();
+      const auto& out = boost::get<tx_out_zarcanum>(tx.vout[j]);
+      crypto::point_t blinded_asset_id = crypto::point_t(out.blinded_asset_id).modify_mul8();
 
-          // TODO @#@# remove this redundant conversion to pubkey and back
-          std::vector<crypto::public_key> ring(pseudo_outs_blinded_asset_ids.size());
-          std::vector<const crypto::public_key*> ring_pointers(pseudo_outs_blinded_asset_ids.size());
-          for(size_t i = 0, n = pseudo_outs_blinded_asset_ids.size(); i < n; ++i)
-          {
-            ring[i] = ((crypto::c_scalar_1div8 * (pseudo_outs_blinded_asset_ids[i] - blinded_asset_id)).to_public_key());
-            ring_pointers[i] = &ring[i];
-          }
+      std::vector<crypto::public_key> ring(pseudo_outs_blinded_asset_ids.size());
+      std::vector<const crypto::public_key*> ring_pointers(pseudo_outs_blinded_asset_ids.size());
+      for (size_t i = 0; i < ring.size(); ++i)
+      {
+        ring[i] = (crypto::c_scalar_1div8 * (pseudo_outs_blinded_asset_ids[i] - blinded_asset_id)).to_public_key();
+        ring_pointers[i] = &ring[i];
+      }
 
-          uint8_t err = 0;
-          CHECK_AND_ASSERT_MES(crypto::verify_BGE_proof(tx_id, ring_pointers, sig.bge_proofs[confidential_out_index], &err), false, "verify_BGE_proof failed, err = " << (int)err);
-          ++confidential_out_index;
-
-    //  VARIANT_CASE_CONST(tx_out_confidential_gateway, out_cgw)
-    //    ++confidential_out_index;
-        VARIANT_CASE_OTHER()
-          // nothing
-      VARIANT_SWITCH_END()
+      uint8_t err = 0;
+      CHECK_AND_ASSERT_MES(crypto::verify_BGE_proof(tx_id, ring_pointers, sig.bge_proofs[j], &err), false, "verify_BGE_proof failed, err = " << (int)err);
     }
 
     return true;
     CATCH_ENTRY_L0_RED(LOCATION_SS, false);
   }
   //--------------------------------------------------------------------------------
-  bool generate_asset_surjection_proof(const crypto::hash& context_hash, bool has_non_zc_inputs, tx_generation_context& ogc, transaction& tx_to_add_proof_to)
-  {
-    CHECK_AND_ASSERT_MES(tx_to_add_proof_to.version == CURRENT_TRANSACTION_VERSION, false, "Unsupported transaction version");
-    return generate_asset_surjection_proof_native(context_hash, has_non_zc_inputs, ogc, tx_to_add_proof_to);
-  }
-  //--------------------------------------------------------------------------------
-  bool verify_asset_surjection_proof(const transaction& tx, const crypto::hash& tx_id) noexcept
-  {
-    if (tx.version != CURRENT_TRANSACTION_VERSION) return false;
-    return verify_asset_surjection_proof_native(tx, tx_id);
-  }
-  //--------------------------------------------------------------------------------
   bool generate_zc_outs_range_proof(const crypto::hash& context_hash, const tx_generation_context& outs_gen_context, transaction& tx)
   {
-    size_t outs_count = outs_gen_context.amounts.size();
-    // TODO refactor to simplify
-    size_t confidential_outs_count = 0;
-    for(size_t j = 0; j < tx.vout.size(); ++j)
-    {
-      const auto& out_v = tx.vout[j];
-      VARIANT_SWITCH_BEGIN(out_v)
-        VARIANT_CASE_CONST(tx_out_zarcanum, out_zc)
-          ++confidential_outs_count;
-    //  VARIANT_CASE_CONST(tx_out_confidential_gateway, out_cgw)
-    //    ++confidential_outs_count;
-        VARIANT_CASE_OTHER()
-          // nothing
-      VARIANT_SWITCH_END()
-    }
+    CHECK_AND_ASSERT_MES(tx.version == CURRENT_TRANSACTION_VERSION, false, "Unsupported transaction version");
+    CHECK_AND_ASSERT_MES(count_type_in_variant_container<zc_outs_range_proof>(tx.proofs) == 0, false, "Native range proof already present");
+    const size_t outs_count = outs_gen_context.amounts.size();
+    const size_t confidential_outs_count = tx.vout.size();
+    for (const auto& out : tx.vout)
+      CHECK_AND_ASSERT_MES(boost::get<tx_out_zarcanum>(&out), false, "Non-native output in range proof");
     CHECK_AND_ASSERT_EQ(outs_count, confidential_outs_count);
 
     if (confidential_outs_count == 0)
@@ -401,67 +316,34 @@ namespace currency
   //---------------------------------------------------------------
   bool collect_rangeproofs_data_from_tx(const transaction& tx, const crypto::hash& tx_id, std::vector<zc_outs_range_proofs_with_commitments>& agregated_proofs)
   {
+    CHECK_AND_ASSERT_MES(tx.version == CURRENT_TRANSACTION_VERSION, false, "Unsupported transaction version");
+    const size_t outs_count = tx.vout.size();
+    const size_t proof_count = count_type_in_variant_container<zc_outs_range_proof>(tx.proofs);
+    if (outs_count == 0)
+      return proof_count == 0;
+    CHECK_AND_ASSERT_MES(proof_count == 1, false, "Expected exactly one native range proof");
 
-    size_t confidential_outs_count = 0;
-    for(auto& out_v : tx.vout)
+    std::vector<const crypto::public_key*> amount_commitments, blinded_asset_ids;
+    amount_commitments.reserve(outs_count);
+    blinded_asset_ids.reserve(outs_count);
+    for (const auto& entry : tx.vout)
     {
-      VARIANT_SWITCH_BEGIN(out_v)
-        VARIANT_CASE_CONST(tx_out_zarcanum, out_zc)
-        ++confidential_outs_count;
-      //  VARIANT_CASE_CONST(tx_out_confidential_gateway, out_cgw)
-      //  ++confidential_outs_count;
-      VARIANT_CASE_CONST(tx_out_gateway, out_gw)
-        // nothing
-        VARIANT_CASE_OTHER()
-        LOG_ERROR("unexpected output type: " << out_v.type().name());
-      return false;
-      VARIANT_SWITCH_END()
+      const auto* out = boost::get<tx_out_zarcanum>(&entry);
+      CHECK_AND_ASSERT_MES(out, false, "Non-native output in range proof");
+      amount_commitments.push_back(&out->amount_commitment);
+      blinded_asset_ids.push_back(&out->blinded_asset_id);
     }
 
+    const auto& proof = get_type_in_variant_container_by_ref<const zc_outs_range_proof>(tx.proofs);
+    CHECK_AND_ASSERT_MES(proof.aggregation_proof.amount_commitments_for_rp_aggregation.size() == outs_count,
+      false, "Range proof element count does not match output count");
+    uint8_t err = 0;
+    const bool r = crypto::verify_vector_UG_aggregation_proof(tx_id, amount_commitments, blinded_asset_ids, proof.aggregation_proof, &err);
+    CHECK_AND_ASSERT_MES(r, false, "verify_vector_UG_aggregation_proof failed with err code " << (int)err);
 
-    size_t range_proofs_count = 0;
-    size_t out_index_offset = 0; //Consolidated Transactions have multiple zc_outs_range_proof entries
-    for (const auto& a : tx.proofs)
-    {
-      if (a.type() == typeid(zc_outs_range_proof))
-      {
-        const zc_outs_range_proof& zcrp = boost::get<zc_outs_range_proof>(a);
-
-        // validate aggregation proof, collect commitments from confidential outputs
-        std::vector<const crypto::public_key*> amount_commitment_ptrs_1div8, blinded_asset_id_ptrs_1div8;
-        for(size_t j = out_index_offset; j < tx.vout.size(); ++j)
-        {
-          VARIANT_SWITCH_BEGIN(tx.vout[j])
-            VARIANT_CASE_CONST(tx_out_zarcanum, out_zc) // other types are checked at the beggining
-            amount_commitment_ptrs_1div8.push_back(&out_zc.amount_commitment);
-          blinded_asset_id_ptrs_1div8.push_back(&out_zc.blinded_asset_id);
-          VARIANT_SWITCH_END()
-        }
-        uint8_t err = 0;
-        bool r = crypto::verify_vector_UG_aggregation_proof(tx_id, amount_commitment_ptrs_1div8, blinded_asset_id_ptrs_1div8, zcrp.aggregation_proof, &err);
-        CHECK_AND_ASSERT_MES(r, false, "verify_vector_UG_aggregation_proof failed with err code " << (int)err);
-
-
-        agregated_proofs.emplace_back(zcrp);
-
-        // convert amount commitments for aggregation from public_key to point_t form
-        // TODO: consider refactoring this ugly code
-        for (size_t i = 0; i != zcrp.aggregation_proof.amount_commitments_for_rp_aggregation.size(); i++)
-          agregated_proofs.back().amount_commitments.emplace_back(zcrp.aggregation_proof.amount_commitments_for_rp_aggregation[i]);
-
-        out_index_offset += zcrp.aggregation_proof.amount_commitments_for_rp_aggregation.size();
-        range_proofs_count++;
-      }
-    }
-
-
-    {
-      CHECK_AND_ASSERT_MES((confidential_outs_count == 0) == (range_proofs_count == 0), false, "transaction " << tx_id << " has inconsistent confidential outputs count (" << confidential_outs_count << ") and RPs count (" << range_proofs_count << ")");
-      CHECK_AND_ASSERT_MES(out_index_offset == confidential_outs_count, false, "range proof elements count doesn't match with confidential outputs count: " << out_index_offset << " != " << confidential_outs_count);
-      CHECK_AND_ASSERT_MES(confidential_outs_count == 0 || range_proofs_count == 1 || (get_tx_flags(tx) & TX_FLAG_SIGNATURE_MODE_SEPARATE), false, "transaction " << tx_id 
-        << " has confidential outputs, doesn't have TX_FLAG_SIGNATURE_MODE_SEPARATE, but has range_proofs_count = " << range_proofs_count);
-    }
-
+    agregated_proofs.emplace_back(proof);
+    for (const auto& commitment : proof.aggregation_proof.amount_commitments_for_rp_aggregation)
+      agregated_proofs.back().amount_commitments.emplace_back(commitment);
     return true;
   }
   //---------------------------------------------------------------
@@ -537,7 +419,7 @@ namespace currency
     const blobdata& extra_nonce               /* = blobdata() */,
     size_t max_outs                           /* = CURRENCY_MINER_TX_MAX_OUTS */,
     bool pos                                  /* = false */,
-    const pos_entry& pe                       /* = pos_entry() */,  // only pe.stake_unlock_time and pe.stake_amount are used now, TODO: consider refactoring -- sowle
+    const pos_entry& pe                       /* = pos_entry() */,  // native stake amount; explicit lock time is rejected
     tx_generation_context* ogc_ptr            /* = nullptr */,
     const keypair* tx_one_time_key_to_use     /* = nullptr */, 
     const std::vector<tx_destination_entry>& destinations_ /* = std::vector<tx_destination_entry>() */
@@ -578,22 +460,15 @@ namespace currency
         de.addr.push_back(miner_address);
         de.amount = a;
         de.flags |= tx_destination_entry_flags::tdef_explicit_native_asset_id; // don't use asset id blinding as it's obvious which asset it is
-        if (pe.stake_unlock_time && pe.stake_unlock_time > height + CURRENCY_MINED_MONEY_UNLOCK_WINDOW)
-        {
-          //this means that block is creating after hardfork_1 and unlock_time is needed to set for every destination separately
-          de.unlock_time = height + CURRENCY_MINED_MONEY_UNLOCK_WINDOW;
-        }
         destinations.push_back(de);
       }
     }
 
     if (pos)
     {
-      uint64_t stake_lock_time = 0;
-      if (pe.stake_unlock_time && pe.stake_unlock_time > height + CURRENCY_MINED_MONEY_UNLOCK_WINDOW)
-        stake_lock_time = pe.stake_unlock_time;
+      CHECK_AND_ASSERT_MES(pe.stake_unlock_time == 0, false, "Explicit stake timelocks are not supported");
       uint64_t amount = destinations.empty() ? pe.amount + block_reward : pe.amount;  // combine stake and reward into one output if no destinations were generated above
-      destinations.push_back(tx_destination_entry(amount, stakeholder_address, stake_lock_time));
+      destinations.push_back(tx_destination_entry(amount, stakeholder_address));
       destinations.back().flags |= tx_destination_entry_flags::tdef_explicit_native_asset_id; // don't use asset id blinding as it's obvious which asset it is
     }
 
@@ -1248,35 +1123,6 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
     tgc.asset_id_blinding_mask_x_amount_sum += asset_blinding_mask * de.amount;
     tgc.amount_blinding_masks_sum           += amount_blinding_mask;
     tgc.amount_commitments_sum              += amount_commitment;
-
-    return true;
-  }
-  //---------------------------------------------------------------
-  bool construct_tx_out_gateway(const tx_destination_entry& de, size_t output_index, transaction& tx, std::set<uint16_t>& deriv_cache, tx_generation_context& tgc)
-  {
-    CHECK_AND_ASSERT_MES(tx.version == CURRENT_TRANSACTION_VERSION, false, "unexpected tx version: " << tx.version);
-
-    const gateway_address_id_type& gwa = boost::get<gateway_address_id_type>(de.addr.front());
-
-    crypto::public_key derivation = (crypto::scalar_t(tgc.tx_key.sec) * crypto::point_t(gwa)).modify_mul8().to_public_key(); // d = 8 * r * V_gw
-    crypto::scalar_t h = 0;
-    crypto::derivation_to_scalar((const crypto::key_derivation&)derivation, output_index, h.as_secret_key()); // h = Hs(8 * r * V_gw, i)
-    crypto::scalar_t amount_mask = crypto::hash_helper_t::hs(CRYPTO_HDS_GW_OUT_AMOUNT_MASK, h);
-    crypto::point_t asset_id_pt = crypto::point_t(de.asset_id);
-
-    tx_out_gateway gw_out{};
-    gw_out.gateway_addr = gwa;
-    gw_out.amount       = de.amount;
-    gw_out.asset_id     = (crypto::c_scalar_1div8 * asset_id_pt).to_public_key();
-    gw_out.payment_id   = de.payment_id ^ amount_mask.m_u64[1];
-
-    tx.vout.push_back(std::move(gw_out));
-
-    //tgc.amounts[output_index]               = de.amount;
-    //tgc.asset_ids[output_index]             = asset_id_pt;
-    //tgc.blinded_asset_ids[output_index]     = asset_id_pt;
-
-    // tgc.amount_commitments_sum              += de.amount * crypto::point_t(de.asset_id); -- maybe this? -- sowle
 
     return true;
   }
@@ -2964,70 +2810,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     return true;
   }
   //-----------------------------------------------------------------------------------------------
-  bool check_bare_money_overflow(const transaction& tx)
-  {
-    return check_bare_inputs_overflow(tx) && check_bare_outs_overflow(tx);
-  }
-  //---------------------------------------------------------------
-  bool check_bare_inputs_overflow(const transaction& tx)
-  {
-    uint64_t money = 0;
-    for(const auto& in : tx.vin)
-    {
-      uint64_t this_amount = 0;
-      if (in.type() == typeid(txin_to_key))
-      {
-        CHECKED_GET_SPECIFIC_VARIANT(in, const txin_to_key, tokey_in, false);
-        this_amount = tokey_in.amount;
-      }
-      else if (in.type() == typeid(txin_multisig))
-      {
-        CHECKED_GET_SPECIFIC_VARIANT(in, const txin_multisig, ms_in, false);
-        this_amount = ms_in.amount;
-      }
-      else if (in.type() == typeid(txin_zc_input))
-      {
-        // ignore inputs with hidden amounts
-      }
-      else if (in.type() == typeid(txin_gateway))
-      {
-        CHECKED_GET_SPECIFIC_VARIANT(in, const txin_gateway, gw_in, false);
-        if (gw_in.asset_id == currency::native_coin_asset_id_1div8)
-          this_amount = gw_in.amount;
-      }
-      else
-      {
-        LOG_ERROR("wrong input type: " << in.type().name());
-        return false;
-      }
-      if (money > this_amount + money)
-        return false;
-      money += this_amount;
-    }
-    return true;
-  }
-  //---------------------------------------------------------------
-  bool check_bare_outs_overflow(const transaction& tx)
-  {
-    uint64_t money = 0;
-    for(const auto& o : tx.vout)
-    {
-      uint64_t this_amount = 0;
-      VARIANT_SWITCH_BEGIN(o);
-      VARIANT_CASE_CONST(tx_out_bare, o)
-        this_amount = o.amount;
-      VARIANT_CASE_CONST(tx_out_gateway, out_gw)
-        if (out_gw.asset_id == native_coin_asset_id_1div8)
-          this_amount = out_gw.amount;
-      VARIANT_SWITCH_END();
-      
-      if (money > this_amount + money)
-          return false;
-      money += this_amount;
-    }
-    return true;
-  }
-  //---------------------------------------------------------------
   uint64_t get_outs_money_amount(const transaction& tx, const currency::account_keys& keys /* = currency::null_acc_keys */)
   {
     uint64_t outputs_amount = 0;
@@ -3808,52 +3590,26 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
   //------------------------------------------------------------------
   bool fill_tx_rpc_outputs(tx_rpc_extended_info& tei, const transaction& tx, const transaction_chain_entry* ptce)
   {
-    size_t i = 0;
-    for (auto& out : tx.vout)
+    if (ptce)
     {
-      tei.outs.push_back(tx_out_rpc_entry());
-      tei.outs.back().is_spent = ptce ? ptce->m_spent_flags[i] : false;
-      tei.outs.back().global_index = ptce ? ptce->m_global_output_indexes[i] : 0;
-      VARIANT_SWITCH_BEGIN(out);
-        VARIANT_CASE_CONST(tx_out_bare, out)
-        {
-          tei.outs.back().amount = out.amount;
-
-          VARIANT_SWITCH_BEGIN(out.target);
-          VARIANT_CASE_CONST(txout_to_key, otk)
-            tei.outs.back().pub_keys.push_back(epee::string_tools::pod_to_hex(otk.key));
-            if (otk.mix_attr == CURRENCY_TO_KEY_OUT_FORCED_NO_MIX)
-              tei.outs.back().pub_keys.back() += "(FORCED_NO_MIX)";
-            if (otk.mix_attr >= CURRENCY_TO_KEY_OUT_FORCED_MIX_LOWER_BOUND)
-              tei.outs.back().pub_keys.back() += std::string("(FORCED_MIX_LOWER_BOUND: ") + std::to_string(otk.mix_attr) + ")";
-          VARIANT_CASE_CONST(txout_multisig, otm)
-            for (auto& k : otm.keys)
-            {
-              tei.outs.back().pub_keys.push_back(epee::string_tools::pod_to_hex(k));
-            }
-            tei.outs.back().minimum_sigs = otm.minimum_sigs;
-          VARIANT_SWITCH_END();
-        }
-        VARIANT_CASE_CONST(tx_out_zarcanum, o)
-        {
-          tei.outs.back().pub_keys.push_back(epee::string_tools::pod_to_hex(o.stealth_address));
-          tei.outs.back().pub_keys.push_back(epee::string_tools::pod_to_hex(o.concealing_point));
-          tei.outs.back().pub_keys.push_back(epee::string_tools::pod_to_hex(o.amount_commitment));
-          tei.outs.back().pub_keys.push_back(epee::string_tools::pod_to_hex(o.blinded_asset_id));
-          tei.outs.back().pub_keys.push_back(epee::string_tools::pod_to_hex(o.encrypted_amount));
-        }
-        VARIANT_CASE_CONST(tx_out_gateway, gw_out)
-        {
-          tei.outs.back().gw_addr = get_account_address_as_str(gw_out.gateway_addr);
-          tei.outs.back().amount = gw_out.amount;
-          tei.outs.back().asset_id = crypto::point_t(gw_out.asset_id).modify_mul8().to_string();
-          tei.outs.back().is_spent = true;
-          tei.outs.back().payment_id = gw_out.payment_id;
-          tei.outs.back().pub_keys.push_back(get_account_address_as_str(gw_out.gateway_addr)); // temporary, remove once gw_addr supported -- sowle
-          tei.outs.back().pub_keys.push_back(crypto::point_t(gw_out.asset_id).modify_mul8().to_string()); // reconsider this -- sowle
-        }
-      VARIANT_SWITCH_END();
-      ++i;
+      CHECK_AND_ASSERT_MES(ptce->m_spent_flags.size() == tx.vout.size() &&
+        ptce->m_global_output_indexes.size() == tx.vout.size(), false, "Invalid native output index metadata");
+    }
+    for (size_t i = 0; i < tx.vout.size(); ++i)
+    {
+      const auto* out = boost::get<tx_out_zarcanum>(&tx.vout[i]);
+      CHECK_AND_ASSERT_MES(out, false, "Non-native output in RPC transaction");
+      tx_out_rpc_entry entry{};
+      entry.is_spent = ptce ? ptce->m_spent_flags[i] : false;
+      entry.global_index = ptce ? ptce->m_global_output_indexes[i] : 0;
+      // Preserve the established RPC layout. These are commitments and
+      // encrypted data, never a public cleartext output amount.
+      entry.pub_keys.push_back(epee::string_tools::pod_to_hex(out->stealth_address));
+      entry.pub_keys.push_back(epee::string_tools::pod_to_hex(out->concealing_point));
+      entry.pub_keys.push_back(epee::string_tools::pod_to_hex(out->amount_commitment));
+      entry.pub_keys.push_back(epee::string_tools::pod_to_hex(out->blinded_asset_id));
+      entry.pub_keys.push_back(epee::string_tools::pod_to_hex(out->encrypted_amount));
+      tei.outs.push_back(std::move(entry));
     }
     return true;
   }
@@ -3942,8 +3698,7 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
   {
     if (tx.vin.size() == 2 &&
       tx.vin[0].type() == typeid(txin_gen) &&
-      (tx.vin[1].type() == typeid(txin_to_key) ||
-       tx.vin[1].type() == typeid(txin_zc_input)))
+      tx.vin[1].type() == typeid(txin_zc_input))
       return true;
     return false;
   }
@@ -4015,13 +3770,9 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
   //-----------------------------------------------------------------------
   bool is_coinbase(const transaction& tx)
   {
-    if (!tx.vin.size() || tx.vin.size() > 2)
-      return false;
-
-    if (tx.vin[0].type() != typeid(txin_gen))
-      return false;
-
-    return true;
+    if (tx.vin.size() == 1)
+      return tx.vin.front().type() == typeid(txin_gen);
+    return is_pos_miner_tx(tx);
   }
   //-----------------------------------------------------------------------
   bool is_pos_coinbase(const transaction& tx)

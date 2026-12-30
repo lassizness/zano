@@ -513,20 +513,6 @@ namespace currency
 //     END_BOOST_SERIALIZATION_TOTAL_FIELDS(1)
   };
 
-  // First part of a linear composition proof:
-  //   for txs without a ZC input AND with assets in OUTs: proves that balance point = lin(G, X)
-  // Second part:
-  //   proof of knowing transaction secret key (with respect to G)
-  struct zc_gw_balance_proof
-  {
-    crypto::generic_linear_composition_and_schnorr_sig_s lcss;
-
-    BEGIN_SERIALIZE_OBJECT()
-      FIELD(lcss)
-    END_SERIALIZE()
-  };
-
-
   struct zarcanum_sig : public crypto::zarcanum_proof
   {
     BEGIN_SERIALIZE_OBJECT()
@@ -1050,7 +1036,7 @@ namespace currency
 
   typedef boost::variant<NLSAG_sig, ZC_sig, zarcanum_sig, gateway_sig> signature_v;
 
-  typedef boost::variant<zc_asset_surjection_proof, zc_outs_range_proof, zc_balance_proof, asset_operation_proof, asset_operation_ownership_proof, asset_operation_ownership_proof_eth, gateway_address_ownership_proof, zc_gw_balance_proof> proof_v;
+  typedef boost::variant<zc_asset_surjection_proof, zc_outs_range_proof, zc_balance_proof, asset_operation_proof, asset_operation_ownership_proof, asset_operation_ownership_proof_eth, gateway_address_ownership_proof> proof_v;
 
 
 
