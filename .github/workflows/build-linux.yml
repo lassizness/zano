@@ -230,13 +230,13 @@ jobs:
           # Keep the high-memory Qt WebEngine link serial, as in the legacy
           # Linux release script; the CLI targets can safely use two jobs.
           cmake --build "$BUILD_DIR" --parallel 2 \
-            --target daemon simplewallet connectivity_tool gateway_rpc_proxy
+            --target daemon simplewallet connectivity_tool
           cmake --build "$BUILD_DIR" --parallel 1 --target Zano
 
       - name: Verify ELF outputs and run CLI smoke checks
         run: |
           set -euo pipefail
-          binaries=(Zano zanod simplewallet connectivity_tool gateway_rpc_proxy)
+          binaries=(Zano zanod simplewallet connectivity_tool)
           for binary in "${binaries[@]}"; do
             path="$BUILD_DIR/src/$binary"
             test -x "$path"
@@ -251,7 +251,6 @@ jobs:
           "$BUILD_DIR/src/zanod" --version
           "$BUILD_DIR/src/simplewallet" --version
           "$BUILD_DIR/src/connectivity_tool" --version
-          "$BUILD_DIR/src/gateway_rpc_proxy" --version
 
       - name: Derive package version
         run: |
@@ -297,7 +296,7 @@ jobs:
           mkdir -p "$cli_root/licenses/source-tree"
           echo "STAGE_ROOT=$stage_root" >> "$GITHUB_ENV"
 
-          for binary in zanod simplewallet connectivity_tool gateway_rpc_proxy; do
+          for binary in zanod simplewallet connectivity_tool; do
             install -m 0755 "$BUILD_DIR/src/$binary" "$cli_root/$binary"
           done
 
@@ -323,7 +322,6 @@ jobs:
             zanod                 full-node daemon
             simplewallet          CLI wallet and wallet RPC mode
             connectivity_tool     connectivity diagnostics
-            gateway_rpc_proxy     gateway RPC proxy
 
           Boost, OpenSSL, libgcc, and libstdc++ are linked statically. glibc and
           core Linux libraries remain system dependencies. License texts are
@@ -385,7 +383,7 @@ jobs:
             "$appdir/usr/share/icons/hicolor/256x256/apps" \
             "$appdir/usr/share/doc/zano"
 
-          for binary in Zano zanod simplewallet connectivity_tool gateway_rpc_proxy; do
+          for binary in Zano zanod simplewallet connectivity_tool; do
             install -m 0755 "$BUILD_DIR/src/$binary" "$appdir/usr/bin/$binary"
           done
           rsync -a \
@@ -487,7 +485,7 @@ jobs:
           Runtime baseline: ${{ matrix.baseline }}
 
           The AppImage contains the Zano Qt 6/WebEngine desktop wallet plus
-          zanod, simplewallet, connectivity_tool, and gateway_rpc_proxy.
+          zanod, simplewallet, and connectivity_tool.
           Select a CLI program with --exec=<name>; pass its arguments with
           --exec-args='<arguments>'. License texts are under usr/share/doc/zano/.
           EOF
@@ -527,7 +525,6 @@ jobs:
             --executable "$appdir/usr/bin/zanod" \
             --executable "$appdir/usr/bin/simplewallet" \
             --executable "$appdir/usr/bin/connectivity_tool" \
-            --executable "$appdir/usr/bin/gateway_rpc_proxy" \
             --desktop-file "$appdir/usr/share/applications/Zano.desktop" \
             --icon-file "$appdir/usr/share/icons/hicolor/256x256/apps/Zano.png" \
             --custom-apprun utils/Zano_appimage_wrapper.sh \
@@ -588,7 +585,7 @@ jobs:
               fi
             done
           done
-          for binary in Zano zanod simplewallet connectivity_tool gateway_rpc_proxy; do
+          for binary in Zano zanod simplewallet connectivity_tool; do
             if ldd "$appdir/usr/bin/$binary" | grep -F 'not found'; then
               echo "::error::Deployed $binary has unresolved shared-library dependencies"
               exit 1

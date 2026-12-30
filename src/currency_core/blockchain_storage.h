@@ -31,7 +31,7 @@
 #include "common/db_abstract_accessor.h"
 #include "currency_protocol/currency_protocol_defs.h"
 #include "rpc/core_rpc_server_commands_defs.h"
-#include "rpc/core_rpc_server_commands_defs_wallet_ext.h"
+#include "wallet/wallet_public_structs_defs.h"
 #include "difficulty.h"
 #include "common/difficulty_boost_serialization.h"
 #include "currency_core/currency_format_utils.h"
@@ -364,7 +364,6 @@ namespace currency
     bool validate_instance(const std::string& path);
     bool is_tx_expired(const transaction& tx) const;
     std::shared_ptr<const transaction_chain_entry> find_key_image_and_related_tx(const crypto::key_image& ki, crypto::hash& id_result) const;
-    std::shared_ptr<const gateway_address_data> get_gateway_address_info(const gateway_address_id_type& address_id) const;
 
     // returns true as soon as the hardfork is active for the NEXT upcoming block (not for the top block in the blockchain storage)
 
@@ -498,7 +497,6 @@ namespace currency
     bool get_est_height_from_date(uint64_t date, uint64_t& res_h)const;
 
     bool get_pos_votes(uint64_t start_h, uint64_t end_h, vote_results& r);
-    bool gateway_get_address_history(const currency::gateway_address_id_type& addr_id, const COMMAND_RPC_GATEWAY_GET_ADDRESS_HISTORY::request& req, COMMAND_RPC_GATEWAY_GET_ADDRESS_HISTORY::response& res);
 
     //debug functions
     bool validate_blockchain_prev_links(size_t last_n_blocks_to_check = 10) const;
@@ -548,8 +546,6 @@ namespace currency
     typedef tools::db::cached_key_value_accessor<crypto::public_key, std::list<asset_descriptor_operation>, true, false> assets_container; // TODO @#@# consider storing tx_id as well for reference -- sowle 
 
     // Gateway addresses
-    typedef tools::db::cached_key_value_accessor<gateway_address_id_type, gateway_address_data, true, false> gateway_addresses_container;
-    typedef tools::db::chunked_key_to_array_accessor<gateway_address_id_type, crypto::hash, false, 100> gateway_address_transactions_container;
 
 
     //-----------------------------------------
@@ -595,8 +591,6 @@ namespace currency
     per_block_gindex_increments_container m_db_per_block_gindex_incs;
     
     assets_container m_db_assets;
-    gateway_addresses_container m_db_gateway_addresses;
-    gateway_address_transactions_container m_db_gateway_transactions;
 
 
 
@@ -721,12 +715,7 @@ namespace currency
 
     bool pop_asset_info(const asset_descriptor_operation& ado, const uint64_t height);
     bool put_asset_info(const transaction& tx, const crypto::hash& tx_id, const asset_descriptor_operation& ado, const uint64_t height);
-    bool put_gw_address_operation(const transaction& tx, const crypto::hash& tx_id, const gateway_address_descriptor_operation& ado, const uint64_t height);
-    bool pop_gw_address_operation(const gateway_address_descriptor_operation& ado, const uint64_t height, const crypto::hash& tx_id);
 
-    bool put_gw_address_operation_register(const transaction& tx, const crypto::hash& tx_id, const gateway_address_descriptor_operation_register& gao, const uint64_t height);
-    bool put_gw_address_operation_update(const transaction& tx, const crypto::hash& tx_id, const gateway_address_descriptor_operation_update& gao, const uint64_t height);
-    bool validate_gw_address_ownership(const transaction& tx, const crypto::hash& tx_id, const gateway_address_descriptor_operation_update& gao, const gateway_address_data& gad, const uint64_t height);
 
     void fill_addr_to_alias_dict();
     //bool resync_spent_tx_flags();
@@ -736,7 +725,6 @@ namespace currency
     template<class visitor_t>
     bool enum_blockchain(visitor_t& v, const alt_chain_type& alt_chain = alt_chain_type(), uint64_t split_height = 0) const;
 
-    bool change_gateway_balance(const crypto::hash& tx_id, const gateway_address_id_type& gw_addr, const crypto::public_key& asset_id, const uint64_t amount, bool increase);
 
     void push_block_to_per_block_increments(uint64_t height_, std::unordered_map<uint64_t, uint32_t>& gindices);
     void pop_block_from_per_block_increments(uint64_t height_);

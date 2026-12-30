@@ -310,7 +310,7 @@ jobs:
 
           # Only the test targets and the libraries they need were requested;
           # make sure no application binary slipped into the build.
-          for unwanted in zanod simplewallet connectivity_tool gateway_rpc_proxy Zano; do
+          for unwanted in zanod simplewallet connectivity_tool Zano; do
             if [[ -e "$BUILD_DIR/src/$unwanted" ]]; then
               echo "::error::$unwanted was built although only the test targets were requested"
               exit 1

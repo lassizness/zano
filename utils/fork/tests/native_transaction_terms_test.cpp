@@ -9,12 +9,9 @@ using namespace currency::native_transaction_terms;
 
 static_assert(type_terms_traits<tx_out_zarcanum>::permitted == many);
 static_assert(type_terms_traits<tx_out_bare>::permitted == no);
-static_assert(type_terms_traits<tx_out_gateway>::permitted == no);
-static_assert(type_terms_traits<txin_gateway>::permitted == no);
 static_assert(type_terms_traits<txin_to_key>::permitted == no);
 static_assert(type_terms_traits<txin_multisig>::permitted == no);
 static_assert(type_terms_traits<NLSAG_sig>::permitted == no);
-static_assert(type_terms_traits<gateway_address_descriptor_operation>::permitted == no);
 static_assert(type_terms_traits<zc_balance_proof>::permitted == one);
 static_assert(type_terms_traits<zc_outs_range_proof>::permitted == one);
 static_assert(type_terms_traits<zc_asset_surjection_proof>::permitted == one);
@@ -187,7 +184,7 @@ bool check_native_proof_fixture(native_proof_mode mode)
       verify_asset_surjection_proof(unsupported, context_hash))
     return false;
   unsupported = tx;
-  unsupported.vout.emplace_back(tx_out_gateway{});
+  unsupported.vout.emplace_back(tx_out_bare{});
   std::vector<zc_outs_range_proofs_with_commitments> range_proofs;
   if (check_tx_balance(unsupported, context_hash, reward) ||
       verify_asset_surjection_proof(unsupported, context_hash) ||
@@ -298,9 +295,15 @@ int main()
   bare_output.vout.emplace_back(tx_out_bare{});
   if (validate_native_transaction_types(bare_output)) return 4;
 
-  transaction gateway = tx;
-  gateway.vin.emplace_back(txin_gateway{});
-  if (validate_native_transaction_types(gateway)) return 5;
+  // Old gateway address prefixes must not be accepted as spend destinations.
+  const auto gateway_key = crypto::c_point_G.to_public_key();
+  const std::string gateway_address = get_account_address_as_str(gateway_key);
+  const std::string gateway_integrated_address = get_account_address_as_str(gateway_key, payment_id_t(8, 'a'));
+  address_v parsed_address{};
+  payment_id_t payment_id{};
+  if (gateway_address.empty() || gateway_integrated_address.empty() ||
+      get_account_address_and_payment_id_from_str(parsed_address, payment_id, gateway_address) ||
+      get_account_address_and_payment_id_from_str(parsed_address, payment_id, gateway_integrated_address)) return 5;
 
   transaction duplicate_proof = tx;
   duplicate_proof.proofs.emplace_back(zc_balance_proof{});

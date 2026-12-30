@@ -67,8 +67,6 @@ using namespace currency;
 #define BLOCKCHAIN_STORAGE_CONTAINER_TX_FEE_MEDIAN           "median_fee2"
 #define BLOCKCHAIN_STORAGE_CONTAINER_GINDEX_INCS             "gindex_increments"
 #define BLOCKCHAIN_STORAGE_CONTAINER_ASSETS                  "assets"
-#define BLOCKCHAIN_STORAGE_CONTAINER_GATEWAY_ADDRESSES       "gateway_addresses"
-#define BLOCKCHAIN_STORAGE_CONTAINER_GATEWAY_TRANSACTIONS    "gateway_transactions"
 
 #define BLOCKCHAIN_STORAGE_OPTIONS_ID_CURRENT_BLOCK_CUMUL_SZ_LIMIT          0
 #define BLOCKCHAIN_STORAGE_OPTIONS_ID_CURRENT_PRUNED_RS_HEIGHT              1
@@ -99,8 +97,6 @@ blockchain_storage::blockchain_storage(tx_memory_pool& tx_pool) :m_db(nullptr, m
                                                                  m_db_assets(m_db),
                                                                  m_db_addr_to_alias(m_db),
                                                                  m_db_addr_to_default_alias(m_db),
-                                                                 m_db_gateway_addresses(m_db),
-                                                                 m_db_gateway_transactions(m_db), 
                                                                  m_read_lock(m_rw_lock),
                                                                  m_db_current_block_cumul_sz_limit(BLOCKCHAIN_STORAGE_OPTIONS_ID_CURRENT_BLOCK_CUMUL_SZ_LIMIT, m_db_solo_options),
                                                                  m_db_current_pruned_rs_height(BLOCKCHAIN_STORAGE_OPTIONS_ID_CURRENT_PRUNED_RS_HEIGHT, m_db_solo_options),
@@ -230,8 +226,6 @@ void blockchain_storage::set_db_l2_cache_size(uint64_t ceched_elements) const
   m_db_solo_options.set_cache_size(ceched_elements);
   m_db_aliases.set_cache_size(ceched_elements);
   m_db_assets.set_cache_size(ceched_elements);
-  m_db_gateway_addresses.set_cache_size(ceched_elements);
-  m_db_gateway_transactions.set_cache_size(ceched_elements);
   m_db_addr_to_alias.set_cache_size(ceched_elements);
   m_db_addr_to_default_alias.set_cache_size(ceched_elements);
 }
@@ -249,8 +243,6 @@ std::string blockchain_storage::get_db_l2_cache_state_str() const
   PRINT_CACHE_STATE(m_db_solo_options);
   PRINT_CACHE_STATE(m_db_aliases);
   PRINT_CACHE_STATE(m_db_assets);
-  PRINT_CACHE_STATE(m_db_gateway_addresses);
-  PRINT_CACHE_STATE(m_db_gateway_transactions);
   PRINT_CACHE_STATE(m_db_addr_to_alias);
   PRINT_CACHE_STATE(m_db_addr_to_default_alias);
   return ss.str();
@@ -366,10 +358,6 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
     res = m_db_addr_to_alias.init(BLOCKCHAIN_STORAGE_CONTAINER_ADDR_TO_ALIAS);
     CHECK_AND_ASSERT_MES(res, false, "Unable to init db container");
     res = m_db_per_block_gindex_incs.init(BLOCKCHAIN_STORAGE_CONTAINER_GINDEX_INCS);
-    CHECK_AND_ASSERT_MES(res, false, "Unable to init db container");
-    res = m_db_gateway_addresses.init(BLOCKCHAIN_STORAGE_CONTAINER_GATEWAY_ADDRESSES);
-    CHECK_AND_ASSERT_MES(res, false, "Unable to init db container");
-    res = m_db_gateway_transactions.init(BLOCKCHAIN_STORAGE_CONTAINER_GATEWAY_TRANSACTIONS);
     CHECK_AND_ASSERT_MES(res, false, "Unable to init db container");
     res = m_db_addr_to_default_alias.init(BLOCKCHAIN_STORAGE_CONTAINER_ADDR_TO_DEFAULT_ALIAS);
     CHECK_AND_ASSERT_MES(res, false, "Unable to init db container");
@@ -504,8 +492,6 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
       m_db_addr_to_alias.deinit();
       m_db_addr_to_default_alias.deinit();
       m_db_per_block_gindex_incs.deinit();
-      m_db_gateway_addresses.deinit();
-      m_db_gateway_transactions.deinit();
       m_db.close();
       size_t files_removed = boost::filesystem::remove_all(epee::string_encoding::utf8_to_wstring(db_folder_path));
       LOG_PRINT_L1(files_removed << " files at " << db_folder_path << " removed");
@@ -822,8 +808,6 @@ bool blockchain_storage::clear()
     m_db_per_block_gindex_incs.clear();
     m_pos_targetdata_cache.clear();
     m_pow_targetdata_cache.clear();
-    m_db_gateway_addresses.clear();
-    m_db_gateway_transactions.clear();
     db_tx_ptr->commit_transaction();
   }
   
@@ -1722,8 +1706,6 @@ void blockchain_storage::reset_db_cache() const
   m_db_multisig_outs.clear_cache();
   m_db_aliases.clear_cache();
   m_db_assets.clear_cache();
-  m_db_gateway_addresses.clear_cache();
-  m_db_gateway_transactions.clear_cache();
   m_db_addr_to_alias.clear_cache();
   m_db_addr_to_default_alias.clear_cache();
 }
@@ -3449,8 +3431,6 @@ void blockchain_storage::print_db_cache_perfeormance_data() const
     DB_CONTAINER_PERF_DATA_ENTRY(m_db_solo_options) << ENDL
     DB_CONTAINER_PERF_DATA_ENTRY(m_db_aliases) << ENDL
     DB_CONTAINER_PERF_DATA_ENTRY(m_db_assets) << ENDL
-    DB_CONTAINER_PERF_DATA_ENTRY(m_db_gateway_addresses) << ENDL
-    DB_CONTAINER_PERF_DATA_ENTRY(m_db_gateway_transactions) << ENDL
     DB_CONTAINER_PERF_DATA_ENTRY(m_db_addr_to_alias) << ENDL
     DB_CONTAINER_PERF_DATA_ENTRY(m_db_addr_to_default_alias) << ENDL
     //DB_CONTAINER_PERF_DATA_ENTRY(m_db_per_block_gindex_incs) << ENDL
@@ -3974,12 +3954,6 @@ bool blockchain_storage::unprocess_blockchain_tx_extra(const transaction& tx, co
     CHECK_AND_ASSERT_MES(r, false, "failed to pop_alias_info");
   }
 
-  if (ei.m_opt_gateway_address_operation)
-  {
-    CHECK_AND_ASSERT_MES(ei.m_opt_gateway_address_operation.has_value(), false, "m_opt_gateway_address_operation has no value");
-    r = pop_gw_address_operation(ei.m_opt_gateway_address_operation.value(), height, tx_id);
-    CHECK_AND_ASSERT_MES(r, false, "pop_gw_address_operation failed, op: " << ei.m_opt_gateway_address_operation.value().operation.type().name());
-  }
 
   return true;
 }
@@ -4814,126 +4788,10 @@ bool blockchain_storage::process_blockchain_tx_extra(const transaction& tx, cons
     CHECK_AND_ASSERT_MES(r, false, "failed to put_asset_info");
   }
 
-  if (ei.m_opt_gateway_address_operation)
-  {
-    CHECK_AND_ASSERT_MES(ei.m_opt_gateway_address_operation.has_value(), false, "m_opt_gateway_address_operation has no value");
-    r = put_gw_address_operation(tx, tx_id, ei.m_opt_gateway_address_operation.value(), height);
-    CHECK_AND_ASSERT_MES(r, false, "put_gw_address_operation failed, op: " << ei.m_opt_gateway_address_operation.value().operation.type().name());
-  } 
 
   return true;
 }
 //------------------------------------------------------------------
-bool blockchain_storage::put_gw_address_operation_register(const transaction& tx, const crypto::hash& tx_id, const gateway_address_descriptor_operation_register& gao, const uint64_t height)
-{
-  CHECK_AND_ASSERT_MES(crypto::point_t(gao.view_pub_key).is_in_main_subgroup(), false, "gateway_address_descriptor_operation_register: view pub key isn't in main subgroup");
-  
-  auto add_entry_ptr = m_db_gateway_addresses.find(gao.view_pub_key);
-  CHECK_AND_ASSERT_MES(!add_entry_ptr, false, "gateway_address_descriptor_operation_register for tx " << tx_id << " trying to register address " << gao.view_pub_key << " which is already registered");
-
-
-  uint64_t fee = get_tx_fee(tx);
-  CHECK_AND_ASSERT_MES(fee >= CURRENCY_GATEWAY_ADDRESS_REGISTRATION_FEE, false, "gateway_address_descriptor_operation_register for tx " << tx_id << " has insufficient fee: " << print_money_brief(fee) << ", required: " << print_money_brief(CURRENCY_GATEWAY_ADDRESS_REGISTRATION_FEE));
-
-  gateway_address_data gad{};
-  gad.info_history.push_back(gao.descriptor);
-  m_db_gateway_addresses.set(gao.view_pub_key, gad);
-
-  return true;
-}
-//------------------------------------------------------------------
-bool blockchain_storage::put_gw_address_operation_update(const transaction& tx, const crypto::hash& tx_id, const gateway_address_descriptor_operation_update& gao, const uint64_t height)
-{
-  auto upd_entry_ptr = m_db_gateway_addresses.find(gao.address_id);
-  CHECK_AND_ASSERT_MES(upd_entry_ptr, false, "gateway_address_descriptor_operation_update for tx " << tx_id << " trying to update address " << gao.address_id << " which is not exist");
-  bool r = validate_gw_address_ownership(tx, tx_id, gao, *upd_entry_ptr, height);
-  CHECK_AND_ASSERT_MES(r, false, "Ownership validation failed for gateway address " << gao.address_id << " in tx " << tx_id);
-  
-  gateway_address_data local_gad = *upd_entry_ptr;
-  local_gad.info_history.push_back(gao.descriptor);
-  m_db_gateway_addresses.set(gao.address_id, local_gad);
-
-  return true;
-}
-//------------------------------------------------------------------
-bool blockchain_storage::validate_gw_address_ownership(const transaction& tx, const crypto::hash& tx_id, const gateway_address_descriptor_operation_update& gao, const gateway_address_data& gad, const uint64_t height)
-{
-  gateway_address_ownership_proof gaoop{};
-  bool r = get_type_in_variant_container(tx.proofs, gaoop);
-  CHECK_AND_ASSERT_MES(r, false, "Ownership validation failed: gateway_address_ownership_proof is missing for gw address " << gao.address_id << " in tx " << tx_id);
-  CHECK_AND_ASSERT_MES(gad.info_history.size(), false, "Ownership validation failed: gateway_address_info_history is empty for gw address " << gao.address_id << " in tx " << tx_id);
-
-  const gateway_address_descriptor_base address_desciptor = gad.info_history.back();
-  const crypto::hash hash_to_verify_ownership = crypto::hash_helper_t::h(CRYPTO_HDS_GW_CHANGE_OWNER_SIGNATURE, tx_id);
-
-  VARIANT_SWITCH_BEGIN(address_desciptor.owner_key)
-  VARIANT_CASE_CONST(crypto::public_key, o)
-  {
-    CHECK_AND_ASSERT_MES(gaoop.sign.type() == typeid(crypto::generic_schnorr_sig_s), false, "Ownership validation failed: invalid signature type for gw address " << gao.address_id << ", expected: generic_schnorr_sig_s, tx: " << tx_id);
-    r = crypto::verify_schnorr_sig(hash_to_verify_ownership, o, boost::get<crypto::generic_schnorr_sig_s>(gaoop.sign));
-  }
-  VARIANT_CASE_CONST(crypto::eth_public_key, u)
-  {
-    CHECK_AND_ASSERT_MES(gaoop.sign.type() == typeid(crypto::eth_signature), false, "Ownership validation failed: invalid signature type for gw address " << gao.address_id << ", expected: eth_signature, tx: " << tx_id);
-    r = crypto::verify_eth_signature(hash_to_verify_ownership, u, boost::get<crypto::eth_signature>(gaoop.sign));
-  }
-  VARIANT_CASE_CONST(crypto::eddsa_public_key, u)
-  {
-    CHECK_AND_ASSERT_MES(gaoop.sign.type() == typeid(crypto::eddsa_signature), false, "Ownership validation failed: invalid signature type for gw address " << gao.address_id << ", expected: eddsa_signature, tx: " << tx_id);
-    r = crypto::verify_eddsa_signature(hash_to_verify_ownership, u, boost::get<crypto::eddsa_signature>(gaoop.sign));
-  }
-  VARIANT_SWITCH_END();
-
-  CHECK_AND_ASSERT_MES(r, false, "Ownership validation failed: signature verification failed for gw address " << gao.address_id << " in tx " << tx_id << ", owner key type: " << address_desciptor.owner_key.type().name());
-  return r;
-}
-//------------------------------------------------------------------
-bool blockchain_storage::put_gw_address_operation(const transaction& tx, const crypto::hash& tx_id, const gateway_address_descriptor_operation& gao, const uint64_t height)
-{
-  VARIANT_SWITCH_BEGIN(gao.operation);
-    VARIANT_CASE_CONST(gateway_address_descriptor_operation_register, o)
-    {
-      return put_gw_address_operation_register(tx, tx_id, o, height);
-    }
-    VARIANT_CASE_CONST(gateway_address_descriptor_operation_update, u)
-    {
-      return put_gw_address_operation_update(tx, tx_id, u, height);
-    }
-  VARIANT_SWITCH_END();
-  return false;
-}
-//------------------------------------------------------------------
-bool blockchain_storage::pop_gw_address_operation(const gateway_address_descriptor_operation& gao, const uint64_t height, const crypto::hash& tx_id)
-{
-  gateway_address_id_type address_id = null_pkey;
-  VARIANT_SWITCH_BEGIN(gao.operation);
-    VARIANT_CASE_CONST(gateway_address_descriptor_operation_register, o)
-    {
-      address_id = o.view_pub_key;
-    }
-    VARIANT_CASE_CONST(gateway_address_descriptor_operation_update, u)
-    {
-      address_id = u.address_id;
-    }
-  VARIANT_SWITCH_END();
-
-
-
-  auto upd_entry_ptr = m_db_gateway_addresses.find(address_id);
-  CHECK_AND_ASSERT_MES(upd_entry_ptr, false, "Internal error: pop_gw_address_operation for tx " << tx_id << " trying to pop address " << address_id << " which is not exist");
-
-  gateway_address_data local_gad = *upd_entry_ptr;
-
-  CHECK_AND_ASSERT_MES(local_gad.info_history.size(), false, "Internal error: pop_gw_address_operation for tx " << tx_id << " trying to pop address " << address_id << " which has zero info_history.size()");
-
-  local_gad.info_history.pop_back();
-  if(local_gad.info_history.size())
-    m_db_gateway_addresses.set(address_id, local_gad);
-  else
-    m_db_gateway_addresses.erase(address_id);
-
-  return true;
-}
 //------------------------------------------------------------------
 bool blockchain_storage::get_outs_index_stat(outs_index_stat& outs_stat) const
 {
@@ -5041,95 +4899,6 @@ bool blockchain_storage::validate_tx_service_attachmens_in_services(const tx_ser
   return m_services_mgr.validate_entry(a, i, tx);
 }
 //------------------------------------------------------------------
-bool blockchain_storage::change_gateway_balance(const crypto::hash& tx_id, const gateway_address_id_type& gw_addr, const crypto::public_key& asset_id, const uint64_t amount, bool increase)
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-
-  std::string gw_addr_str = get_account_address_as_str(gw_addr);
-
-  auto gw_addr_entry_ptr = m_db_gateway_addresses[gw_addr];
-  CHECK_AND_ASSERT_MES(gw_addr_entry_ptr, false, "gw balance: couldn't find gateway address " << gw_addr_str << ", tx: " << tx_id);
-
-  gateway_addresses_container::t_value_type gw_addr_entry = *gw_addr_entry_ptr;
-
-  auto& balance_entry = gw_addr_entry.balances[asset_id];
-  uint64_t balance_before = balance_entry.amount;
-
-  if (increase)
-  {
-    CHECK_AND_ASSERT_MES(balance_entry.amount <= std::numeric_limits<uint64_t>::max() - amount, false, "Uint64 overflow, gateway address " << gw_addr_str << ", tx: " << tx_id << ", asset_id: " << asset_id << ", balance: " << balance_entry.amount << ", amount: " << amount);
-    balance_entry.amount += amount;
-  }
-  else
-  {
-    // decrease
-    CHECK_AND_ASSERT_MES(balance_entry.amount >= amount, false, "Balance underflow, gateway address " << gw_addr_str << ", tx: " << tx_id << ", asset_id: " << asset_id << ", balance: " << balance_entry.amount << ", amount: " << amount);
-    balance_entry.amount -= amount;
-  }
-
-  // update db (but only if there's smth to change)
-  if (balance_before != balance_entry.amount)
-  {
-    m_db_gateway_addresses.set(gw_addr, gw_addr_entry);
-
-    // for debugging
-    LOG_PRINT_L0("gateway address " << gw_addr_str << ", balance changed: " << balance_before << " -> " << balance_entry.amount << " (" << (increase ? "+" : "-") << amount << "), asset_id: " << asset_id);
-  }
-
-  return true;
-}
-
-//------------------------------------------------------------------
-bool blockchain_storage::gateway_get_address_history(const currency::gateway_address_id_type& addr_id, const COMMAND_RPC_GATEWAY_GET_ADDRESS_HISTORY::request& req, COMMAND_RPC_GATEWAY_GET_ADDRESS_HISTORY::response& res)
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-
-  res.total_transactions = m_db_gateway_transactions.get_item_size(addr_id);
-  if (req.offset >= res.total_transactions)
-  {
-    res.status = API_RETURN_CODE_BAD_ARG;
-    return true;
-  }
-  //adjust count if needed
-  size_t count = req.count;
-  if (req.offset + count > res.total_transactions)
-  {
-    count = res.total_transactions - req.offset;
-  }
-
-
-  std::vector<crypto::hash> tx_ids;
-  m_db_gateway_transactions.get_subitems(addr_id, req.offset, count, tx_ids);
-  // the view secret key is OPTIONAL, if provided, decrypt server-side, if omitted, the  daemon does NOT decrypt
-  const bool has_key = req.gateway_view_secret_key.has_value() && !(*req.gateway_view_secret_key == currency::null_skey);
-
-  for (const auto& tx_id : tx_ids)
-  {
-    tools::wallet_public::wallet_transfer_info wti = {};
-    auto tx_ptr = m_db_transactions.get(tx_id);
-    CHECK_AND_ASSERT_MES(tx_ptr, false, "gateway_get_address_history: internal error, tx id " << tx_id << " not found in m_db_transactions");
-
-    if (has_key)
-    {
-      bool r = gateway_prepare_wti(addr_id, tx_id, *req.gateway_view_secret_key, wti, *tx_ptr);
-    if (r)
-      res.transactions.push_back(wti);
-    }
-    else
-    {
-      bool decrypt_as_income = false;
-      bool found = false;
-      bool r = gateway_prepare_wti_public(addr_id, tx_id, wti, *tx_ptr, decrypt_as_income, found);
-      if (r)
-      {
-        res.raw_txs.push_back(epee::string_tools::buff_to_hex_nodelimer(t_serializable_object_to_blob(wti.tx)));
-        res.transactions.push_back(wti);
-      }
-    }
-  }
-
-  return true;
-}
 
 bool blockchain_storage::add_transaction_from_block(const transaction& tx, const crypto::hash& tx_id, const crypto::hash& bl_id, uint64_t bl_height, uint64_t timestamp)
 {

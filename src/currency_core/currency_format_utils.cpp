@@ -798,7 +798,6 @@ namespace currency
     mutable bool was_userdata = false;
     mutable bool was_alias = false;
     mutable bool was_asset = false;
-    mutable bool was_gateway = false;
 
 
     tx_extra_info& rei;
@@ -832,12 +831,6 @@ namespace currency
     {
       ENSURE_ONETIME(was_asset, "asset");
       rei.m_asset_operation = ado;
-      return true;
-    }
-    bool operator()(const gateway_address_descriptor_operation& gao) const
-    {
-      ENSURE_ONETIME(was_gateway, "gateway");
-      rei.m_opt_gateway_address_operation = gao;
       return true;
     }
     bool operator()(const extra_user_data& ud) const
@@ -2913,20 +2906,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     return true;
   }
   //---------------------------------------------------------------
-  bool decode_output_data(const tx_out_gateway& gwo, const crypto::key_derivation& derivation, const size_t output_index, uint64_t& decoded_payment_id, crypto::scalar_t* derived_h_ptr /* = nullptr */)
-  {
-    crypto::scalar_t local_h{};
-    if (derived_h_ptr == nullptr)
-      derived_h_ptr = &local_h;
-    crypto::scalar_t& h = *derived_h_ptr;
-
-    crypto::derivation_to_scalar(derivation, output_index, h.as_secret_key()); // h = Hs(8 * r * V_gw, i)
-
-    crypto::scalar_t amount_mask = crypto::hash_helper_t::hs(CRYPTO_HDS_GW_OUT_AMOUNT_MASK, h);
-    decoded_payment_id = gwo.payment_id != 0 ? gwo.payment_id ^ amount_mask.m_u64[1] : 0;
-
-    return true;
-  }
   //---------------------------------------------------------------
   bool decode_output_amount_and_asset_id(const tx_out_zarcanum& zo, const crypto::key_derivation& derivation, const size_t output_index, uint64_t& decoded_amount, crypto::public_key& decoded_asset_id,
     crypto::scalar_t& amount_blinding_mask, crypto::scalar_t& asset_id_blinding_mask, crypto::scalar_t* derived_h_ptr /* = nullptr */)
@@ -3867,18 +3846,8 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     }
     if (prefix == CURRENCY_PUBLIC_GATEWAY_BASE58_PREFIX || prefix == CURRENCY_PUBLIC_INTEG_GATEWAY_BASE58_PREFIX)
     {
-      gateway_address_serialized_to_str gwserialized = AUTO_VAL_INIT(gwserialized);
-      if (!::serialization::parse_binary(blob, gwserialized))
-      {
-        LOG_PRINT_L1("Gateway address cannot be parsed from \"" << str << "\"");
-        return false;
-      }
-      if (gwserialized.o_payment_id)
-      {
-        epee::string_tools::append_pod_to_strbuff(*gwserialized.o_payment_id, payment_id);
-      }
-      v_addr = gwserialized.gateway_addr;
-      return true;
+      LOG_PRINT_L1("Gateway addresses are not supported by the native protocol");
+      return false;
     }
     
     v_addr = account_public_address();
@@ -4008,14 +3977,8 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
   //-----------------------------------------------------------------------
   bool generate_key_derivation(const address_v& addr_v, const crypto::secret_key& tx_secret_key, crypto::key_derivation& derivation)
   {
-    VARIANT_SWITCH_BEGIN(addr_v)
-      VARIANT_CASE_CONST(account_public_address, normal_address)
-        return crypto::generate_key_derivation(normal_address.view_public_key, tx_secret_key, derivation);
-      VARIANT_CASE_CONST(gateway_address_id_type, gw_address)
-        return crypto::generate_key_derivation(gw_address, tx_secret_key, derivation);
-      VARIANT_CASE_OTHER()
-        return false;
-    VARIANT_SWITCH_END()
+    const auto* address = boost::get<account_public_address>(&addr_v);
+    return address && crypto::generate_key_derivation(address->view_public_key, tx_secret_key, derivation);
   }
   //--------------------------------------------------------------------------------
   crypto::hash prepare_prefix_hash_for_sign(const transaction& tx, uint64_t in_index, const crypto::hash& tx_id)
@@ -4159,34 +4122,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     }
   }
   //------------------------------------------------------------------
-#define GATEWAY_ADDRESS_META_INFO_MAX_SIZE  4000
-
-  STATIC_CHECK_TYPE_TOTAL_FIELDS(gateway_address_descriptor_base, 4, "this is the reminder: check validate_gateway_descriptor_base_limits() for missing fields");
-  
-  bool validate_gateway_descriptor_base_limits(const gateway_address_descriptor_base& gadb)
-  {
-    CHECK_AND_ASSERT_MES(gadb.meta_info.size() <= GATEWAY_ADDRESS_META_INFO_MAX_SIZE, false, "gw meta_info is too long: " << gadb.meta_info.size());
-
-    CHECK_AND_ASSERT_MES(gadb.etc.empty(), false, "gw etc isn't empty");
-
-    return true;
-  }
-  //------------------------------------------------------------------
-  bool validate_gateway_descriptor_operation_limits(const gateway_address_descriptor_operation& gado)
-  {
-    VARIANT_SWITCH_BEGIN(gado.operation)
-      VARIANT_CASE_CONST(gateway_address_descriptor_operation_register, gado_reg)
-        if (!validate_gateway_descriptor_base_limits(gado_reg.descriptor))
-          return false;
-      VARIANT_CASE_CONST(gateway_address_descriptor_operation_update, gado_upd)
-        if (!validate_gateway_descriptor_base_limits(gado_upd.descriptor))
-          return false;
-      VARIANT_CASE_OTHER()
-        LOG_ERROR("unsupported gw operation: " << gado.operation.type().name());
-        return false;
-    VARIANT_SWITCH_END()
-    return true;
-  }
   //------------------------------------------------------------------
   std::string dump_ring_sig_data(const crypto::hash& hash_for_sig, const crypto::key_image& k_image, const std::vector<const crypto::public_key*>& output_keys_ptrs, const std::vector<crypto::signature>& sig)
   {
@@ -4271,10 +4206,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     return false;
   }
   //--------------------------------------------------------------------------------
-  bool operator ==(const currency::gateway_sig& a, const currency::gateway_sig& b)
-  {
-    return a.s == b.s;
-  }
 
   //--------------------------------------------------------------------------------
   bool operator ==(const currency::signed_parts& a, const currency::signed_parts& b)
@@ -4315,13 +4246,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
       a.k_image     == b.k_image;
   }
 
-  bool operator ==(const currency::txin_gateway& a, const currency::txin_gateway& b)
-  {
-    return
-      a.amount == b.amount &&
-      a.asset_id == b.asset_id &&
-      a.gateway_addr == b.gateway_addr;
-  }
   //--------------------------------------------------------------------------------
   boost::multiprecision::uint1024_t get_a_to_b_relative_cumulative_difficulty(const wide_difficulty_type& difficulty_pos_at_split_point,
     const wide_difficulty_type& difficulty_pow_at_split_point,
@@ -4434,154 +4358,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     }
   }
   //-----------------------------------------------------------------------------------------------------
-  bool gateway_prepare_wti_public(const currency::gateway_address_id_type& gw_id, const crypto::hash& tx_id, tools::wallet_public::wallet_transfer_info& wti, const transaction_chain_entry& tx_chain_entry, bool& out_decrypt_as_income, bool& out_found)
-  {
-    PROFILE_FUNC("currency::gateway_prepare_wti_public");
-    wti.tx = tx_chain_entry.tx;
-
-    wti.height = tx_chain_entry.m_keeper_block_height;
-    //wti.employed_entries = tx_process_context.employed_entries;
-    //wti.timestamp = tx_chain_entry.
-    //wti.tx_blob_size = static_cast<uint32_t>(currency::get_object_blobsize(wti.tx));
-    wti.tx_hash = tx_id;
-    load_wallet_transfer_info_flags(wti);
-
-    // this is the public keyless half of gateway_prepare_wti, it only reads public gateway
-    // inputs/outputs and preserves the raw tx (wti.tx) so that gateway_decrypt_wti() can later recover
-    // the encrypted payment_id / attachments using the gateway view secret key
-    bool is_outcome_native_coins = false;
-    out_found = false;
-    for (const auto& in : wti.tx.vin)
-    {
-      if(in.type() == typeid(txin_gateway) && boost::get<txin_gateway>(in).gateway_addr == gw_id)
-      {
-        out_found = true;
-        if (boost::get<txin_gateway>(in).asset_id == currency::native_coin_asset_id_1div8)
-        {
-          is_outcome_native_coins = true;
-        }
-      }
-    }
-
-    for(const auto& out: wti.tx.vout)
-    {
-      if (out.type() == typeid(tx_out_gateway) && boost::get<tx_out_gateway>(out).gateway_addr == gw_id)
-      {
-        out_found = true;
-      }
-    }
-
-    if (!out_found)
-    {
-      LOG_ERROR("Detected transaction that don't have expected gatewate inputs/outputs, tx_id: " << tx_id << ", gw_id: " << gw_id);
-      out_decrypt_as_income = false;
-      return true;
-    }
-
-    //let's assume that the one who pays for tx fee is sender of tx
-    out_decrypt_as_income = !(is_outcome_native_coins);
-    return true;
-  }
-  //-----------------------------------------------------------------------------------------------------
-  bool gateway_decrypt_wti(const crypto::secret_key& view_secret_key, const currency::gateway_address_id_type& gw_id, tools::wallet_public::wallet_transfer_info& wti)
-  {
-    PROFILE_FUNC("currency::gateway_decrypt_wti");
-    const crypto::hash& tx_id = wti.tx_hash;
-
-    wti.subtransfers_by_pid.clear();
-    wti.service_entries.clear();
-    wti.remote_addresses.clear();
-
-    bool is_outcome_native_coins = false;
-    for (const auto& in : wti.tx.vin)
-    {
-      if (in.type() == typeid(txin_gateway) && boost::get<txin_gateway>(in).gateway_addr == gw_id
-          && boost::get<txin_gateway>(in).asset_id == currency::native_coin_asset_id_1div8)
-      {
-        is_outcome_native_coins = true;
-      }
-    }
-    bool decrypt_attachment_as_income = !(is_outcome_native_coins);
-
-    currency::account_keys keys = {};
-    keys.spend_secret_key = view_secret_key;
-    keys.view_secret_key = view_secret_key; // for gateway transactions we use the same key for view and spend, so it doesn't matter which one we use for decryption
-
-    std::vector<currency::payload_items_v> decrypted_att;
-    crypto::key_derivation derivation = {};
-    decrypt_payload_items(decrypt_attachment_as_income, wti.tx, keys, decrypted_att, derivation);
-
-    std::vector<uint64_t> payment_ids(wti.tx.vout.size());
-    size_t out_index = 0;
-    for (const auto& out : wti.tx.vout)
-    {
-      if (out.type() == typeid(tx_out_gateway) && boost::get<tx_out_gateway>(out).gateway_addr == gw_id)
-      {
-        uint64_t decoded_payment_id = 0;
-        bool r = decode_output_data(boost::get<tx_out_gateway>(out), derivation, out_index, decoded_payment_id);
-        CHECK_AND_ASSERT_MES(r, false, "Failed to decode output data for gateway output, tx_id: " << tx_id << ", out_index: " << out_index);
-        payment_ids[out_index] = decoded_payment_id;
-      }
-      out_index++;
-    }
-
-    out_index = 0;
-    std::map<uint64_t, std::unordered_map<crypto::public_key, boost::multiprecision::int128_t>> total_balance_change_per_payment_id; // { intrinsic_payment_id -> { asset_id -> balance_change } }
-    std::unordered_map<crypto::public_key, std::map<uint64_t, boost::multiprecision::int128_t>> total_balance_change_per_asset_id; // { asset_id -> { intrinsic_payment_id -> balance_change } }
-
-    for (const auto& out : wti.tx.vout)
-    {
-      if (out.type() == typeid(tx_out_gateway) && boost::get<tx_out_gateway>(out).gateway_addr == gw_id)
-      {
-        const tx_out_gateway& tg = boost::get<tx_out_gateway>(out);
-        crypto::public_key asset_id = {};
-        CHECK_AND_ASSERT_MES(crypto::pub_key_mul8(tg.asset_id, asset_id), false, "invalid tx_out_gateway.asset_id, tx: " << tx_id);
-
-        total_balance_change_per_payment_id[payment_ids[out_index]][asset_id] += tg.amount;
-        total_balance_change_per_asset_id[asset_id][payment_ids[out_index]] += tg.amount;
-      }
-      out_index++;
-    }
-
-    for (const auto& in : wti.tx.vin)
-    {
-      if (in.type() == typeid(txin_gateway) && boost::get<txin_gateway>(in).gateway_addr == gw_id)
-      {
-        const txin_gateway& tg = boost::get<txin_gateway>(in);
-        crypto::public_key asset_id = {};
-        CHECK_AND_ASSERT_MES(crypto::pub_key_mul8(tg.asset_id, asset_id), false, "invalid txin_gateway.asset_id, tx: " << tx_id);
-
-        //check if asset of this type exist in inputs with non-zero payment id, in that case we assume this tx as invalid and ignore it from history
-        auto it = total_balance_change_per_asset_id.find(asset_id);
-        if (it != total_balance_change_per_asset_id.end())
-        {
-          if(it->second.size() > 1 || (it->second.size() == 1 && it->second.begin()->first != 0))
-          {
-            LOG_ERROR("Detected invalid transaction with non-zero payment id in inputs of assed_id = " << tg.asset_id << ", tx_id: " << tx_id);
-            return false;
-          }
-        }
-        total_balance_change_per_payment_id[0][asset_id] -= tg.amount;
-      }
-    }
-
-    convert_balance_change_to_subtrasfers(wti, total_balance_change_per_payment_id);
-    prepare_wti_decrypted_attachments(wti, decrypted_att); // should be called after wti subtransfer are populated
-
-    return true;
-  }
-  //-----------------------------------------------------------------------------------------------------
-  bool gateway_prepare_wti(const currency::gateway_address_id_type& gw_id, const crypto::hash& tx_id, const crypto::secret_key& decrypt_key, tools::wallet_public::wallet_transfer_info& wti, const transaction_chain_entry& tx_chain_entry)
-  {
-    PROFILE_FUNC("wallet2::prepare_wti");
-    bool decrypt_as_income = false;
-    bool found = false;
-    if (!gateway_prepare_wti_public(gw_id, tx_id, wti, tx_chain_entry, decrypt_as_income, found))
-      return false;
-    if (!found)
-      return true; // nothing to decrypt; preserves legacy behavior
-    return gateway_decrypt_wti(decrypt_key, gw_id, wti);
-  }
 
 
   void prepare_wti_decrypted_attachments(tools::wallet_public::wallet_transfer_info& wti, const std::vector<currency::payload_items_v>& decrypted_att)

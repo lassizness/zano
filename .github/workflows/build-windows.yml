@@ -394,7 +394,7 @@ jobs:
 
       - name: Build Zano applications
         run: |
-          $targets = @('daemon', 'simplewallet', 'connectivity_tool', 'gateway_rpc_proxy')
+          $targets = @('daemon', 'simplewallet', 'connectivity_tool')
           if ('${{ matrix.gui }}' -eq 'true') {
             $targets = @('Zano') + $targets
           }
@@ -417,11 +417,9 @@ jobs:
             'zanod.exe',
             'simplewallet.exe',
             'connectivity_tool.exe',
-            'gateway_rpc_proxy.exe',
             'zanod.pdb',
             'simplewallet.pdb',
-            'connectivity_tool.pdb',
-            'gateway_rpc_proxy.pdb'
+            'connectivity_tool.pdb'
           )
           if ('${{ matrix.gui }}' -eq 'true') {
             $expectedFiles += @('Zano.exe', 'Zano.pdb')
@@ -940,8 +938,7 @@ jobs:
           $fileNames = @(
             'zanod.exe',
             'simplewallet.exe',
-            'connectivity_tool.exe',
-            'gateway_rpc_proxy.exe'
+            'connectivity_tool.exe'
           )
           if ('${{ matrix.gui }}' -eq 'true') {
             $fileNames += 'Zano.exe'
@@ -994,9 +991,7 @@ jobs:
             'simplewallet.exe',
             'simplewallet.pdb',
             'connectivity_tool.exe',
-            'connectivity_tool.pdb',
-            'gateway_rpc_proxy.exe',
-            'gateway_rpc_proxy.pdb'
+            'connectivity_tool.pdb'
           )
           foreach ($name in $cliFiles) {
             Copy-Item -LiteralPath (Join-Path $releaseDir $name) -Destination $cliRoot -Force
@@ -1146,7 +1141,6 @@ jobs:
             zanod.exe                    full-node daemon
             simplewallet.exe             CLI wallet and wallet RPC mode
             connectivity_tool.exe        connectivity diagnostics
-            gateway_rpc_proxy.exe        gateway RPC proxy
 
           This build uses the Microsoft Visual C++ dynamic runtime. Run
           vc_redist.x64.exe if the required runtime is not already installed.
@@ -1223,9 +1217,7 @@ jobs:
             'simplewallet.exe',
             'simplewallet.pdb',
             'connectivity_tool.exe',
-            'connectivity_tool.pdb',
-            'gateway_rpc_proxy.exe',
-            'gateway_rpc_proxy.pdb'
+            'connectivity_tool.pdb'
           )
           foreach ($name in $cliFiles) {
             Copy-Item -LiteralPath (Join-Path $releaseDir $name) -Destination $cliRoot -Force
@@ -1284,7 +1276,6 @@ jobs:
             zanod.exe                    full-node daemon
             simplewallet.exe             CLI wallet and wallet RPC mode
             connectivity_tool.exe        connectivity diagnostics
-            gateway_rpc_proxy.exe        gateway RPC proxy
 
           This build uses the Microsoft Visual C++ dynamic runtime. Run
           $redistName if the required runtime is not already installed.

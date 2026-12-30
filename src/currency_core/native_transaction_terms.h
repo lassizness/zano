@@ -93,27 +93,22 @@ namespace currency
     DEFINE_TERMS(one, extra, extra_alias_entry);
     DEFINE_TERMS(one, extra, zarcanum_tx_data_v1);
     DEFINE_TERMS(one, extra, asset_descriptor_operation);
-    DEFINE_TERMS(no, extra, gateway_address_descriptor_operation);
     DEFINE_TERMS(one, extra, etc_coinbase_block_cumulative_size);
     DEFINE_TERMS(one, input, txin_gen);
     DEFINE_TERMS(no, input, txin_to_key);
     DEFINE_TERMS(no, input, txin_multisig);
     DEFINE_TERMS(many, input, txin_zc_input);
-    DEFINE_TERMS(no, input, txin_gateway);
     DEFINE_TERMS(no, output, tx_out_bare);
     DEFINE_TERMS(many, output, tx_out_zarcanum);
-    DEFINE_TERMS(no, output, tx_out_gateway);
     DEFINE_TERMS(no, signtr, NLSAG_sig);
     DEFINE_TERMS(many, signtr, ZC_sig);
     DEFINE_TERMS(many, signtr, zarcanum_sig);
-    DEFINE_TERMS(no, signtr, gateway_sig);
     DEFINE_TERMS(one, proofs, zc_asset_surjection_proof);
     DEFINE_TERMS(one, proofs, zc_outs_range_proof);
     DEFINE_TERMS(one, proofs, zc_balance_proof);
     DEFINE_TERMS(one, proofs, asset_operation_proof);
     DEFINE_TERMS(one, proofs, asset_operation_ownership_proof);
     DEFINE_TERMS(one, proofs, asset_operation_ownership_proof_eth);
-    DEFINE_TERMS(no, proofs, gateway_address_ownership_proof);
 
     #undef DEFINE_TERMS
 
