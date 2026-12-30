@@ -2187,12 +2187,18 @@ bool wallet2::has_related_alias_entry_unconfirmed(const currency::transaction& t
 //----------------------------------------------------------------------------------------------------
 bool wallet2::has_bare_unspent_outputs() const
 {
+#ifdef FORK_DEVNET
+  // CryptoPlatform has legacy-format genesis outputs even for newly created wallets.
+  // Recompute from actual wallet outputs, without Zano's historical HF4 date.
+  balance();
+#else
   if (m_account.get_createtime_precise() > ZANO_HARDFORK_04_TIMESTAMP_ACTUAL)
     return false;
 
   [[maybe_unused]] uint64_t bal = 0;
   if (!m_has_bare_unspent_outputs.has_value())
     bal = balance();
+#endif
 
   WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(m_has_bare_unspent_outputs.has_value(), "m_has_bare_unspent_outputs has no value after balance()");
 

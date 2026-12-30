@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Format-only tests; synthetic reports are not valid coinbase transactions."""
+import hashlib
 import importlib.util
 import pathlib
 import tempfile
@@ -12,7 +13,7 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
 REPORT = """CANDIDATE ONLY - NOT A VALIDATED MAINNET GENESIS
-network=crypto-platform-devnet-v1
+network=crypto-platform-devnet-modern-v1
 genesis_hash={genesis}
 atomic_total=10000000000000000000
 atomic_units_per_coin=1000000000000
@@ -41,6 +42,7 @@ class ConfigTest(unittest.TestCase):
     def test_prepare_and_valid_report(self):
         prep = module.render()
         self.assertIn("FORK_DEVNET_HAS_GENESIS 0", prep)
+        self.assertIn('#define FORK_DEVNET_NETWORK_NAME "crypto-platform-devnet-modern-v1"', prep)
         valid = self.render(REPORT)
         self.assertIn("FORK_DEVNET_HAS_GENESIS 1", valid)
         self.assertIn('FORK_DEVNET_GENESIS_TX_HEX "abcd"', valid)
@@ -48,9 +50,18 @@ class ConfigTest(unittest.TestCase):
         changed = self.render(REPORT.replace("ab"*32, "cd"*32))
         self.assertNotEqual(valid.splitlines()[-1], changed.splitlines()[-1])
 
+    def test_modern_network_id_is_distinct_from_legacy(self):
+        valid = self.render(REPORT)
+        genesis = "ab" * 32
+        legacy_id = hashlib.sha256(("crypto-platform-devnet-v1:" + genesis).encode("ascii")).digest()[:16]
+        modern_id = hashlib.sha256(("crypto-platform-devnet-modern-v1:" + genesis).encode("ascii")).digest()[:16]
+        self.assertNotEqual(legacy_id, modern_id)
+        self.assertEqual(valid.splitlines()[-1], "#define FORK_DEVNET_NETWORK_ID_BYTES " + ", ".join(f"0x{x:02x}" for x in modern_id))
+
     def test_reject_invalid_reports(self):
         for bad in (
-            REPORT.replace("crypto-platform-devnet-v1", "zano"),
+            REPORT.replace("crypto-platform-devnet-modern-v1", "zano"),
+            REPORT.replace("crypto-platform-devnet-modern-v1", "crypto-platform-devnet-v1"),
             REPORT.replace("10000000000000000000", "100"),
             REPORT.replace("matches_compiled_premine=yes", "matches_compiled_premine=no"),
             REPORT.replace("tx_blob_hex=abcd", "tx_blob_hex=abz"),
