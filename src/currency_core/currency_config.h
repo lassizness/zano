@@ -67,7 +67,6 @@
 #define CURRENCY_DEFAULT_DECOY_SET_SIZE                 10
 #define CURRENCY_HF4_MANDATORY_DECOY_SET_SIZE           15
 #define CURRENCY_HF4_MANDATORY_MIN_COINAGE              10
-#define CURRENCY_PRE_HARDFORK_TX_FREEZE_PERIOD          60 // number of blocks before the hardfork activation when no new txs are accepted (effective from HF5)
 #define CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE          8 // size of intrinsic (per-output) payment id
 
 #define CURRENT_BLOCK_MINOR_VERSION                     0

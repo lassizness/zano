@@ -178,13 +178,6 @@ namespace currency
     res.default_fee = m_core.get_blockchain_storage().get_core_runtime_config().tx_default_fee;
     res.minimum_fee = m_core.get_blockchain_storage().get_core_runtime_config().tx_pool_min_fee;
 
-    auto & hf = m_core.get_blockchain_storage().get_core_runtime_config().hard_forks.m_height_the_hardfork_n_active_after;
-    for (size_t i = 0; i != hf.size(); i++)
-    {
-      res.is_hardfok_active.push_back(m_core.get_blockchain_storage().is_hardfork_active(i));
-    }
-
-    res.pre_hf_tx_freeze_period_active = m_core.get_blockchain_storage().is_pre_hardfork_tx_freeze_period_active();
 
     //
     // conditional values 
@@ -836,13 +829,6 @@ namespace currency
     currency::finalize_tx_param ftp = {};
     currency::finalized_tx ftx = {};
 
-    if (m_core.get_blockchain_storage().is_pre_hardfork_tx_freeze_period_active())
-    {
-      res.status = API_RETURN_CODE_TX_FREEZE_PERIOD;
-      res.status_error = "Pre hardfork freeze period is in effect, sending transactions is not allowed till the next hardfork. Please, try again after the hardfork activation.";
-      LOG_PRINT_L0("[on_gateway_create_transfer]: pre hardfork freeze period is in effect.");
-      return true;
-    }
 
 
 
@@ -1129,13 +1115,6 @@ namespace currency
   {
     CHECK_CORE_READY();
 
-    if (m_core.get_blockchain_storage().is_pre_hardfork_tx_freeze_period_active())
-    {
-      LOG_PRINT_L0("[on_gateway_create_owner_change]: pre hardfork freeze period is in effect.");
-      res.status = API_RETURN_CODE_TX_FREEZE_PERIOD;
-      res.status_error = "Pre hardfork freeze period is in effect, sending transactions is not allowed till the next hardfork.";
-      return true;
-    }
 
     size_t count_keys = 0;
     if (req.new_descriptor_info.opt_owner_custom_schnorr_pub_key)
@@ -1270,13 +1249,6 @@ namespace currency
       return true;
     }
 
-    if (m_core.get_blockchain_storage().is_pre_hardfork_tx_freeze_period_active())
-    {
-      res.status = API_RETURN_CODE_TX_FREEZE_PERIOD;
-      res.status_error = "Pre hardfork freeze period is in effect, sending transactions is not allowed till the next hardfork.";
-      LOG_PRINT_L0("on_gateway_submit_owner_change: pre hardfork freeze period is in effect.");
-      return true;
-    }
 
     if (req.tx_blob.size() >= CURRENCY_MAX_TRANSACTION_BLOB_SIZE)
     {
@@ -1989,12 +1961,6 @@ namespace currency
       return true;
     }
 
-    if (m_p2p.get_payload_object().get_core().get_blockchain_storage().is_pre_hardfork_tx_freeze_period_active())
-    {
-      LOG_PRINT_L0("[on_send_raw_tx]: pre hardfork freeze period is in effect, sending transactions is not allowed till the next hardfork. Please, try again after the hardfork activation.");
-      res.status = API_RETURN_CODE_TX_FREEZE_PERIOD;
-      return true;
-    }
 
     currency_connection_context fake_context = AUTO_VAL_INIT(fake_context);
     tx_verification_context tvc = AUTO_VAL_INIT(tvc);

@@ -74,7 +74,6 @@ using namespace currency;
 #define BLOCKCHAIN_STORAGE_OPTIONS_ID_STORAGE_MAJOR_COMPATIBILITY_VERSION   3 //DON'T CHANGE THIS, if you need to resync db change BLOCKCHAIN_STORAGE_MAJOR_COMPATIBILITY_VERSION
 #define BLOCKCHAIN_STORAGE_OPTIONS_ID_STORAGE_MINOR_COMPATIBILITY_VERSION   4 //mismatch here means some reinitializations
 #define BLOCKCHAIN_STORAGE_OPTIONS_ID_MAJOR_FAILURE                         5 //if not blocks should ever be added with this condition
-#define BLOCKCHAIN_STORAGE_OPTIONS_ID_MOST_RECENT_HARDFORK_ID               6
 
 
 #define TARGETDATA_CACHE_SIZE                          DIFFICULTY_WINDOW + 10
@@ -107,7 +106,6 @@ blockchain_storage::blockchain_storage(tx_memory_pool& tx_pool) :m_db(nullptr, m
                                                                  m_db_storage_major_compatibility_version(BLOCKCHAIN_STORAGE_OPTIONS_ID_STORAGE_MAJOR_COMPATIBILITY_VERSION, m_db_solo_options),
                                                                  m_db_storage_minor_compatibility_version(BLOCKCHAIN_STORAGE_OPTIONS_ID_STORAGE_MINOR_COMPATIBILITY_VERSION, m_db_solo_options),
                                                                  m_db_major_failure(BLOCKCHAIN_STORAGE_OPTIONS_ID_MAJOR_FAILURE, m_db_solo_options),
-                                                                 m_db_most_recent_hardfork_id(BLOCKCHAIN_STORAGE_OPTIONS_ID_MOST_RECENT_HARDFORK_ID, m_db_solo_options),
                                                                  m_db_per_block_gindex_incs(m_db),
                                                                  m_tx_pool(tx_pool), 
                                                                  m_is_in_checkpoint_zone(false), 
@@ -558,52 +556,6 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
         }
         LOG_PRINT_MAGENTA("migration of m_db_per_block_gindex_incs completed successfully", LOG_LEVEL_0);
       }
-#if !defined(TESTNET) && !defined(FORK_DEVNET)
-      // MAINNET ONLY
-      if (m_db_most_recent_hardfork_id == 0)
-      {
-        // HF5 and the first time use: we need to check
-        // to handle this case we manually check hash for the block right after HF5 activation, and if it doesn't match -- truncate the blockchain
-        block blk{};
-        if (get_block_by_height(ZANO_HARDFORK_05_AFTER_HEIGHT + 1, blk))
-        {
-          crypto::hash b3076401_id = epee::string_tools::hex_to_pod<crypto::hash>("8d93e0a7ab93b367dea44862f27ee9ca044649db84a9f44bf095d2eebc133b2d");
-          crypto::hash h = get_block_hash(blk);
-          if (h != b3076401_id)
-          {
-            LOG_PRINT_L0("In the blockchain hash for the block 3076401 is " << h << " while it is expected to be " << b3076401_id <<
-              ". Most likely recent blocks are alternative and invalid for the current hardfork, thus we truncate the blockchain, so that block 3076400 becomes new top block...");
-            truncate_blockchain(ZANO_HARDFORK_05_AFTER_HEIGHT + 1);
-            m_tx_pool.clear();
-          }
-        }
-        else
-        {
-          // do nothing if there's no such block (yet)
-        }
-      }
-      else
-      {
-        uint64_t next_block_height = get_top_block_height() + 1;
-        size_t current_hardfork_id = m_core_runtime_config.hard_forks.get_the_most_recent_hardfork_id_for_height(next_block_height); // note: current rules are effective for top_block_height+1
-        if (m_db_most_recent_hardfork_id < current_hardfork_id)
-        {
-          // most likely we have blocks that don't meet new hardfork criteria, so we need to remove last N blocks till the hardfork height and try to resync them again
-          uint64_t height_right_before_hardfork_activation = m_core_runtime_config.hard_forks.get_height_the_hardfork_active_after(current_hardfork_id);
-          LOG_PRINT_L0("The most recent hardfork id in the DB is " << m_db_most_recent_hardfork_id << " while according to the code, the top block must belong to the hardfork " <<
-            current_hardfork_id << ". Most likely recent blocks are alternative and invalid for the current hardfork, thus we truncate the blockchain, so that block " <<
-            height_right_before_hardfork_activation << " becomes new top block...");
-          
-          m_is_irreverseble_prunning_on = true;
-          {
-            auto a = epee::misc_utils::create_scope_leave_handler([&]()
-                 { m_is_irreverseble_prunning_on = false; });
-            truncate_blockchain(height_right_before_hardfork_activation + 1);
-          }
-        }
-      }
-
-#endif
       } // if (m_db_blocks.size() != 0)
     
       
@@ -661,28 +613,16 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
     LOG_PRINT_MAGENTA("Storage initialized with genesis", LOG_LEVEL_0);
   } 
 
-  // check last hardfork activation compliance (in case of emergency hardfork)
-  if(m_db_blocks.size() > m_core_runtime_config.hard_forks.m_height_the_hardfork_n_active_after[ZANO_ACTIVE_HARDFORKS_TOTAL - 1] + 1)
+  // A fixed protocol never rolls back the database to an activation height.
+  // Until the native wire codec lands, reject incompatible modern-devnet history.
+  if (m_db_blocks.size() > 1)
   {
-    auto block_ptr = m_db_blocks[m_core_runtime_config.hard_forks.m_height_the_hardfork_n_active_after[ZANO_ACTIVE_HARDFORKS_TOTAL - 1] + 1];
-    if(block_ptr->bl.miner_tx.hardfork_id != ZANO_ACTIVE_HARDFORKS_TOTAL - 1)
-    {
-      LOG_PRINT_RED_L0("The blockchain is not compliant with the most recent hardfork " << ZANO_ACTIVE_HARDFORKS_TOTAL - 1 << ", block " << m_core_runtime_config.hard_forks.m_height_the_hardfork_n_active_after[ZANO_ACTIVE_HARDFORKS_TOTAL - 1] + 1 << " has hardfork_id " << block_ptr->bl.miner_tx.hardfork_id);
-#ifdef FORK_DEVNET
-      CHECK_AND_ASSERT_MES(false, false, "Incompatible CryptoPlatform protocol history; refusing to truncate the devnet database");
-#else
-      LOG_PRINT_L0("Truncating blockchain to last compliant block " << m_core_runtime_config.hard_forks.m_height_the_hardfork_n_active_after[ZANO_ACTIVE_HARDFORKS_TOTAL - 1] << "...");
-      m_is_irreverseble_prunning_on = true;
-      {
-        auto a = epee::misc_utils::create_scope_leave_handler([&]()
-                                                              { m_is_irreverseble_prunning_on = false; });
-        truncate_blockchain(m_core_runtime_config.hard_forks.m_height_the_hardfork_n_active_after[ZANO_ACTIVE_HARDFORKS_TOTAL - 1] + 1);
-      }
-      LOG_PRINT_L0("Blockchain truncated to last compliant block " << m_core_runtime_config.hard_forks.m_height_the_hardfork_n_active_after[ZANO_ACTIVE_HARDFORKS_TOTAL - 1]);
-#endif
-    }
+    auto first = m_db_blocks[1];
+    CHECK_AND_ASSERT_MES(first->bl.major_version == CURRENT_BLOCK_MAJOR_VERSION &&
+      first->bl.miner_tx.version == CURRENT_TRANSACTION_VERSION &&
+      first->bl.miner_tx.hardfork_id == ZANO_HARDFORK_07,
+      false, "Incompatible CryptoPlatform protocol history; refusing to truncate the devnet database");
   }
-
 
   store_db_solo_options_values();
 
@@ -703,7 +643,6 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
   LOG_PRINT_GREEN("Blockchain initialized, ver: " << m_db_storage_major_compatibility_version << "." << m_db_storage_minor_compatibility_version << ENDL 
     << "  genesis:                " << get_block_hash(m_db_blocks[0]->bl) << ENDL
     << "  last block:             " << m_db_blocks.size() - 1 << ", " << misc_utils::get_time_interval_string(timestamp_diff) << " ago" << ENDL
-    << "  last hardfork id:       " << m_db_most_recent_hardfork_id << ENDL
     << "  current pos difficulty: " << get_next_diff_conditional(true) << ENDL
     << "  current pow difficulty: " << get_next_diff_conditional(false) << ENDL
     << "  total transactions:     " << m_db_transactions.size() << ENDL
@@ -821,7 +760,6 @@ void blockchain_storage::store_db_solo_options_values()
   m_db_storage_major_compatibility_version = BLOCKCHAIN_STORAGE_MAJOR_COMPATIBILITY_VERSION;
   m_db_storage_minor_compatibility_version = BLOCKCHAIN_STORAGE_MINOR_COMPATIBILITY_VERSION;
   m_db_last_worked_version = std::string(PROJECT_VERSION_LONG);
-  m_db_most_recent_hardfork_id = m_core_runtime_config.hard_forks.get_the_most_recent_hardfork_id_for_height(get_top_block_height() + 1 /* <-- next block height */);
   db_tx_ptr->commit_transaction();
 }
 //------------------------------------------------------------------
@@ -1333,23 +1271,6 @@ bool blockchain_storage::is_tx_related_to_altblock(crypto::hash tx_id) const
   return it != m_alternative_chains_txs.end();
 }
 //------------------------------------------------------------------
-bool blockchain_storage::is_pre_hardfork_tx_freeze_period_active() const
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-  if (!is_hardfork_active(ZANO_HARDFORK_05))
-    return false;
-
-  uint64_t next_block_height = m_db_blocks.size(); // top block height + 1
-  size_t current_hardfork_id = m_core_runtime_config.hard_forks.get_the_most_recent_hardfork_id_for_height(next_block_height);
-  size_t next_hardfork_id = current_hardfork_id + 1;
-  if (next_hardfork_id >= ZANO_HARDFORKS_TOTAL)
-    return false;
-
-  uint64_t next_hf_height_active_after = m_core_runtime_config.hard_forks.m_height_the_hardfork_n_active_after[next_hardfork_id];
-  
-  bool result = (next_block_height + m_core_runtime_config.pre_hardfork_tx_freeze_period > next_hf_height_active_after);
-  return result;
-}
 //------------------------------------------------------------------
 bool blockchain_storage::get_block_extended_info_by_hash(const crypto::hash &h, block_extended_info &blk) const
 {
@@ -6577,12 +6498,6 @@ void blockchain_storage::do_full_db_warm_up() const
   LOG_PRINT_CYAN("CACHE STATE: " << ENDL << get_db_l2_cache_state_str(), LOG_LEVEL_0);
 }
 //------------------------------------------------------------------
-void blockchain_storage::on_hardfork_activated(size_t hardfork_id)
-{
-  auto db_tx_ptr = m_db.begin_transaction_obj();
-  m_db_most_recent_hardfork_id = hardfork_id;
-  db_tx_ptr->commit_transaction();
-}
 //------------------------------------------------------------------
 bool blockchain_storage::check_tx_input(const transaction& tx, size_t in_index, const txin_to_key& txin, const crypto::hash& tx_prefix_hash, uint64_t& max_related_block_height, uint64_t& source_max_unlock_time_for_pos_coinbase) const
 {

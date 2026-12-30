@@ -113,20 +113,15 @@ namespace currency
     core_time_func_t get_core_time;
     uint64_t hf4_minimum_mixins;
     wide_difficulty_type max_pos_difficulty;
-    uint64_t pre_hardfork_tx_freeze_period; // number of blocks before the hardfork activatio when no new txs are accepted (effective from HF5); 0 means feature is switched off
 
     hard_forks_descriptor hard_forks;
-    std::array<int, ZANO_HARDFORKS_TOTAL> min_build_numbers_for_hard_forks;
+    int minimum_peer_build = 600;
 
     bool is_hardfork_active_for_height(size_t hardfork_id, uint64_t upcoming_block_height) const
     {
       return hard_forks.is_hardfork_active_for_height(hardfork_id, upcoming_block_height);
     }
 
-    int get_min_allowed_build_version_for_height(uint64_t upcoming_block_height) const
-    {
-      return min_build_numbers_for_hard_forks[hard_forks.get_the_most_recent_hardfork_id_for_height(upcoming_block_height)];
-    }
 
     static uint64_t _default_core_time_function()
     {
@@ -144,16 +139,15 @@ namespace currency
     pc.max_alt_blocks = CURRENCY_ALT_BLOCK_MAX_COUNT;
     pc.hf4_minimum_mixins = CURRENCY_HF4_MANDATORY_DECOY_SET_SIZE;
     pc.max_pos_difficulty = wide_difficulty_type(POS_MAX_DIFFICULTY_ALLOWED);
-    pc.pre_hardfork_tx_freeze_period = CURRENCY_PRE_HARDFORK_TX_FREEZE_PERIOD;
     
     // TODO: refactor the following
     pc.hard_forks.set_hardfork_height(1, ZANO_HARDFORK_01_AFTER_HEIGHT);
     pc.hard_forks.set_hardfork_height(2, ZANO_HARDFORK_02_AFTER_HEIGHT);
     pc.hard_forks.set_hardfork_height(3, ZANO_HARDFORK_03_AFTER_HEIGHT);
     pc.hard_forks.set_hardfork_height(4, ZANO_HARDFORK_04_AFTER_HEIGHT);
-    pc.hard_forks.set_hardfork_height(5, ZANO_HARDFORK_05_AFTER_HEIGHT); pc.min_build_numbers_for_hard_forks[5] = ZANO_HARDFORK_05_MIN_BUILD_VER;
-    pc.hard_forks.set_hardfork_height(6, ZANO_HARDFORK_06_AFTER_HEIGHT); pc.min_build_numbers_for_hard_forks[6] = ZANO_HARDFORK_06_MIN_BUILD_VER;
-    pc.hard_forks.set_hardfork_height(7, ZANO_HARDFORK_07_AFTER_HEIGHT); pc.min_build_numbers_for_hard_forks[7] = ZANO_HARDFORK_07_MIN_BUILD_VER;
+    pc.hard_forks.set_hardfork_height(5, ZANO_HARDFORK_05_AFTER_HEIGHT);
+    pc.hard_forks.set_hardfork_height(6, ZANO_HARDFORK_06_AFTER_HEIGHT);
+    pc.hard_forks.set_hardfork_height(7, ZANO_HARDFORK_07_AFTER_HEIGHT);
     static_assert(7 + 1 == ZANO_HARDFORKS_TOTAL);
 
     pc.get_core_time = &core_runtime_config::_default_core_time_function;

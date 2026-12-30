@@ -253,7 +253,6 @@ namespace currency
     bool get_block_by_height(uint64_t h, block &blk) const;
     bool is_tx_related_to_altblock(crypto::hash tx_id) const;
     //void get_all_known_block_ids(std::list<crypto::hash> &main, std::list<crypto::hash> &alt, std::list<crypto::hash> &invalid) const;
-    bool is_pre_hardfork_tx_freeze_period_active() const;
     bool is_block_fit_for_strategy(uint64_t h, const std::string& strategy) const;
     bool is_block_fit_for_strategy(const block& blk, const std::string& strategy) const;
     bool collect_all_outs_in_block(uint64_t input_amount, uint64_t height, std::vector<COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry>& outs) const;
@@ -540,7 +539,6 @@ namespace currency
     void set_db_l2_cache_size(uint64_t ceched_elements) const;
     //experimental
     void do_full_db_warm_up() const;
-    void on_hardfork_activated(size_t hardfork_id);
     void print_db_l2_cache_state() const;
     std::string get_db_l2_cache_state_str() const;
 
@@ -602,7 +600,6 @@ namespace currency
     tools::db::solo_db_value<uint64_t, uint64_t, solo_options_container> m_db_storage_major_compatibility_version;
     tools::db::solo_db_value<uint64_t, uint64_t, solo_options_container> m_db_storage_minor_compatibility_version;
     tools::db::solo_db_value<uint64_t, bool, solo_options_container> m_db_major_failure; //safety fuse
-    tools::db::solo_db_value<uint64_t, uint64_t, solo_options_container> m_db_most_recent_hardfork_id;
 
     outputs_container m_db_outputs;
     multisig_outs_container m_db_multisig_outs;

@@ -115,7 +115,6 @@ namespace currency
     bool get_transfer_address(const std::string& adr_str, currency::account_public_address& addr);
 
     uint64_t get_daemon_blockchain_height(std::string& err);
-    bool is_freeze_period_active(std::string& err);
     bool try_connect_to_daemon();
     bool check_whether_tx_send_possible();
 

@@ -1767,27 +1767,15 @@ uint64_t simple_wallet::get_daemon_blockchain_height(std::string& err)
   return res.height;
 }
 //------------------------------------------------------------------------------------------------------------------
-bool simple_wallet::is_freeze_period_active(std::string& err)
+bool simple_wallet::check_whether_tx_send_possible()
 {
   COMMAND_RPC_GET_INFO::request req{};
   COMMAND_RPC_GET_INFO::response res{};
   bool r = net_utils::invoke_http_json_remote_command2(m_daemon_address + "/getinfo", req, res, m_http_client);
-  err = interpret_rpc_response(r, res.status);
-  return res.pre_hf_tx_freeze_period_active;
-}
-//------------------------------------------------------------------------------------------------------------------
-bool simple_wallet::check_whether_tx_send_possible()
-{
-  std::string err;
-  bool r = is_freeze_period_active(err);
-  if (err.size())
+  std::string err = interpret_rpc_response(r, res.status);
+  if (!err.empty())
   {
     fail_msg_writer() << "check_whether_tx_send_possible failed: " << err;
-    return false;
-  }
-  if (r)
-  {
-    fail_msg_writer() << "daemon: pre HF tx freeze period is active now, transaction send is temprary forbidden. You need to wait until the hardfork.";
     return false;
   }
   return true;

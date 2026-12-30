@@ -1134,17 +1134,12 @@ namespace currency
 #endif
   }
   //------------------------------------------------------------------------------------------------------------------------
-  template<class t_core>
-  void t_currency_protocol_handler<t_core>::on_hardfork_activated(size_t hardfork_id)
-  {
-    check_all_client_versions_are_okay();
-  }
   //------------------------------------------------------------------------------------------------------------------------
   template<class t_core>
   bool t_currency_protocol_handler<t_core>::is_remote_client_version_allowed(int build_number, size_t min_allowed_build_number /*= SIZE_MAX*/) const
   {
     if (min_allowed_build_number == SIZE_MAX)
-      min_allowed_build_number = m_core.get_blockchain_storage().get_core_runtime_config().get_min_allowed_build_version_for_height(m_core.get_top_block_height() + 1);
+      min_allowed_build_number = m_core.get_blockchain_storage().get_core_runtime_config().minimum_peer_build;
 
     if (build_number < static_cast<int>(min_allowed_build_number))
       return false;
@@ -1170,21 +1165,6 @@ namespace currency
     return m_core.get_blockchain_storage().is_hardfork_active(hardfork_id);
   }
   //------------------------------------------------------------------------------------------------------------------------
-  template<class t_core>
-  void t_currency_protocol_handler<t_core>::check_all_client_versions_are_okay()
-  {
-    size_t min_allowed_build_number = m_core.get_blockchain_storage().get_core_runtime_config().get_min_allowed_build_version_for_height(m_core.get_top_block_height() + 1);
-
-    m_p2p->for_each_connection([&](const connection_context& cc, nodetool::peerid_type peer_id)
-      {
-        if (!is_remote_client_version_allowed(cc.m_build_number, min_allowed_build_number))
-        {
-          LOG_PRINT_CC_YELLOW(cc, "client's build number is " << cc.m_build_number << ", which is absolutely not okay in the current hardfork era, prompting us to adjust our connections accordingly.", LOG_LEVEL_0);
-          m_p2p->drop_connection(cc);
-        }
-        return true; // = continue
-      });
-  }
   //-----------------------------------------------------------------------------------------------------------------------  
   template<class t_core>
   std::string t_currency_protocol_handler<t_core>::sync_speed_calculator_t::process_blocks_and_return_speed_str(size_t blocks_count)

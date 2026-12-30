@@ -19,7 +19,9 @@ int main()
 {
   // Type validation is intentionally narrower than overall transaction validity.
   transaction tx{};
-  tx.vin.emplace_back(txin_zc_input{});
+  txin_zc_input zc_input{};
+  zc_input.k_image = crypto::key_image{};
+  tx.vin.emplace_back(zc_input);
   tx.vout.emplace_back(tx_out_zarcanum{});
   tx.vout.emplace_back(tx_out_zarcanum{});
   tx.extra.emplace_back(crypto::public_key{});
@@ -48,7 +50,7 @@ int main()
 
   transaction modern_pos{};
   modern_pos.vin.emplace_back(txin_gen{});
-  modern_pos.vin.emplace_back(txin_zc_input{});
+  modern_pos.vin.emplace_back(zc_input);
   modern_pos.vout.emplace_back(tx_out_zarcanum{});
   modern_pos.signatures.emplace_back(zarcanum_sig{});
   if (!validate_native_transaction_types(modern_pos)) return 7;
