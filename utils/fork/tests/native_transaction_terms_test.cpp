@@ -10,6 +10,10 @@ static_assert(type_terms_traits<tx_out_zarcanum>::permitted == many);
 static_assert(type_terms_traits<tx_out_bare>::permitted == no);
 static_assert(type_terms_traits<tx_out_gateway>::permitted == no);
 static_assert(type_terms_traits<txin_gateway>::permitted == no);
+static_assert(type_terms_traits<txin_to_key>::permitted == no);
+static_assert(type_terms_traits<txin_multisig>::permitted == no);
+static_assert(type_terms_traits<NLSAG_sig>::permitted == no);
+static_assert(type_terms_traits<void_sig>::permitted == no);
 static_assert(type_terms_traits<gateway_address_descriptor_operation>::permitted == no);
 static_assert(type_terms_traits<zc_balance_proof>::permitted == one);
 static_assert(type_terms_traits<zc_outs_range_proof>::permitted == many);
@@ -71,5 +75,19 @@ int main()
   blk.miner_tx = tx;
   if (blk.major_version != 1 || blk.minor_version != 0 ||
       tx_out_zarcanum{}.version != 1) return 11;
+  transaction legacy_input = tx;
+  legacy_input.vin.emplace_back(txin_to_key{});
+  if (validate_native_transaction_types(legacy_input)) return 12;
+
+  transaction legacy_signature = tx;
+  legacy_signature.signatures.emplace_back(NLSAG_sig{});
+  if (validate_native_transaction_types(legacy_signature)) return 13;
+
+  tx_source_entry source{};
+  if (source.is_zc()) return 14;
+  source.outputs.emplace_back();
+  source.real_output = 0;
+  source.outputs.back().concealing_point = native_coin_asset_id;
+  if (!source.is_zc()) return 15;
   return 0;
 }

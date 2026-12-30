@@ -237,8 +237,9 @@ namespace currency
     {
       res.block_reward = currency::get_base_block_reward(res.height);
       currency::block b = AUTO_VAL_INIT(b);
-      m_core.get_blockchain_storage().get_top_block(b);
-      res.last_block_total_reward = currency::get_reward_from_miner_tx(b.miner_tx);
+      const bool have_top = m_core.get_blockchain_storage().get_top_block(b);
+      res.last_block_total_reward = 0;
+      res.last_block_reward_known = have_top && m_core.get_blockchain_storage().get_block_reward_by_hash(get_block_hash(b), res.last_block_total_reward);
       res.pos_diff_total_coins_rate = (pos_diff / (total_coins - PREMINE_AMOUNT + 1)).convert_to<uint64_t>();
       res.last_block_timestamp = b.timestamp;
       res.last_block_hash = string_tools::pod_to_hex(get_block_hash(b));
@@ -2344,27 +2345,8 @@ namespace currency
     LOG_PRINT_MAGENTA("Explicit simulation done, iterations: " << sim_count, LOG_LEVEL_0);
   }
   //------------------------------------------------------------------------------------------------------------------------------
-  uint64_t core_rpc_server::get_block_reward(const block& blk, const crypto::hash& h)
-  {
-    {
-      uint64_t reward_with_fee = 0;
-      m_core.get_blockchain_storage().get_block_reward_by_hash(h, reward_with_fee);
-      return reward_with_fee;
-    }
-
-    // legacy version, pre HF4
-    uint64_t reward = 0;
-    BOOST_FOREACH(const auto& out, blk.miner_tx.vout)
-    {
-      VARIANT_SWITCH_BEGIN(out);
-      VARIANT_CASE_CONST(tx_out_bare, out)
-        reward += out.amount;
-      VARIANT_SWITCH_END();
-    }
-    return reward;
-  }
   //------------------------------------------------------------------------------------------------------------------------------
-  bool core_rpc_server::fill_block_header_response(const block& blk, bool orphan_status, block_header_response& response)
+  bool core_rpc_server::fill_block_header_response(const block& blk, block_header_response& response)
   {
     crypto::hash block_hash = get_block_hash(blk);
     response.major_version = blk.major_version;
@@ -2372,13 +2354,19 @@ namespace currency
     response.timestamp = blk.timestamp;
     response.prev_hash = string_tools::pod_to_hex(blk.prev_id);
     response.nonce = blk.nonce;
-    response.orphan_status = orphan_status;
-    response.height = get_block_height(blk);
-    response.depth = m_core.get_current_blockchain_size() - response.height - 1;
+    auto& storage = m_core.get_blockchain_storage();
+    block_extended_info bei{};
+    if (!storage.get_block_extended_info_by_hash(block_hash, bei))
+      return false;
+    response.height = bei.height;
+    const auto chain_size = m_core.get_current_blockchain_size();
+    response.orphan_status = response.height >= chain_size || storage.get_block_id_by_height(response.height) != block_hash;
+    response.depth = response.orphan_status ? 0 : chain_size - response.height - 1;
     response.hash = string_tools::pod_to_hex(block_hash);
-    response.difficulty = m_core.get_blockchain_storage().block_difficulty(response.height).convert_to<std::string>();
-    response.reward = get_block_reward(blk, block_hash);
-    return true;
+    response.difficulty = bei.difficulty.convert_to<std::string>();
+    response.reward = 0;
+    response.reward_known = !response.orphan_status && storage.get_block_reward_by_hash(block_hash, response.reward);
+    return response.orphan_status || response.reward_known;
   }
   //------------------------------------------------------------------------------------------------------------------------------
   bool core_rpc_server::on_get_last_block_header(const COMMAND_RPC_GET_LAST_BLOCK_HEADER::request& req, COMMAND_RPC_GET_LAST_BLOCK_HEADER::response& res, epee::json_rpc::error& error_resp, connection_context& cntx)
@@ -2397,7 +2385,7 @@ namespace currency
       error_resp.message = "Internal error: can't get last block hash.";
       return false;
     }
-    bool response_filled = fill_block_header_response(last_block, false, res.block_header);
+    bool response_filled = fill_block_header_response(last_block, res.block_header);
     if (!response_filled)
     {
       error_resp.code = CORE_RPC_ERROR_CODE_INTERNAL_ERROR;
@@ -2438,7 +2426,7 @@ namespace currency
       return false;
     }
     //uint64_t block_height = boost::get<txin_gen>(blk.miner_tx.vin.front()).height;
-    bool response_filled = fill_block_header_response(blk, false, res.block_header);
+    bool response_filled = fill_block_header_response(blk, res.block_header);
     if (!response_filled)
     {
       error_resp.code = CORE_RPC_ERROR_CODE_INTERNAL_ERROR;
@@ -2465,7 +2453,7 @@ namespace currency
     block blk = AUTO_VAL_INIT(blk);
     m_core.get_blockchain_storage().get_block_by_height(req.height, blk);
     
-    bool response_filled = fill_block_header_response(blk, false, res.block_header);
+    bool response_filled = fill_block_header_response(blk, res.block_header);
     if (!response_filled)
     {
       error_resp.code = CORE_RPC_ERROR_CODE_INTERNAL_ERROR;

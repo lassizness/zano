@@ -82,6 +82,8 @@ python3 utils/fork/tests/configure_devnet_test.py
 check_dir=$(mktemp -d)
 python3 utils/fork/configure-devnet.py "$check_dir/fork_devnet_build_config.h" ''
 g++ -std=c++17 -Wall -Wextra -Werror -DFORK_DEVNET -I"$check_dir" utils/fork/tests/modern_protocol_config_test.cpp -o "$check_dir/config-test"
+g++ -std=c++17 -Wall -Wextra -Werror utils/fork/tests/native_reward_accounting_test.cpp -o "$check_dir/reward-test"
+"$check_dir/reward-test"
 "$check_dir/config-test"
 FORK_DEVNET=1 BUILD_JOBS=2 bash utils/fork/build-local.sh prepare
 build/fork-devnet-native/src/zanod --version
@@ -132,4 +134,4 @@ FORK_DEVNET=1 FORK_DEVNET_GENESIS_REPORT="$HOME/cp-devnet-native/allocations.tsv
 
 ### Статус
 
-Для нативного профиля предусмотрены Python tests формата/отказа прежних отчётов, compile-time проверка версии 1 и bash syntax. Полная C++ сборка, сериализация с реальной криптографией и запуск сети на core-build остаются обязательным gate. Старые типы, не разрешённые нативными правилами, ещё присутствуют во внутренних структурах; их удаление из реестра вариантов и API — отдельный этап.
+Для нативного профиля предусмотрены Python tests формата/отказа прежних отчётов, compile-time проверка версии 1 и bash syntax. Полная C++ сборка, сериализация с реальной криптографией и запуск сети на core-build остаются обязательным gate. Награда блока в RPC вычисляется по истории размеров блоков, а не по открытым суммам выходов или разнице эмиссии. `reward_known` / `last_block_reward_known` отличают неподтверждённое значение от известной награды; `amount_known` / `total_amount_known` обозначают скрытые суммы транзакций. Старый PoS-алгоритм и конструирование открытых, multisig и gateway входов удалены. Старые типы, не разрешённые нативными правилами, ещё присутствуют во внутренних структурах; их удаление из реестра вариантов и API — отдельный этап.

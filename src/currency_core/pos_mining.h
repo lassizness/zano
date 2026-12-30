@@ -19,9 +19,8 @@ namespace currency
     crypto::scalar_t  stake_out_amount_blinding_mask; //  f
     uint64_t          stake_amount;                   //  a
 
-    bool              zarcanum; // false for pre-HF4 classic PoS with explicit amounts 
 
-    void init(const wide_difficulty_type& pos_diff, const stake_modifier_type& sm, bool is_zarcanum);
+    void init(const wide_difficulty_type& pos_diff, const stake_modifier_type& sm);
 
     void prepare_entry(uint64_t stake_amount, const crypto::key_image& stake_out_ki, const crypto::public_key& stake_source_tx_pub_key, uint64_t stake_out_in_tx_index,
       const crypto::scalar_t& stake_out_blinding_mask, const crypto::secret_key& view_secret);

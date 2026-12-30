@@ -15,6 +15,7 @@ using namespace epee;
 
 #include "print_fixed_point_helper.h"
 #include "currency_format_utils.h"
+#include "native_reward_accounting.h"
 #include "currency_format_utils_transactions.h"
 #include "serialization/binary_utils.h"
 #include "serialization/stl_containers.h"
@@ -1188,67 +1189,6 @@ namespace currency
     return true;
   }
   //---------------------------------------------------------------
-  bool construct_tx_out_bare(const tx_destination_entry& de, size_t output_index, transaction& tx, std::set<uint16_t>& deriv_cache, tx_generation_context& tgc)
-  {
-    // create tx_out_bare, this section is kept after HF4 only for tests and references
-    CHECK_AND_ASSERT_MES(de.addr.size() == 1 || (de.addr.size() > 1 && de.minimum_sigs <= de.addr.size()), false, "Invalid destination entry: amount: " << de.amount << " minimum_sigs: " << de.minimum_sigs << " addr.size(): " << de.addr.size());
-    CHECK_AND_ASSERT_MES(de.asset_id == currency::native_coin_asset_id, false, "assets are not allowed prior to HF4");
-
-    std::vector<crypto::public_key> target_keys;
-    target_keys.reserve(de.addr.size());
-    for (auto& apa_ : de.addr)
-    {
-      auto& apa = boost::get<account_public_address>(apa_);
-
-      crypto::public_key out_eph_public_key{};
-      if (apa.spend_public_key == null_pkey && apa.view_public_key == null_pkey)
-      {
-        //burning money(for example alias reward)
-        out_eph_public_key = null_pkey;
-      }
-      else
-      {
-        crypto::key_derivation derivation{};
-        bool r = derive_public_key_from_target_address(apa, tgc.tx_key.sec, output_index, out_eph_public_key, derivation);
-        CHECK_AND_ASSERT_MES(r, false, "failed to derive_public_key_from_target_address");
-
-        uint16_t hint = get_derivation_hint(derivation);
-        deriv_cache.insert(hint); // won't be inserted if such hint already exists
-      }
-      target_keys.push_back(out_eph_public_key);
-    }
-
-    tx_out_bare out{};
-    out.amount = de.amount;
-    if (target_keys.size() == 1)
-    {
-      //out to key
-      txout_to_key tk{};
-      tk.key = target_keys.back();
-
-      if (boost::get<account_public_address>(de.addr.front()).is_auditable()) // check only the first address because there's only one in this branch
-        tk.mix_attr = CURRENCY_TO_KEY_OUT_FORCED_NO_MIX; // override mix_attr to 1 for auditable target addresses
-      else
-        tk.mix_attr = tgc.tx_outs_attr;
-
-      out.target = tk;
-    }
-    else
-    {
-      //multisig out
-      txout_multisig ms{};
-      ms.keys = std::move(target_keys);
-      ms.minimum_sigs = de.minimum_sigs;
-      out.target = ms;
-    }
-    tx.vout.push_back(out);
-
-    //tgc.amounts[output_index]   = de.amount;
-    //tgc.asset_ids[output_index] = currency::native_coin_asset_id_pt;
-
-    return true;
-  }
-  //---------------------------------------------------------------
   bool construct_tx_out_zarcanum(const tx_destination_entry& de, size_t output_index, transaction& tx, std::set<uint16_t>& deriv_cache, tx_generation_context& tgc)
   {
     tx_out_zarcanum out{};
@@ -2287,68 +2227,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
       -pseudo_out_asset_id_blinding_mask, in_context.real_out_index, sig.clsags_ggx);
   }
   //--------------------------------------------------------------------------------
-  bool generate_gateway_sig_dummy(const crypto::hash& tx_hash_for_signature, const crypto::hash& tx_prefix_hash, size_t input_index, const tx_source_entry& src_entr,
-    const account_keys& sender_account_keys, const input_generation_context_data& in_context, const keypair& txkey, const uint64_t tx_flags, transaction& tx, std::stringstream* pss_ring_s)
-  {
-    // TODO: just append a dummy signature, @sowle do we need to do anything else here?
-    tx.signatures.push_back(gateway_sig());
-    return true;
-  }
-  //--------------------------------------------------------------------------------
-  bool generate_NLSAG_sig(const crypto::hash& tx_hash_for_signature, const crypto::hash& tx_prefix_hash, size_t input_index, const tx_source_entry& src_entr,
-    const account_keys& sender_account_keys, const input_generation_context_data& in_context, const keypair& txkey, const uint64_t tx_flags, transaction& tx, std::stringstream* pss_ring_s)
-  {
-    bool watch_only_mode = sender_account_keys.spend_secret_key == null_skey;
-    CHECK_AND_ASSERT_MES(input_index < tx.vin.size(), false, "input_index (" << input_index << ") is out-of-bounds, vin.size = " << tx.vin.size());
-
-    tx.signatures.push_back(NLSAG_sig());
-    NLSAG_sig& nlsag = boost::get<NLSAG_sig>(tx.signatures.back());
-    std::vector<crypto::signature>& sigs = nlsag.s;
-
-    if (src_entr.is_multisig())
-    {
-      // NLSAG-based multisig -- don't sign anything here (see also sign_multisig_input_in_tx())
-      sigs.resize(src_entr.ms_keys_count, null_sig); // just reserve keys.size() null signatures (NOTE: not minimum_sigs!)
-    }
-    else
-    {
-      // regular txin_to_key
-      if (pss_ring_s)
-        *pss_ring_s << "input #" << input_index << ", pub_keys:" << ENDL;
-
-      std::vector<const crypto::public_key*> keys_ptrs;
-      for(const tx_source_entry::output_entry& o : in_context.outputs)
-      {
-        keys_ptrs.push_back(&o.stealth_address);
-        if (pss_ring_s)
-          *pss_ring_s << o.stealth_address << ENDL;
-      }
-      sigs.resize(in_context.outputs.size());
-
-      if (!watch_only_mode)
-        crypto::generate_ring_signature(tx_hash_for_signature, get_key_image_from_txin_v(tx.vin[input_index]), keys_ptrs, in_context.in_ephemeral.sec, in_context.real_out_index, sigs.data());
-
-      if (pss_ring_s)
-      {
-        *pss_ring_s << "signatures:" << ENDL;
-        std::for_each(sigs.begin(), sigs.end(), [&pss_ring_s](const crypto::signature& s) { *pss_ring_s << s << ENDL; });
-        *pss_ring_s << "prefix_hash: " << tx_prefix_hash << ENDL << "in_ephemeral_key: " << in_context.in_ephemeral.sec << ENDL << "real_output: " << in_context.real_out_index << ENDL;
-      }
-    }
-
-    if (src_entr.separately_signed_tx_complete)
-    {
-      // if separately signed tx is complete, put one more signature to the last bunch using tx secret key, which confirms that transaction has been generated by authorized subject
-      CHECK_AND_ASSERT_MES(input_index == tx.vin.size() - 1, false, "separately_signed_tx_complete flag is set for source entry #" << input_index << ", allowed only for the last one");
-      CHECK_AND_ASSERT_MES(get_tx_flags(tx) & TX_FLAG_SIGNATURE_MODE_SEPARATE, false, "sorce entry separately_signed_tx_complete flag is set for tx with no TX_FLAG_SIGNATURE_MODE_SEPARATE flag");
-      CHECK_AND_ASSERT_MES(tx_hash_for_signature == tx_prefix_hash, false, "internal error: hash_for_sign for the last input of separately signed complete tx expected to be the same as tx prefix hash");
-      sigs.resize(sigs.size() + 1);
-      crypto::generate_signature(tx_prefix_hash, txkey.pub, txkey.sec, sigs.back());
-    }
-
-    return true;
-  }
-
 #define CRYPTO_HASH_ASSET_ID_ITERATIONS 1024
   bool get_or_calculate_asset_id(const asset_descriptor_operation& ado, crypto::point_t* p_result_point, crypto::public_key* p_result_pub_key)
   {
@@ -2484,7 +2362,7 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
       }
       {
         if (ado.opt_descriptor.has_value())
-          LOG_PRINT_YELLOW("\nWARNING: opt_descriptor is set for ASSET_DESCRIPTOR_OPERATION_PUBLIC_BURN when ado.version is >= 2\n", LOG_LEVEL_0);
+          LOG_PRINT_YELLOW("\nWARNING: opt_descriptor is set for ASSET_DESCRIPTOR_OPERATION_PUBLIC_BURN for the native format\n", LOG_LEVEL_0);
 
         ado.opt_amount = amount_of_burned_assets;       // TODO: support hidden supply -- sowle
       }
@@ -2516,7 +2394,7 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
         }
         {
           if (ado.opt_descriptor.has_value())
-            LOG_PRINT_YELLOW("\nWARNING: opt_descriptor is set for ASSET_DESCRIPTOR_OPERATION_EMIT when ado.version is >= 2\n", LOG_LEVEL_0);
+            LOG_PRINT_YELLOW("\nWARNING: opt_descriptor is set for ASSET_DESCRIPTOR_OPERATION_EMIT for the native format\n", LOG_LEVEL_0);
 
           ado.opt_amount = amount_of_emitted_asset;       // TODO: support hidden supply -- sowle
         }
@@ -2564,6 +2442,9 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     bool append_mode = false;
     if (flags&TX_FLAG_SIGNATURE_MODE_SEPARATE && tx.vin.size())
       append_mode = true;
+    if (append_mode)
+      for (const auto& in : tx.vin)
+        CHECK_AND_ASSERT_MES(in.type() == typeid(txin_zc_input), false, "Cannot append to a non-native transaction");
 
     if (!append_mode)
     {
@@ -2586,7 +2467,7 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     }
 
     size_t zc_inputs_count = 0; // not needed anymore, consider removing -- sowle
-    bool has_non_zc_inputs = false;
+    const bool has_non_zc_inputs = false;
 
     std::list<crypto::key_image> key_images_total;
     //
@@ -2602,6 +2483,8 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     bool all_inputs_are_obviously_native_coins = true;
     for (const tx_source_entry& src_entr : sources)
     {
+      CHECK_AND_ASSERT_MES(src_entr.is_zc() && !src_entr.is_multisig() && !src_entr.is_gw(),
+        false, "Native transactions require confidential sources");
       inputs_mapping[current_index] = current_index;
       current_index++;
       in_contexts.push_back(input_generation_context_data{});
@@ -2610,90 +2493,48 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
       // sort src_entr.outputs entries by global out index, put it to in_context.outputs, convert to relative gindices, and put new real out index into in_context.real_out_index
       in_context.outputs = prepare_outputs_entries_for_key_offsets(src_entr.outputs, src_entr.real_output, in_context.real_out_index);
 
-      if (src_entr.is_multisig())
-      {//multisig input
-        txin_multisig input_multisig = AUTO_VAL_INIT(input_multisig);
-        input_multisig.amount = src_entr.amount;
-        input_multisig.multisig_out_id = src_entr.multisig_id;
-        input_multisig.sigs_count = src_entr.ms_sigs_count;
-        tx.vin.push_back(input_multisig);
-        has_non_zc_inputs = true;
-      }
-      else if (src_entr.is_gw())
+      CHECK_AND_ASSERT_MES(in_context.real_out_index < in_context.outputs.size(), false,
+        "real_output index (" << in_context.real_out_index << ") greater than or equal to in_context.outputs.size()=" << in_context.outputs.size());
+
+      crypto::key_image img;
+      if (!generate_key_image_helper(sender_account_keys, src_entr.real_out_tx_key, src_entr.real_output_in_tx_index, in_context.in_ephemeral, img))
+        return false;
+
+      //check that derivated key is equal with real output key
+      if (!(in_context.in_ephemeral.pub == in_context.outputs[in_context.real_out_index].stealth_address))
       {
-        txin_gateway input_gateway = {};
-        input_gateway.amount = src_entr.amount;
-        input_gateway.asset_id = (crypto::c_scalar_1div8 * crypto::point_t(src_entr.asset_id)).to_public_key();
-        input_gateway.gateway_addr = src_entr.gateway_origin;
-        tx.vin.push_back(input_gateway);
-        has_non_zc_inputs = true;
+        LOG_ERROR("derived public key missmatch with output public key! " << ENDL << "derived_key:"
+          << string_tools::pod_to_hex(in_context.in_ephemeral.pub) << ENDL << "real output_public_key:"
+          << string_tools::pod_to_hex(in_context.outputs[in_context.real_out_index].stealth_address));
+        return false;
       }
-      else
-      {
-        // txin_to_key or txin_zc_input
-        CHECK_AND_ASSERT_MES(in_context.real_out_index < in_context.outputs.size(), false,
-          "real_output index (" << in_context.real_out_index << ") greater than or equal to in_context.outputs.size()=" << in_context.outputs.size());
-
-        crypto::key_image img;
-        if (!generate_key_image_helper(sender_account_keys, src_entr.real_out_tx_key, src_entr.real_output_in_tx_index, in_context.in_ephemeral, img))
-          return false;
-
-        //check that derivated key is equal with real output key
-        if (!(in_context.in_ephemeral.pub == in_context.outputs[in_context.real_out_index].stealth_address))
-        {
-          LOG_ERROR("derived public key missmatch with output public key! " << ENDL << "derived_key:"
-            << string_tools::pod_to_hex(in_context.in_ephemeral.pub) << ENDL << "real output_public_key:"
-            << string_tools::pod_to_hex(in_context.outputs[in_context.real_out_index].stealth_address));
-          return false;
-        }
 
 
-        key_images_total.push_back(img);
-        //fill key_offsets array with relative offsets
-        std::vector<txout_ref_v> key_offsets;
-        for (const tx_source_entry::output_entry& out_entry : in_context.outputs)
-          key_offsets.push_back(out_entry.out_reference);
+      key_images_total.push_back(img);
+      //fill key_offsets array with relative offsets
+      std::vector<txout_ref_v> key_offsets;
+      for (const tx_source_entry::output_entry& out_entry : in_context.outputs)
+        key_offsets.push_back(out_entry.out_reference);
 
-        if (src_entr.is_zc())
-        {
-          ++zc_inputs_count;
-          ++zc_sources_count;
-          txin_zc_input zc_in = AUTO_VAL_INIT(zc_in);
-          zc_in.k_image = img;
-          zc_in.key_offsets = std::move(key_offsets);
-          tx.vin.push_back(zc_in);
-        }
-        else
-        {
-          txin_to_key input_to_key = AUTO_VAL_INIT(input_to_key);
-          input_to_key.amount = src_entr.amount;
-          input_to_key.k_image = img;
-          input_to_key.key_offsets = std::move(key_offsets);
-          tx.vin.push_back(input_to_key);
-          has_non_zc_inputs = true;
-        }
-      }
+      ++zc_inputs_count;
+      ++zc_sources_count;
+      txin_zc_input zc_in{};
+      zc_in.k_image = img;
+      zc_in.key_offsets = std::move(key_offsets);
+      tx.vin.push_back(std::move(zc_in));
 
       if (src_entr.is_native_coin())
         native_coins_input_sum += src_entr.amount;
 
-      if (src_entr.is_zc())
+      // Every input is confidential. A blinded asset id in any ring makes
+      // the native asset id non-obvious.
+      for (const tx_source_entry::output_entry& oe : in_context.outputs)
       {
-        // if at least one decoy output of a ZC input has a non-explicit asset id, then we can't say that all inputs are obviously native coins 
-        for (const tx_source_entry::output_entry& oe : in_context.outputs)
+        if (crypto::point_t(oe.blinded_asset_id).modify_mul8() != currency::native_coin_asset_id_pt)
         {
-          if (crypto::point_t(oe.blinded_asset_id).modify_mul8() != currency::native_coin_asset_id_pt)
-          {
-            all_inputs_are_obviously_native_coins = false;
-            break;
-          }
-        }
-      }
-      else if (src_entr.is_gw())
-      {
-        // if at least one gw input has non-native asset id, then we can't say that all inputs are obviously native coins
-        if (src_entr.asset_id != currency::native_coin_asset_id)
           all_inputs_are_obviously_native_coins = false;
+          break;
+        }
       }
     }
 
@@ -2740,18 +2581,7 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
       tx.attachment.insert(tx.attachment.end(), attachments_local.begin(), attachments_local.end());
       tx.extra.insert(tx.extra.end(), extra_local.begin(), extra_local.end());
 
-      zc_inputs_count = 0;
-      has_non_zc_inputs = false;
-      for (const auto& in : tx.vin)
-      {
-        if (in.type() == typeid(txin_zc_input))
-        {
-          zc_inputs_count++;
-        }
-        else {
-          has_non_zc_inputs = true;
-        }
-      }
+      zc_inputs_count = tx.vin.size();
     }
 
 
@@ -2879,31 +2709,14 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
       const tx_source_entry& source_entry = sources[i_mapped];
       crypto::hash tx_hash_for_signature = prepare_prefix_hash_for_sign(tx, i_ + input_starter_index, tx_prefix_hash);
       CHECK_AND_ASSERT_MES(tx_hash_for_signature != null_hash, false, "prepare_prefix_hash_for_sign failed");      
-      std::stringstream ss_ring_s;
+      const bool last_confidential_output = (zc_new_signatures_count + 1 == zc_sources_count);
+      r = generate_ZC_sig(tx_hash_for_signature, i_ + input_starter_index, source_entry, in_contexts[i_mapped], sender_account_keys, flags, gen_context, tx, last_confidential_output, separately_signed_tx_complete);
+      CHECK_AND_ASSERT_MES(r, false, "generate_ZC_sigs failed");
+      gen_context.zc_input_amounts.push_back(source_entry.amount);
+      CHECK_AND_ASSERT_MES(zc_new_signatures_count <= zc_inputs_count, false, "Invalid confidential input count");
+      ++zc_new_signatures_count;
 
-      if (source_entry.is_zc())
-      {
-        // ZC
-        bool last_confidential_output = (zc_new_signatures_count + 1 == zc_sources_count);
-        r = generate_ZC_sig(tx_hash_for_signature, i_ + input_starter_index, source_entry, in_contexts[i_mapped], sender_account_keys, flags, gen_context, tx, last_confidential_output, separately_signed_tx_complete);
-        CHECK_AND_ASSERT_MES(r, false, "generate_ZC_sigs failed");
-        gen_context.zc_input_amounts.push_back(source_entry.amount);
-        CHECK_AND_ASSERT_MES(zc_new_signatures_count <= zc_inputs_count, false, "zc_inputs_count invariant fail: " << zc_new_signatures_count << ", " << zc_inputs_count);
-        ++zc_new_signatures_count;
-      }
-      else if (source_entry.gateway_origin != currency::null_pkey)
-      {
-        //TODO: Do nothing here as it will be signed after? @sowle
-        generate_gateway_sig_dummy(tx_hash_for_signature, tx_prefix_hash, i_ + input_starter_index, source_entry, sender_account_keys, in_contexts[i_mapped], gen_context.tx_key, flags, tx, &ss_ring_s);
-      }
-      else
-      {
-        // NLSAG
-        r = generate_NLSAG_sig(tx_hash_for_signature, tx_prefix_hash, i_ + input_starter_index, source_entry, sender_account_keys, in_contexts[i_mapped], gen_context.tx_key, flags, tx, &ss_ring_s);
-        CHECK_AND_ASSERT_MES(r, false, "generate_NLSAG_sig failed");
-      }
-
-      LOG_PRINT2(CURRENCY_CONSTRUCT_TX_LOG_FILENAME, "transaction_created: " << get_transaction_hash(tx) << ENDL << obj_to_json_str(tx) << ENDL << ss_ring_s.str(), LOG_LEVEL_3);
+      LOG_PRINT2(CURRENCY_CONSTRUCT_TX_LOG_FILENAME, "transaction_created: " << get_transaction_hash(tx) << ENDL << obj_to_json_str(tx) << ENDL, LOG_LEVEL_3);
     }
 
     //
@@ -2963,34 +2776,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
   //---------------------------------------------------------------
 
   //---------------------------------------------------------------
-  // TODO @#@# this function is obsolete and needs to be re-written
-  uint64_t get_reward_from_miner_tx(const transaction& tx)
-  {
-    uint64_t income = 0;
-    for (auto& in : tx.vin)
-    {
-      if (in.type() == typeid(txin_gen))
-      {
-        continue;
-      }
-      else if (in.type() == typeid(txin_to_key))
-      {
-        income += boost::get<txin_to_key>(in).amount;
-      }
-    }
-    uint64_t reward = 0;
-    for (auto& out : tx.vout)
-    {
-      VARIANT_SWITCH_BEGIN(out);
-      VARIANT_CASE_CONST(tx_out_bare, o)
-        reward += o.amount;
-      VARIANT_CASE_CONST(tx_out_zarcanum, o)
-        //@#@      
-      VARIANT_SWITCH_END();
-    }
-    reward -= income;
-    return reward;
-  }
   //---------------------------------------------------------------
   std::string get_word_from_timestamp(uint64_t timestamp, bool use_password)
   {
@@ -4269,7 +4054,7 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     }
     return true;
   }
-  bool fill_block_rpc_details(block_rpc_extended_info& pei_rpc, const block_extended_info& bei_chain, const crypto::hash& h)
+  bool fill_block_rpc_details(block_rpc_extended_info& pei_rpc, const block_extended_info& bei_chain, const crypto::hash& h, uint64_t reward, bool reward_known)
   {
     pei_rpc.difficulty = bei_chain.difficulty.convert_to<std::string>();
     pei_rpc.cumulative_diff_adjusted = bei_chain.cumulative_diff_adjusted.convert_to<std::string>();
@@ -4293,8 +4078,10 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     }
 
     pei_rpc.base_reward = get_base_block_reward(bei_chain.height);
-    pei_rpc.summary_reward = get_reward_from_miner_tx(bei_chain.bl.miner_tx);
-    pei_rpc.penalty = (pei_rpc.base_reward + pei_rpc.total_fee) - pei_rpc.summary_reward;
+    const auto report = native_reward_accounting::report(pei_rpc.base_reward, reward, reward_known);
+    pei_rpc.reward_known = report.known;
+    pei_rpc.summary_reward = report.reward;
+    pei_rpc.penalty = report.penalty;
     return true;
   }
 

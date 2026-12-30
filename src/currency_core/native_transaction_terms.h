@@ -61,7 +61,7 @@ namespace currency
 
 
     // The native rules are independent of chain height and transaction-supplied identifiers.
-    // Keep an explicit deny entry for each legacy variant until the wire codec is replaced.
+    // Legacy variants are rejected even if decoded into internal types.
     #define DEFINE_TERMS(allowed, containers, Type) \
       template <> struct type_terms_traits<Type> { \
         static constexpr allowance permitted = allowed; \
@@ -94,15 +94,15 @@ namespace currency
     DEFINE_TERMS(no, extra, gateway_address_descriptor_operation);
     DEFINE_TERMS(one, extra, etc_coinbase_block_cumulative_size);
     DEFINE_TERMS(one, input, txin_gen);
-    DEFINE_TERMS(many, input, txin_to_key);
-    DEFINE_TERMS(many, input, txin_multisig);
+    DEFINE_TERMS(no, input, txin_to_key);
+    DEFINE_TERMS(no, input, txin_multisig);
     DEFINE_TERMS(many, input, txin_zc_input);
     DEFINE_TERMS(no, input, txin_gateway);
     DEFINE_TERMS(no, output, tx_out_bare);
     DEFINE_TERMS(many, output, tx_out_zarcanum);
     DEFINE_TERMS(no, output, tx_out_gateway);
-    DEFINE_TERMS(many, signtr, NLSAG_sig);
-    DEFINE_TERMS(many, signtr, void_sig);
+    DEFINE_TERMS(no, signtr, NLSAG_sig);
+    DEFINE_TERMS(no, signtr, void_sig);
     DEFINE_TERMS(many, signtr, ZC_sig);
     DEFINE_TERMS(many, signtr, zarcanum_sig);
     DEFINE_TERMS(no, signtr, gateway_sig);

@@ -594,7 +594,8 @@ namespace currency
       trbi.id = epee::string_tools::pod_to_hex(h);
       trbi.fee = tx_entry.fee;
       trbi.sz = tx_entry.blob_size;
-      trbi.total_amount = get_outs_money_amount(tx_entry.tx);
+      trbi.total_amount = 0;
+      trbi.total_amount_known = false;
       return true;
     });
 
@@ -666,7 +667,8 @@ namespace currency
       trbi.sz = ptei->blob_size;
       trbi.id = id_str;
       trbi.fee = ptei->fee;
-      trbi.total_amount = get_outs_money_amount(ptei->tx);
+      trbi.total_amount = 0;
+      trbi.total_amount_known = false;
     }
     return true;
   }

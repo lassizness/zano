@@ -387,7 +387,7 @@ namespace currency
     txin_zc_input(const txin_zc_input&)           = default;
     txin_zc_input& operator=(const txin_zc_input&)= default;
 
-    crypto::key_image               k_image;
+    crypto::key_image               k_image{};
     std::vector<txin_etc_details_v> etc_details;
 
 

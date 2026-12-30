@@ -27,7 +27,7 @@ namespace currency
 
       txout_ref_v         out_reference;      // either global output index or ref_by_id
       crypto::public_key  stealth_address;    // a.k.a output's one-time public key
-      crypto::public_key  concealing_point;   // only for ZC outputs
+      crypto::public_key  concealing_point = null_pkey;   // only for ZC outputs
       crypto::public_key  amount_commitment;  // only for ZC outputs
       crypto::public_key  blinded_asset_id;   // only for ZC outputs
 
@@ -63,7 +63,12 @@ namespace currency
 
 
     bool is_multisig() const    { return ms_sigs_count > 0; }
-    bool is_zc() const          { return !real_out_amount_blinding_mask.is_zero(); }
+    // A confidential output can intentionally have a zero amount blinding mask.
+    // Identify its format by the real ring member, not the secret mask.
+    bool is_zc() const
+    {
+      return real_output < outputs.size() && outputs[real_output].concealing_point != null_pkey;
+    }
     bool is_gw() const          { return gateway_origin != currency::null_pkey; }
     bool is_native_coin() const { return asset_id == currency::native_coin_asset_id; }
     uint64_t amount_for_global_output_index() const { return is_zc() ? 0 : amount; } // amount value for global outputs index, it's zero for outputs with hidden amounts

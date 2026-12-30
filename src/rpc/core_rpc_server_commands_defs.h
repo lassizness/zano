@@ -1124,6 +1124,7 @@ namespace currency
       std::string total_coins;
       uint64_t block_reward;
       uint64_t last_block_total_reward;
+      bool last_block_reward_known = false;
       uint64_t pos_diff_total_coins_rate;
       int64_t pos_block_ts_shift_vs_actual;
       uint64_t expiration_median_timestamp;
@@ -1185,7 +1186,8 @@ namespace currency
         KV_SERIALIZE(pos_sequence_factor)        DOC_DSCR("The current PoS sequence factor, representing the number of consecutive PoS blocks. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_POS_SEQUENCE_FACTOR flag is set.") DOC_EXMP(0) DOC_END
         KV_SERIALIZE(pow_sequence_factor)        DOC_DSCR("The current PoW sequence factor, representing the number of consecutive PoW blocks. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_POW_SEQUENCE_FACTOR flag is set.") DOC_EXMP(1) DOC_END
         KV_SERIALIZE(block_reward)               DOC_DSCR("The base block reward that is effective for the next block. Calculated only if either COMMAND_RPC_GET_INFO_FLAG_POS_DIFFICULTY or COMMAND_RPC_GET_INFO_FLAG_TOTAL_COINS flag is set.") DOC_EXMP(1000000000000) DOC_END
-        KV_SERIALIZE(last_block_total_reward)    DOC_DSCR("Reward for the last block, including base reward and transaction fees. Calculated only if either COMMAND_RPC_GET_INFO_FLAG_POS_DIFFICULTY or COMMAND_RPC_GET_INFO_FLAG_TOTAL_COINS flag is set.") DOC_EXMP(0) DOC_END
+        KV_SERIALIZE(last_block_total_reward)    DOC_DSCR("Gross minted subsidy of the last main-chain block; burned fees excluded.") DOC_EXMP(1000000000000) DOC_END
+        KV_SERIALIZE(last_block_reward_known)    DOC_DSCR("Whether the last block reward was calculated from validated main-chain history.") DOC_EXMP(true) DOC_END
         KV_SERIALIZE(pos_diff_total_coins_rate)  DOC_DSCR("PoS difficulty divided by the total amount of all coins in the system minus a premined amount (17,517,203). Calculated only if either COMMAND_RPC_GET_INFO_FLAG_POS_DIFFICULTY or COMMAND_RPC_GET_INFO_FLAG_TOTAL_COINS flag is set.") DOC_EXMP(0) DOC_END
         KV_SERIALIZE(last_block_timestamp)       DOC_DSCR("Timestamp of the last block. Calculated only if either COMMAND_RPC_GET_INFO_FLAG_POS_DIFFICULTY or COMMAND_RPC_GET_INFO_FLAG_TOTAL_COINS flag is set.") DOC_EXMP(1719586493) DOC_END
         KV_SERIALIZE(last_block_hash)            DOC_DSCR("Hash of the last block. Calculated only if either COMMAND_RPC_GET_INFO_FLAG_POS_DIFFICULTY or COMMAND_RPC_GET_INFO_FLAG_TOTAL_COINS flag is set.") DOC_EXMP("153af86fd0d7d0a427526258e30505a4d21b8f77261f5276c7669e0a6c83efa0") DOC_END
@@ -1302,7 +1304,7 @@ namespace currency
         KV_SERIALIZE(prev_hash)                  DOC_DSCR("Hash of the previous block in the chain.") DOC_EXMP("ae73338b7927df71b6ed477937625c230172219306750ba97995fb5109dda703") DOC_END
         KV_SERIALIZE(miner_tx_tgc)               DOC_DSCR("Miner transaction generation context. Intended for PoS blocks and Zarcanum.") DOC_EXMP_AUTO() DOC_END
         KV_SERIALIZE(block_reward_without_fee)   DOC_DSCR("Base block reward excluding any transaction fees.") DOC_EXMP(1000000000000) DOC_END
-        KV_SERIALIZE(block_reward)               DOC_DSCR("Total block reward, including transaction fees if they are given to the miner (legacy), or the base reward if fees are burnt (current state).") DOC_EXMP(1000000000000) DOC_END
+        KV_SERIALIZE(block_reward)               DOC_DSCR("Unpenalized subsidy at the next block height. Transaction fees are burned.") DOC_EXMP(1000000000000) DOC_END
         KV_SERIALIZE(txs_fee)                    DOC_DSCR("Total fees from transactions included in the block.") DOC_EXMP(0) DOC_END
         KV_SERIALIZE(status)                     DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
       END_KV_SERIALIZE_MAP()
@@ -1369,6 +1371,7 @@ namespace currency
       std::string hash;
       std::string difficulty;
       uint64_t reward;
+      bool reward_known = false;
       
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(major_version)              DOC_DSCR("Major version of the block.") DOC_EXMP(3) DOC_END
@@ -1381,7 +1384,8 @@ namespace currency
         KV_SERIALIZE(depth)                      DOC_DSCR("Depth of the block in the blockchain. Depth 0 indicates the most recent block.") DOC_EXMP(0) DOC_END
         KV_SERIALIZE(hash)                       DOC_DSCR("Hash of the block.") DOC_EXMP("f5df39c4b1590394976aa6e72f04df7836e22dbdfc1e6f61f6cc1b624d83cd94") DOC_END
         KV_SERIALIZE(difficulty)                 DOC_DSCR("Network difficulty target that the block met.") DOC_EXMP("1849593878843995770114") DOC_END
-        KV_SERIALIZE(reward)                     DOC_DSCR("Total mining reward of the block including transaction fees (if applicable).") DOC_EXMP(0) DOC_END
+        KV_SERIALIZE(reward)                     DOC_DSCR("Gross minted subsidy, excluding burned fees; zero when reward_known is false.") DOC_EXMP(1000000000000) DOC_END
+        KV_SERIALIZE(reward_known)               DOC_DSCR("False for unverified alternative blocks.") DOC_EXMP(true) DOC_END
       END_KV_SERIALIZE_MAP()
   };
   
@@ -1761,6 +1765,7 @@ namespace currency
     uint64_t blob_size;
     uint64_t fee;
     uint64_t amount;
+    bool amount_known = false;
     uint64_t timestamp;
     int64_t keeper_block; // signed int, -1 means unconfirmed transaction
     std::string id;
@@ -1777,7 +1782,8 @@ namespace currency
       KV_SERIALIZE(timestamp)                   DOC_DSCR("Timestamp when the transaction was created.") DOC_EXMP(1557345925) DOC_END
       KV_SERIALIZE(keeper_block)                DOC_DSCR("Block height where the transaction is confirmed, or -1 if it is unconfirmed.") DOC_EXMP(51) DOC_END
       KV_SERIALIZE(fee)                         DOC_DSCR("Transaction fee in the smallest currency unit.") DOC_EXMP(1000000000) DOC_END
-      KV_SERIALIZE(amount)                      DOC_DSCR("Total output amount of the transaction (legacy, for pre-Zarcanum txs).") DOC_EXMP(18999000000000) DOC_END
+      KV_SERIALIZE(amount)                      DOC_DSCR("Public total output amount, not available for confidential native transactions; zero when amount_known is false.") DOC_EXMP(0) DOC_END
+      KV_SERIALIZE(amount_known)                DOC_DSCR("Whether total output amount is publicly known.") DOC_EXMP(false) DOC_END
       KV_SERIALIZE(id)                          DOC_DSCR("Hash of the transaction.") DOC_EXMP("a6e8da986858e6825fce7a192097e6afae4e889cabe853a9c29b964985b23da8") DOC_END
       KV_SERIALIZE(pub_key)                     DOC_DSCR("Public key associated with the transaction.") DOC_EXMP("0feef5e2ea0e88b592c0a0e6639ce73e12ea9b3136d89464748fcb60bb6f18f5") DOC_END
       KV_SERIALIZE(outs)                        DOC_DSCR("Outputs of the transaction.") DOC_EXMP_AUTO(1) DOC_END
@@ -1793,12 +1799,14 @@ namespace currency
    std::string id;
    uint64_t fee;
    uint64_t total_amount;
+   bool total_amount_known = false;
    uint64_t sz;
 
     BEGIN_KV_SERIALIZE_MAP()
       KV_SERIALIZE(id)                           DOC_DSCR("Hash of the transaction.") DOC_EXMP("a6e8da986858e6825fce7a192097e6afae4e889cabe853a9c29b964985b23da8") DOC_END
       KV_SERIALIZE(fee)                          DOC_DSCR("Transaction fee in the smallest currency unit.") DOC_EXMP(1000000000) DOC_END
-      KV_SERIALIZE(total_amount)                 DOC_DSCR("Total amount transferred in the transaction (legacy, for pre-Zarcanum txs).") DOC_EXMP(9000000000) DOC_END
+      KV_SERIALIZE(total_amount)                 DOC_DSCR("Public total amount; zero when total_amount_known is false.") DOC_EXMP(0) DOC_END
+      KV_SERIALIZE(total_amount_known)          DOC_DSCR("Whether total output amount is publicly known.") DOC_EXMP(false) DOC_END
       KV_SERIALIZE(sz)                           DOC_DSCR("Size of the transaction in bytes.") DOC_EXMP(6142) DOC_END
     END_KV_SERIALIZE_MAP()
   };
@@ -1814,6 +1822,7 @@ namespace currency
     uint64_t block_tself_size;
     uint64_t base_reward;
     uint64_t summary_reward;
+    bool reward_known = false;
     uint64_t penalty;
     uint64_t total_fee;
     std::string id;
@@ -1840,9 +1849,10 @@ namespace currency
       KV_SERIALIZE(total_txs_size)               DOC_DSCR("Total size of all transactions included in the block.") DOC_EXMP(6794) DOC_END
       KV_SERIALIZE(block_tself_size)             // TODO ?
       KV_SERIALIZE(base_reward)                  DOC_DSCR("Base mining reward for the block.") DOC_EXMP(1000000000000) DOC_END
-      KV_SERIALIZE(summary_reward)               DOC_DSCR("Total reward for the block, including base reward and transaction fees (legacy).") DOC_EXMP(1001000000000) DOC_END
+      KV_SERIALIZE(summary_reward)               DOC_DSCR("Gross minted subsidy excluding burned fees; zero when reward_known is false.") DOC_EXMP(1000000000000) DOC_END
+      KV_SERIALIZE(reward_known)                 DOC_DSCR("True when reward and penalty are calculated from validated main-chain history.") DOC_EXMP(true) DOC_END
       KV_SERIALIZE(total_fee)                    DOC_DSCR("Total transaction fees included in the block.") DOC_EXMP(1000000000) DOC_END
-      KV_SERIALIZE(penalty)                      DOC_DSCR("Penalty applied to the reward if the block is larger than median but not large enough to be rejected.") DOC_EXMP(0) DOC_END
+      KV_SERIALIZE(penalty)                      DOC_DSCR("Reduction of base subsidy for a large block; zero when reward_known is false. Excludes burned fees.") DOC_EXMP(0) DOC_END
       KV_SERIALIZE(id)                           DOC_DSCR("Unique identifier of the block.") DOC_EXMP("af05b814c75e10872afc0345108e830884bc4c32091db783505abe3dac9929cf") DOC_END
       KV_SERIALIZE(prev_id)                      DOC_DSCR("Hash of the previous block in the chain.") DOC_EXMP("37fe382c755bb8869e4f5255f2aed6a8fb503e195bb4180b65b8e1450b84cafe") DOC_END
       KV_SERIALIZE(pow_seed)                     // TODO

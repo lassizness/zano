@@ -5278,7 +5278,6 @@ bool wallet2::prepare_pos_zc_input_and_ring(const transfer_details& td, const cu
       auto& batch = decoys_req.batches.at(0);
       batch.input_amount = 0;
       batch.heights.resize(required_decoys_count + 1);  // request outs by heights distribution
-      const uint64_t hf4_height = 0;
       build_distribution_for_input(batch.heights, td.m_ptx_wallet_info->m_block_height, 0, decoy_selection_generator::dist_kind::coinbase);
     }
     r = m_core_proxy->call_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4(decoys_req, decoys_resp);
@@ -5351,132 +5350,6 @@ bool wallet2::prepare_and_sign_pos_block(const mining_context& cxt, uint64_t ful
   crypto::secret_key secret_x = AUTO_VAL_INIT(secret_x);
   crypto::derive_secret_key(stake_out_derivation, pe.tx_out_index, m_account.get_keys().spend_secret_key, secret_x);                // x = Hs(8 * v * R, i) + s
 
-  if (!cxt.zarcanum)
-  {
-    // old PoS with non-hidden amounts
-    WLT_CHECK_AND_ASSERT_MES(b.miner_tx.vin[0].type() == typeid(currency::txin_gen), false, "Wrong input 0 type in transaction: " << b.miner_tx.vin[0].type().name());
-    WLT_CHECK_AND_ASSERT_MES(b.miner_tx.vin[1].type() == typeid(currency::txin_to_key), false, "Wrong input 1 type in transaction: " << b.miner_tx.vin[1].type().name());
-    WLT_CHECK_AND_ASSERT_MES(b.miner_tx.signatures.size() == 1 && b.miner_tx.signatures[0].type() == typeid(NLSAG_sig), false, "wrong sig prepared in a PoS block");
-    WLT_CHECK_AND_ASSERT_MES(stake_out_v.type() == typeid(tx_out_bare), false, "unexpected stake output type: " << stake_out_v.type().name() << ", expected: tx_out_bare");
-    const tx_out_bare& stake_out = boost::get<tx_out_bare>(stake_out_v);
-    WLT_CHECK_AND_ASSERT_MES(stake_out.target.type() == typeid(txout_to_key), false, "unexpected stake output target type: " << stake_out.target.type().name() << ", expected: txout_to_key");
-
-    NLSAG_sig& sig = boost::get<NLSAG_sig>(b.miner_tx.signatures[0]);
-    txin_to_key& stake_input = boost::get<txin_to_key>(b.miner_tx.vin[1]);
-    const txout_to_key& stake_out_target = boost::get<txout_to_key>(stake_out.target);
-
-    // partially fill stake input
-    stake_input.k_image = pe.keyimage;
-    stake_input.amount = pe.amount;
-
-    // get decoys outputs and construct miner tx
-    COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3::response decoys_resp = AUTO_VAL_INIT(decoys_resp);
-    std::vector<const crypto::public_key*> ring;
-    uint64_t secret_index = 0; // index of the real stake output
-    if (m_required_decoys_count > 0 && !is_auditable())
-    {
-      COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3::request decoys_req = AUTO_VAL_INIT(decoys_req);
-#ifdef FORK_DEVNET
-      const uint64_t candidate_height = get_blockchain_current_size();
-      const uint64_t min_age = m_core_runtime_config.min_coinstake_age;
-      WLT_CHECK_AND_ASSERT_MES(fork_pos_policy::legacy_age_ready(candidate_height,
-        td.m_ptx_wallet_info->m_block_height, min_age), false, "Stake source not mature yet");
-      decoys_req.height_upper_limit = std::min(m_last_pow_block_h, candidate_height - min_age - 1);
-      // The daemon treats zero as no height restriction. Wait rather than
-      // request unrestricted decoys while only genesis would be eligible.
-      WLT_CHECK_AND_ASSERT_MES(decoys_req.height_upper_limit != 0, false,
-        "Stake decoy height limit is zero, wait for more blocks");
-#else
-      decoys_req.height_upper_limit = std::min(m_last_pow_block_h, m_last_known_daemon_height > m_core_runtime_config.min_coinstake_age ? m_last_known_daemon_height - m_core_runtime_config.min_coinstake_age : m_last_pow_block_h);
-#endif
-      decoys_req.use_forced_mix_outs = false;
-      decoys_req.coinbase_percents = 0;
-      decoys_req.amounts.resize(1); // request one batch of decoys
-      decoys_req.amounts[0].amount = pe.amount;
-      decoys_req.amounts[0].global_offsets.resize(m_required_decoys_count + 1); // one more to be able to skip a decoy in case it hits the real output
-
-      r = m_core_proxy->call_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3(decoys_req, decoys_resp);
-      // TODO @#@# do we need these exceptions?
-      THROW_IF_FALSE_WALLET_EX(r, error::no_connection_to_daemon, "getrandom_outs3.bin");
-      THROW_IF_FALSE_WALLET_EX(decoys_resp.status != API_RETURN_CODE_BUSY, error::daemon_busy, "getrandom_outs3.bin");
-      THROW_IF_FALSE_WALLET_EX(decoys_resp.status == API_RETURN_CODE_OK, error::get_random_outs_error, decoys_resp.status);
-      WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(decoys_resp.outs.size() == 1, "got wrong number of decoys batches: " << decoys_resp.outs.size());
-
-      // we expect that less decoys can be returned than requested, we will use them all anyway
-      WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(decoys_resp.outs[0].outs.size() <= m_required_decoys_count + 1, "for PoS stake tx got greater decoys to mix than requested: " << decoys_resp.outs[0].outs.size() << " < " << m_required_decoys_count + 1);
-
-      auto& ring_candidates = decoys_resp.outs[0].outs;
-      ring_candidates.emplace_front(td.m_global_output_index, stake_out_target.key);
-
-      std::unordered_set<uint64_t> used_gindices;
-      size_t good_outs_count = 0;
-      for (auto it = ring_candidates.begin(); it != ring_candidates.end(); )
-      {
-        if (used_gindices.count(it->global_amount_index) != 0)
-        {
-          it = ring_candidates.erase(it);
-          continue;
-        }
-        used_gindices.insert(it->global_amount_index);
-        if (++good_outs_count == m_required_decoys_count + 1)
-        {
-          ring_candidates.erase(++it, ring_candidates.end());
-          break;
-        }
-        ++it;
-      }
-
-      // won't assert that ring_candidates.size() == m_required_decoys_count + 1 here as we will use all the decoys anyway
-      if (ring_candidates.size() < m_required_decoys_count + 1)
-        LOG_PRINT_YELLOW("PoS: using " << ring_candidates.size() - 1 << " decoys for mining tx, while " << m_required_decoys_count << " are required", LOG_LEVEL_1);
-
-      ring_candidates.sort([](auto& l, auto& r) { return l.global_amount_index < r.global_amount_index; }); // sort them now (note absolute_sorted_output_offsets_to_relative_in_place() below)
-
-      uint64_t i = 0;
-      for (auto& el : ring_candidates)
-      {
-        uint64_t gindex = el.global_amount_index;
-        if (gindex == td.m_global_output_index)
-          secret_index = i;
-        ++i;
-        ring.emplace_back(&el.stealth_address);
-        stake_input.key_offsets.push_back(el.global_amount_index);
-      }
-      r = absolute_sorted_output_offsets_to_relative_in_place(stake_input.key_offsets);
-      WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(r, "absolute_sorted_output_offsets_to_relative_in_place failed");
-    }
-    else
-    {
-      // no decoys, the ring consist of one element -- the real stake output
-      ring.emplace_back(&stake_out_target.key);
-      stake_input.key_offsets.push_back(td.m_global_output_index);
-    }
-
-    // sign block actually in coinbase transaction
-    crypto::hash block_hash = currency::get_block_hash(b);
-
-    // generate sring signature
-    sig.s.resize(ring.size());
-    crypto::generate_ring_signature(block_hash, stake_input.k_image, ring, secret_x, secret_index, sig.s.data());
-
-    if (epee::log_space::get_set_log_detalisation_level() >= LOG_LEVEL_4)
-    {
-      std::stringstream ss;
-      ss << "GENERATED RING SIGNATURE for PoS block coinbase:" << ENDL <<
-        "    block hash: " << block_hash << ENDL <<
-        "    key image:  " << stake_input.k_image << ENDL <<
-        "    ring:" << ENDL;
-      for (auto el : ring)
-        ss << "        " << *el << ENDL;
-      ss << "    signature:" << ENDL;
-      for (auto el : sig.s)
-        ss << "        " << el << ENDL;
-      WLT_LOG_L4(ss.str());
-    }
-
-    return true;
-  }
-
   // Zarcanum
 
   WLT_CHECK_AND_ASSERT_MES(td.is_zc(), false, "the transfer [" << pe.wallet_index << "] is not zc type, which is required for zarcanum");
@@ -5536,7 +5409,7 @@ bool wallet2::prepare_and_sign_pos_block(const mining_context& cxt, uint64_t ful
   // proofs for miner_tx
 
   // asset surjection proof
-  r = generate_asset_surjection_proof(miner_tx_id, false, miner_tx_tgc, b.miner_tx);  // has_non_zc_inputs == false because after the HF4 PoS mining is only allowed for ZC stakes inputs
+  r = generate_asset_surjection_proof(miner_tx_id, false, miner_tx_tgc, b.miner_tx);  // has_non_zc_inputs == false because native PoS only accepts confidential stake inputs
   WLT_CHECK_AND_ASSERT_MES(r, false, "generete_asset_surjection_proof failed");
 
   // range proofs
@@ -5564,7 +5437,7 @@ bool wallet2::fill_mining_context(mining_context& ctx)
     return false;
 
   ctx = mining_context{};
-  ctx.init(wide_difficulty_type(pos_details_resp.pos_basic_difficulty), pos_details_resp.sm, true);
+  ctx.init(wide_difficulty_type(pos_details_resp.pos_basic_difficulty), pos_details_resp.sm);
 
   ctx.last_block_hash = pos_details_resp.last_block_hash;
   ctx.is_pos_allowed = pos_details_resp.pos_mining_allowed;

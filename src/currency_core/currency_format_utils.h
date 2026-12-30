@@ -401,7 +401,6 @@ namespace currency
   size_t get_multisig_out_index(const std::vector<tx_out_v>& outs);
   size_t get_multisig_in_index(const std::vector<txin_v>& inputs);
 
-  uint64_t get_reward_from_miner_tx(const transaction& tx);
 
   //bool get_transaction_hash(const transaction& t, crypto::hash& res, size_t& blob_size);
   bool generate_genesis_block(block& bl);
@@ -466,7 +465,7 @@ namespace currency
   size_t get_service_attachments_count_in_tx(const transaction& tx);
   bool fill_tx_rpc_outputs(tx_rpc_extended_info& tei, const transaction& tx, const transaction_chain_entry* ptce);
 
-  bool fill_block_rpc_details(block_rpc_extended_info& pei_rpc, const block_extended_info& bei_chain, const crypto::hash& h);
+  bool fill_block_rpc_details(block_rpc_extended_info& pei_rpc, const block_extended_info& bei_chain, const crypto::hash& h, uint64_t reward, bool reward_known);
   void append_per_block_increments_for_tx(const transaction& tx, std::unordered_map<uint64_t, uint32_t>& gindices);
   std::string get_word_from_timestamp(uint64_t timestamp, bool use_password);
   uint64_t get_timestamp_from_word(std::string word, bool& password_used, const std::string& buff);

@@ -22,6 +22,7 @@
 #include "common/command_line.h"
 
 #include "blockchain_storage.h"
+#include "native_reward_accounting.h"
 #include "currency_format_utils.h"
 #include "currency_boost_serialization.h"
 #include "currency_core/currency_config.h"
@@ -1213,54 +1214,24 @@ bool blockchain_storage::get_block_by_hash(const crypto::hash &h, block &blk)  c
   return false;
 }
 //------------------------------------------------------------------
-bool blockchain_storage::get_block_reward_by_main_chain_height(const uint64_t height, uint64_t& reward_with_fee) const
+bool blockchain_storage::get_block_reward_by_main_chain_height(const uint64_t height, uint64_t& reward) const
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
-  static const boost::multiprecision::uint128_t amount_max_mp = UINT64_MAX;
-
+  reward = 0;
   if (height >= m_db_blocks.size())
     return false;
 
-  boost::multiprecision::uint128_t reward_with_fee_mp{};
-  if (height != 0)
-    reward_with_fee_mp = m_db_blocks[height]->already_generated_coins - m_db_blocks[height - 1]->already_generated_coins;
-  else
-    reward_with_fee_mp = m_db_blocks[height]->already_generated_coins;
-  
-  if (reward_with_fee_mp > amount_max_mp)
-    return false;
-
-  reward_with_fee = reward_with_fee_mp.convert_to<uint64_t>();
-  return true;
+  return calculate_block_reward_at_height(height, m_db_blocks[height]->block_cumulative_size, reward);
 }
 //------------------------------------------------------------------
-bool blockchain_storage::get_block_reward_by_hash(const crypto::hash &h, uint64_t& reward_with_fee) const
+bool blockchain_storage::get_block_reward_by_hash(const crypto::hash& h, uint64_t& reward) const
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
-  static const boost::multiprecision::uint128_t amount_max_mp = UINT64_MAX;
-
-  block_extended_info bei{};
-  if (!get_block_extended_info_by_hash(h, bei))
-    return false;
-
-  boost::multiprecision::uint128_t reward_with_fee_mp{};
-  if (bei.height != 0)
-  {
-    block_extended_info bei_prev{};
-    if (!get_block_extended_info_by_hash(bei.bl.prev_id, bei_prev))
-      return false;
-    reward_with_fee_mp = bei.already_generated_coins - bei_prev.already_generated_coins;
-  }
-  else
-  {
-    reward_with_fee_mp = bei.already_generated_coins;
-  }
-
-  if (reward_with_fee_mp > amount_max_mp)
-    return false;
-
-  reward_with_fee = reward_with_fee_mp.convert_to<uint64_t>();
-  return true;
+  reward = 0;
+  // Alternative blocks are not fully validated until promoted to the main
+  // chain. Do not present an unverified subsidy as a confirmed reward.
+  auto height = m_db_blocks_index.find(h);
+  return height && get_block_reward_by_main_chain_height(*height, reward);
 }
 //------------------------------------------------------------------
 bool blockchain_storage::is_tx_related_to_altblock(crypto::hash tx_id) const
@@ -1663,17 +1634,22 @@ CHECK_AND_ASSERT_MES(b.miner_tx.vin[1].type() == typeid(txin_zc_input), false, "
   return true;
 }
 //------------------------------------------------------------------
+bool blockchain_storage::calculate_block_reward_at_height(uint64_t height, size_t cumulative_size, uint64_t& reward) const
+{
+  CRITICAL_REGION_LOCAL(m_read_lock);
+  return native_reward_accounting::from_history(height, m_db_blocks.size(), cumulative_size,
+    CURRENCY_REWARD_BLOCKS_WINDOW,
+    [&](uint64_t h) { return m_db_blocks[h]->block_cumulative_size; },
+    [](uint64_t h, size_t size, std::vector<size_t>& history)
+    {
+      return get_block_reward(h, misc_utils::median(history), size);
+    }, reward);
+}
+//------------------------------------------------------------------
 bool blockchain_storage::calculate_block_reward_for_next_top_block(size_t next_block_cumulative_size, uint64_t& block_reward_without_fee) const
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
-
-  std::vector<size_t> last_blocks_sizes;
-  get_last_n_blocks_sizes(last_blocks_sizes, CURRENCY_REWARD_BLOCKS_WINDOW);
-  size_t blocks_size_median = misc_utils::median(last_blocks_sizes);
-  LOG_PRINT_MAGENTA("blocks_size_median = " << blocks_size_median, LOG_LEVEL_2);
-  block_reward_without_fee = get_block_reward(get_top_block_height() + 1, blocks_size_median, next_block_cumulative_size);
-  CHECK_AND_ASSERT_MES(block_reward_without_fee != 0, false, "block size " << next_block_cumulative_size << " is bigger than allowed for this blockchain, blocks_size_median: " << blocks_size_median);
-  return true;
+  return calculate_block_reward_at_height(m_db_blocks.size(), next_block_cumulative_size, block_reward_without_fee);
 }
 //------------------------------------------------------------------
 bool blockchain_storage::validate_miner_transaction(const transaction& miner_tx, 
@@ -2603,7 +2579,12 @@ bool blockchain_storage::get_multisig_id_details(const crypto::hash& ms_id, cryp
 bool blockchain_storage::get_main_block_rpc_details(uint64_t i, block_rpc_extended_info& bei) const
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
+  if (i >= m_db_blocks.size())
+    return false;
   auto core_bei_ptr = m_db_blocks[i];
+  uint64_t reward = 0;
+  if (!get_block_reward_by_main_chain_height(i, reward))
+    return false;
   crypto::hash id = get_block_hash(core_bei_ptr->bl);
   bei.is_orphan = false;
   bei.total_fee = 0;
@@ -2621,8 +2602,7 @@ bool blockchain_storage::get_main_block_rpc_details(uint64_t i, block_rpc_extend
       bei.total_txs_size += bei.transactions_details.back().blob_size;
     }
   }
-  fill_block_rpc_details(bei, *core_bei_ptr, id);
-  return true;
+  return fill_block_rpc_details(bei, *core_bei_ptr, id, reward, true);
 }
 //------------------------------------------------------------------
 bool blockchain_storage::get_main_block_rpc_details(const crypto::hash& id, block_rpc_extended_info& bei) const
@@ -2711,8 +2691,7 @@ bool blockchain_storage::get_alt_block_rpc_details(const block_extended_info& be
     bei.total_fee += bei.transactions_details.back().fee;
   }
 
-  fill_block_rpc_details(bei, bei_core, id);
-  return true;
+  return fill_block_rpc_details(bei, bei_core, id, 0, false);
 }
 //------------------------------------------------------------------
 bool blockchain_storage::get_main_blocks_rpc_details(uint64_t start_offset, size_t count, bool ignore_transactions, std::list<block_rpc_extended_info>& blocks) const
@@ -6884,7 +6863,9 @@ bool blockchain_storage::fill_tx_rpc_details(tx_rpc_extended_info& tei, const tr
   tei.fee = get_tx_fee(tx);
   tei.pub_key = epee::string_tools::pod_to_hex(get_tx_pub_key_from_extra(tx));
   tei.timestamp = timestamp;
-  tei.amount = get_outs_money_amount(tx);
+  // Native outputs are confidential. This field is not the mining reward.
+  tei.amount = 0;
+  tei.amount_known = false;
 
   if (is_short)
     return true;
@@ -7065,6 +7046,8 @@ void blockchain_storage::get_pos_mining_estimate(uint64_t amount_coins,
   uint64_t pos_total_minted_money = 0;
   wide_difficulty_type pos_avg_difficulty = 0;
   // scan blockchain backward for PoS blocks and collect data
+  if (!m_db_blocks.size())
+    return;
   for (size_t h = m_db_blocks.size() - 1; h != 0 && pos_blocks_count < estimated_pos_blocks_count_per_day; --h)
   {
     auto bei = m_db_blocks[h];
@@ -7073,7 +7056,10 @@ void blockchain_storage::get_pos_mining_estimate(uint64_t amount_coins,
     uint64_t ts = get_block_datetime(bei->bl);
     pos_ts_min = min(pos_ts_min, ts);
     pos_ts_max = max(pos_ts_max, ts);
-    pos_total_minted_money += get_reward_from_miner_tx(bei->bl.miner_tx);
+    uint64_t reward = 0;
+    if (!get_block_reward_by_main_chain_height(h, reward))
+      return;
+    pos_total_minted_money += reward;
     pos_avg_difficulty += bei->difficulty;
     ++pos_blocks_count;
   }
