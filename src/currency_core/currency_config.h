@@ -17,7 +17,7 @@
 #endif
 
 #ifdef FORK_DEVNET
-#define CURRENCY_GENESIS_NONCE                          0x43504445564e4554ULL
+#define CURRENCY_GENESIS_NONCE                          0x4350444556484637ULL // CPDEVHF7: separate genesis domain
 #else
 #define CURRENCY_GENESIS_NONCE                          (CURRENCY_FORMATION_VERSION + 101011010121) //bender's nightmare
 #endif
@@ -144,9 +144,9 @@
 
 
 #ifdef FORK_DEVNET
-#define P2P_DEFAULT_PORT                                25121
-#define RPC_DEFAULT_PORT                                25122
-#define STRATUM_DEFAULT_PORT                            25123
+#define P2P_DEFAULT_PORT                                25221
+#define RPC_DEFAULT_PORT                                25222
+#define STRATUM_DEFAULT_PORT                            25223
 #define P2P_NETWORK_ID_TESTNET_FLAG                     0
 #define P2P_MAINTAINERS_PUB_KEY                         "0000000000000000000000000000000000000000000000000000000000000000"
 #define DIFFICULTY_POS_STARTER                          1
@@ -260,7 +260,7 @@ static_assert(CURRENCY_FORMATION_VERSION == 103);
 
 #ifdef FORK_DEVNET
 #define CURRENCY_NAME_ABR                               "CPDEV"
-#define CURRENCY_NAME_BASE                              "CryptoPlatform-devnet"
+#define CURRENCY_NAME_BASE                              "CryptoPlatform-devnet-modern"
 #define CURRENCY_NAME_SHORT_BASE                        CURRENCY_NAME_BASE
 #define CURRENCY_NAME                                   CURRENCY_NAME_BASE
 #define CURRENCY_NAME_SHORT                             CURRENCY_NAME_BASE
@@ -302,25 +302,25 @@ static_assert(CURRENCY_FORMATION_VERSION == 103);
 
 
 #ifdef FORK_DEVNET
-#define CURRENCY_POOLDATA_FOLDERNAME_OLD                "forkdev-poolstate"
+#define CURRENCY_POOLDATA_FOLDERNAME_OLD                "forkmodern-poolstate"
 #else
 #define CURRENCY_POOLDATA_FOLDERNAME_OLD                "poolstate"
 #endif
 #ifdef FORK_DEVNET
-#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_OLD          "forkdev-blockchain"
+#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_OLD          "forkmodern-blockchain"
 #else
 #define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_OLD          "blockchain"
 #endif
 
 
 #ifdef FORK_DEVNET
-#define CURRENCY_POOLDATA_FOLDERNAME_PREFIX             "forkdev-poolstate_"
+#define CURRENCY_POOLDATA_FOLDERNAME_PREFIX             "forkmodern-poolstate_"
 #else
 #define CURRENCY_POOLDATA_FOLDERNAME_PREFIX             "poolstate_"
 #endif
 #define CURRENCY_POOLDATA_FOLDERNAME_SUFFIX             "_v1"
 #ifdef FORK_DEVNET
-#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_PREFIX       "forkdev-blockchain_" 
+#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_PREFIX       "forkmodern-blockchain_" 
 #else
 #define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_PREFIX       "blockchain_" 
 #endif
@@ -332,7 +332,7 @@ static_assert(CURRENCY_FORMATION_VERSION == 103);
 
 
 #ifdef FORK_DEVNET
-#define P2P_NET_DATA_FILENAME                           "forkdev-p2pstate-" FORK_DEVNET_GENESIS_HASH ".bin"
+#define P2P_NET_DATA_FILENAME                           "forkmodern-p2pstate-" FORK_DEVNET_GENESIS_HASH ".bin"
 #else
 #define P2P_NET_DATA_FILENAME                           "p2pstate.bin"
 #endif
@@ -373,7 +373,22 @@ static_assert((BC_OFFERS_CURRENT_OFFERS_SERVICE_ARCHIVE_VER) < 256, "Boost offer
 #define BLOCK_MAJOR_VERSION_INITIAL                     0
 
 /////// Hard forks setup //////////////////////////////
-#ifndef TESTNET
+#ifdef FORK_DEVNET
+// CryptoPlatform starts with the latest supported protocol. Height 0 is the
+// special legacy-format genesis; all current rules govern every ordinary block.
+// AFTER_HEIGHT is exclusive. Keep the descriptor for future protocol upgrades.
+#define ZANO_HARDFORK_01_AFTER_HEIGHT                   0
+#define ZANO_HARDFORK_02_AFTER_HEIGHT                   0
+#define ZANO_HARDFORK_03_AFTER_HEIGHT                   0
+#define ZANO_HARDFORK_04_AFTER_HEIGHT                   0
+#define ZANO_HARDFORK_04_TIMESTAMP_ACTUAL               0ull // no historical HF4 timestamp on this network
+#define ZANO_HARDFORK_05_AFTER_HEIGHT                   0
+#define ZANO_HARDFORK_05_MIN_BUILD_VER                  382
+#define ZANO_HARDFORK_06_AFTER_HEIGHT                   0
+#define ZANO_HARDFORK_06_MIN_BUILD_VER                  501
+#define ZANO_HARDFORK_07_AFTER_HEIGHT                   0
+#define ZANO_HARDFORK_07_MIN_BUILD_VER                  600
+#elif !defined(TESTNET)
 // Mainnet
 #define ZANO_HARDFORK_01_AFTER_HEIGHT                   194624    // 2019-09-21 20:25:16
 #define ZANO_HARDFORK_02_AFTER_HEIGHT                   999999    // 2021-04-05 09:11:45

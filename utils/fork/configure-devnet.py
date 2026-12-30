@@ -9,7 +9,7 @@ import pathlib
 import re
 import sys
 
-NETWORK = "crypto-platform-devnet-v1"
+NETWORK = "crypto-platform-devnet-modern-v1"
 TOTAL = "10000000000000000000"
 COIN = "1000000000000"
 BANNER = "CANDIDATE ONLY - NOT A VALIDATED MAINNET GENESIS"
@@ -80,6 +80,7 @@ def render(report=None):
     network_id = hashlib.sha256((NETWORK + ":" + genesis).encode("ascii")).digest()[:16]
     return (
         "#pragma once\n"
+        f'#define FORK_DEVNET_NETWORK_NAME "{NETWORK}"\n'
         f"#define FORK_DEVNET_HAS_GENESIS {int(bool(report))}\n"
         f'#define FORK_DEVNET_GENESIS_HASH "{genesis}"\n'
         f'#define FORK_DEVNET_GENESIS_TX_HASH "{tx_hash}"\n'

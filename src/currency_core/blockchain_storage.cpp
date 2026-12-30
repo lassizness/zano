@@ -668,6 +668,9 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
     if(block_ptr->bl.miner_tx.hardfork_id != ZANO_ACTIVE_HARDFORKS_TOTAL - 1)
     {
       LOG_PRINT_RED_L0("The blockchain is not compliant with the most recent hardfork " << ZANO_ACTIVE_HARDFORKS_TOTAL - 1 << ", block " << m_core_runtime_config.hard_forks.m_height_the_hardfork_n_active_after[ZANO_ACTIVE_HARDFORKS_TOTAL - 1] + 1 << " has hardfork_id " << block_ptr->bl.miner_tx.hardfork_id);
+#ifdef FORK_DEVNET
+      CHECK_AND_ASSERT_MES(false, false, "Incompatible CryptoPlatform protocol history; refusing to truncate the devnet database");
+#else
       LOG_PRINT_L0("Truncating blockchain to last compliant block " << m_core_runtime_config.hard_forks.m_height_the_hardfork_n_active_after[ZANO_ACTIVE_HARDFORKS_TOTAL - 1] << "...");
       m_is_irreverseble_prunning_on = true;
       {
@@ -676,6 +679,7 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
         truncate_blockchain(m_core_runtime_config.hard_forks.m_height_the_hardfork_n_active_after[ZANO_ACTIVE_HARDFORKS_TOTAL - 1] + 1);
       }
       LOG_PRINT_L0("Blockchain truncated to last compliant block " << m_core_runtime_config.hard_forks.m_height_the_hardfork_n_active_after[ZANO_ACTIVE_HARDFORKS_TOTAL - 1]);
+#endif
     }
   }
 

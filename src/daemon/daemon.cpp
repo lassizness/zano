@@ -241,6 +241,31 @@ int main(int argc, char* argv[])
   if (exit_requested)
     return EXIT_SUCCESS;
 
+#ifdef FORK_DEVNET
+  // Fail before opening logs, peers, pool or storage in a legacy devnet directory.
+  const boost::filesystem::path selected_dir(epee::string_encoding::utf8_to_wstring(
+    command_line::get_arg(vm, command_line::arg_data_dir)));
+  boost::system::error_code dir_ec;
+  if (boost::filesystem::exists(selected_dir, dir_ec))
+  {
+    boost::filesystem::directory_iterator it(selected_dir, dir_ec), end;
+    for (; !dir_ec && it != end; it.increment(dir_ec))
+    {
+      const auto name = it->path().filename().string<std::string>();
+      if (name.find("forkdev-blockchain") == 0 || name.find("forkdev-poolstate") == 0)
+      {
+        std::cerr << "Legacy CryptoPlatform devnet directory; use a new data directory for the modern protocol." << std::endl;
+        return EXIT_FAILURE;
+      }
+    }
+  }
+  if (dir_ec && dir_ec != boost::system::errc::make_error_condition(boost::system::errc::no_such_file_or_directory))
+  {
+    std::cerr << "Cannot inspect CryptoPlatform data directory: " << dir_ec.message() << std::endl;
+    return EXIT_FAILURE;
+  }
+#endif
+
   //set up logging options
   std::string log_dir = data_dir;
   std::string log_file_name = log_space::log_singletone::get_default_log_file();
