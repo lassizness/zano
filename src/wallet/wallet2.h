@@ -51,7 +51,7 @@
 #include "fork_pos_policy.h"
 #endif
 
-#define WALLET_DEFAULT_TX_SPENDABLE_AGE                               CURRENCY_HF4_MANDATORY_MIN_COINAGE
+#define WALLET_DEFAULT_TX_SPENDABLE_AGE                               CURRENCY_NATIVE_MIN_COINAGE
 #define WALLET_POS_MINT_CHECK_HEIGHT_INTERVAL                         1
 #define WALLET_CONCISE_MODE_MAX_REORG_BLOCKS                          CURRENCY_BLOCKS_PER_DAY * 7 //week
 #define WALLET_CONCISE_MODE_MOBILE_MAX_HISTORY_SIZE                   500
@@ -163,7 +163,6 @@ namespace tools
     std::atomic<uint64_t> m_last_sync_percent = 0;
     mutable uint64_t m_current_wallet_file_size = 0;
     bool m_use_assets_whitelisting = true;    
-    mutable std::optional<bool> m_has_bare_unspent_outputs; // recalculated each time the balance() is called
 
     // variables that should be part of state data object but should not be stored during serialization
     mutable std::atomic<bool> m_whitelist_updated = false;
@@ -374,14 +373,6 @@ namespace tools
       mutable crypto::hash tx_hash_ = currency::null_hash;
     };
 
-    struct batch_of_bare_unspent_outs
-    {
-      std::vector<uint64_t> tids;
-      uint64_t total_amount = 0;
-      bool additional_tid = false; // additional zc transfer if total_amount < min fee
-      uint64_t additional_tid_amount = 0;
-    };
-
     private:
       struct mix_input_plan
       {
@@ -431,12 +422,6 @@ namespace tools
     void set_do_rise_transfer(bool do_rise) { m_do_rise_transfer = do_rise; }
 
     bool has_related_alias_entry_unconfirmed(const currency::transaction& tx);
-    bool has_bare_unspent_outputs() const;
-    bool get_bare_unspent_outputs_stats(std::vector<batch_of_bare_unspent_outs>& buo_txs) const;
-    bool sweep_bare_unspent_outputs(const currency::account_public_address& target_address, const std::vector<batch_of_bare_unspent_outs>& tids_grouped_by_txs,
-      std::function<void(size_t batch_index, const currency::transaction& tx, uint64_t amount, uint64_t fee, bool sent_ok, const std::string& err)> on_tx_sent);
-    bool sweep_bare_unspent_outputs(const currency::account_public_address& target_address, const std::vector<batch_of_bare_unspent_outs>& tids_grouped_by_txs,
-      size_t& total_txs_sent, uint64_t& total_amount_sent, uint64_t& total_fee, uint64_t& total_bare_outs_sent);
     void handle_unconfirmed_tx(process_transaction_context& ptc);
     void scan_tx_pool(bool& has_related_alias_in_unconfirmed);
     void refresh();

@@ -22,7 +22,7 @@ namespace currency
     uint64_t max_alt_blocks;
     crypto::public_key alias_validation_pubkey;
     core_time_func_t get_core_time;
-    uint64_t hf4_minimum_mixins;
+    uint64_t minimum_decoys;
     wide_difficulty_type max_pos_difficulty;
 
     int minimum_peer_build = 600;
@@ -43,7 +43,7 @@ namespace currency
     pc.tx_pool_min_fee = TX_MINIMUM_FEE;
     pc.tx_default_fee = TX_DEFAULT_FEE;
     pc.max_alt_blocks = CURRENCY_ALT_BLOCK_MAX_COUNT;
-    pc.hf4_minimum_mixins = CURRENCY_HF4_MANDATORY_DECOY_SET_SIZE;
+    pc.minimum_decoys = CURRENCY_NATIVE_MIN_DECOYS;
     pc.max_pos_difficulty = wide_difficulty_type(POS_MAX_DIFFICULTY_ALLOWED);
     
 

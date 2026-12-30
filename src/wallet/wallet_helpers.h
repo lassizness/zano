@@ -66,7 +66,6 @@ namespace tools
     wi = AUTO_VAL_INIT_T(view::wallet_info);
     get_wallet_info_unlocked(w, wi);
     w.balance(wi.balances, wi.mined_total);
-    wi.has_bare_unspent_outputs = w.has_bare_unspent_outputs();
     wi.est_iterations_per_pos_block = estimate_iterations_per_pos_block(wi.balances);
     return true;
   }

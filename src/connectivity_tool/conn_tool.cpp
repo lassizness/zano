@@ -936,9 +936,9 @@ bool handle_generate_integrated_address(po::variables_map& vm)
     payment_id_bin = payment_id;
   }
 
-  if (payment_id_bin.size() != CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE && !command_line::has_arg(vm, arg_allow_legacy_payment_id_size))
+  if (payment_id_bin.size() != CURRENCY_INTRINSIC_PAYMENT_ID_SIZE && !command_line::has_arg(vm, arg_allow_legacy_payment_id_size))
   {
-    std::cout << "ERROR: invalid payment id size: " << payment_id_bin.size() << " bytes. Expected: " << CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE << " bytes." << ENDL;
+    std::cout << "ERROR: invalid payment id size: " << payment_id_bin.size() << " bytes. Expected: " << CURRENCY_INTRINSIC_PAYMENT_ID_SIZE << " bytes." << ENDL;
     return false;
   }
 

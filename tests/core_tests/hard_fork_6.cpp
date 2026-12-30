@@ -470,7 +470,7 @@ bool hard_fork_6_intrinsic_payment_id_rpc_test::c1(currency::core& c, size_t ev_
 {
   bool r = false;
 
-  payment_id_t long_legacy_payment_id(CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE + 1, '\0');
+  payment_id_t long_legacy_payment_id(CURRENCY_INTRINSIC_PAYMENT_ID_SIZE + 1, '\0');
   crypto::generate_random_bytes(long_legacy_payment_id.size(), long_legacy_payment_id.data());
   std::string long_legacy_payment_id_hex = epee::string_tools::buff_to_hex_nodelimer(long_legacy_payment_id);
   payment_id_t short_payment_id  = convert_payment_id(1836);

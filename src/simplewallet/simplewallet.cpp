@@ -2006,10 +2006,10 @@ bool simple_wallet::transfer_impl(const std::vector<std::string> &args_, uint64_
         }
         else
         {
-          // it means embedded_payment_id.size() > CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE
+          // it means embedded_payment_id.size() > CURRENCY_INTRINSIC_PAYMENT_ID_SIZE
           if (!legacy_prefix)
           {
-            fail_msg_writer() << "payment_id embeded into integrated address " << arg_address << " is too long, maximum is " << epee::string_tools::num_to_string_fast(CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE) << " bytes";
+            fail_msg_writer() << "payment_id embeded into integrated address " << arg_address << " is too long, maximum is " << epee::string_tools::num_to_string_fast(CURRENCY_INTRINSIC_PAYMENT_ID_SIZE) << " bytes";
             return true;
           }
           if (i != 0)
@@ -2287,7 +2287,7 @@ bool simple_wallet::integrated_address(const std::vector<std::string> &args)
     if (!currency::is_payment_id_size_ok(payment_id, m_allow_legacy_payment_id_size))
     {
       fail_msg_writer() << "payment id is too long: " << payment_id.size() << " bytes, max allowed: "
-        << (m_allow_legacy_payment_id_size ? BC_PAYMENT_ID_SERVICE_SIZE_MAX : CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE)
+        << (m_allow_legacy_payment_id_size ? BC_PAYMENT_ID_SERVICE_SIZE_MAX : CURRENCY_INTRINSIC_PAYMENT_ID_SIZE)
         << " bytes";
       return true;
     }
@@ -2299,7 +2299,7 @@ bool simple_wallet::integrated_address(const std::vector<std::string> &args)
   }
 
   // args.size() == 0
-  std::string payment_id(CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE, ' ');
+  std::string payment_id(CURRENCY_INTRINSIC_PAYMENT_ID_SIZE, ' ');
   crypto::generate_random_bytes(payment_id.size(), &payment_id.front());
   std::string payment_id_hex = epee::string_tools::buff_to_hex_nodelimer(payment_id);
   success_msg_writer(false) << "this wallet standard address:       " << m_wallet->get_account().get_public_address_str();
@@ -3147,7 +3147,7 @@ bool simple_wallet::sweep_below(const std::vector<std::string> &args)
 
   size_t decimal_point = CURRENCY_DISPLAY_DECIMAL_POINT;
   crypto::public_key asset_id = native_coin_asset_id;
-  size_t fake_outs_count = CURRENCY_HF4_MANDATORY_DECOY_SET_SIZE;
+  size_t fake_outs_count = CURRENCY_NATIVE_MIN_DECOYS;
   if (!string_tools::get_xtype_from_string(fake_outs_count, args[0]))
   {
     if (!epee::string_tools::parse_tpod_from_hex_string(args[0], asset_id))

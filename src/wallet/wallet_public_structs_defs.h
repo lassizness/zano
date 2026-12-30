@@ -6,6 +6,7 @@
 
 #pragma once
 #include <vector>
+#include <stdexcept>
 #include "serialization/keyvalue_helper_structs.h"
 #include "currency_protocol/currency_protocol_defs.h"
 #include "currency_core/currency_basic.h"
@@ -21,10 +22,6 @@ const uint64_t WALLET_GLOBAL_OUTPUT_INDEX_UNDEFINED = std::numeric_limits<uint64
 
 const boost::uuids::uuid RPC_INTERNAL_UI_CONTEXT = {0, 1, 1, 0, 1, 1, 1, 0, 1, 0, 0, 1, 2, 1, 0, 0}; //Bender's nightmare 
 
-namespace tools::legacy
-{
-  struct wallet_transfer_info_hf5;
-}
   
 namespace tools::wallet_public
 {
@@ -217,7 +214,8 @@ namespace tools::wallet_public
 
     BOOST_SERIALIZATION_CURRENT_ARCHIVE_VER(14)
     BEGIN_BOOST_SERIALIZATION()
-      BOOST_CHAIN_TRANSITION_VER(12, tools::legacy::wallet_transfer_info_hf5)
+      if (ver != current_boost_version_serialization_version)
+        throw std::runtime_error("Unsupported wallet transfer archive version");
       BOOST_SERIALIZE(timestamp)
       BOOST_SERIALIZE(tx_hash)
       BOOST_SERIALIZE(height)
@@ -573,7 +571,6 @@ namespace tools::wallet_public
       uint64_t                  transfers_count;
       uint64_t                  transfer_entries_count;
       bool                      is_whatch_only;
-      bool                      has_bare_unspent_outputs;
       std::vector<epee::kvserializable_pair<std::string, std::vector<std::string>>> utxo_distribution;
       uint64_t                  current_height;
 
@@ -584,7 +581,6 @@ namespace tools::wallet_public
         KV_SERIALIZE(transfers_count)          DOC_DSCR("Represent number of transactions that happened to this wallet(basically tx history)")  DOC_EXMP(11) DOC_END
         KV_SERIALIZE(transfer_entries_count)   DOC_DSCR("Represent number of internal entries count(each entry represent tx output that have been addressed to this wallet)")  DOC_EXMP(24) DOC_END
         KV_SERIALIZE(is_whatch_only)           DOC_DSCR("Shows if the wallet is watch-only")  DOC_EXMP(false) DOC_END
-        KV_SERIALIZE(has_bare_unspent_outputs) DOC_DSCR("Shows if the wallet still has UTXO from pre-zarcanum era")  DOC_EXMP(false) DOC_END
         KV_SERIALIZE(utxo_distribution)        DOC_DSCR("UTXO distribution for this particular wallet: disabled right now")  DOC_END
         KV_SERIALIZE(current_height)           DOC_DSCR("Current wallet/daemon height")  DOC_EXMP(112132) DOC_END
       END_KV_SERIALIZE_MAP()
@@ -1173,60 +1169,6 @@ namespace tools::wallet_public
     };
   };
 
-  struct COMMAND_RPC_GET_BARE_OUTS_STATS
-  {
-    DOC_COMMAND("Return information about wallet's pre-zarcanum era outputs. Those outputs should be converted to post-zarcanum varian with trnasfering it sooner or later. (Only outputs that have been created in Zarcanum era can participaet in staking)");
-
-
-    struct request
-    {
-      BEGIN_KV_SERIALIZE_MAP()
-      END_KV_SERIALIZE_MAP()
-    };
-
-    struct response
-    {
-      uint64_t      total_bare_outs;
-      uint64_t      total_amount;
-      uint64_t      expected_total_fee;
-      uint64_t      txs_count;
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(total_bare_outs)     DOC_DSCR("Total number of inspent bare outputs in the wallet.") DOC_EXMP(112) DOC_END
-        KV_SERIALIZE(total_amount)        DOC_DSCR("Total amount of native coins involved in bare outputs.") DOC_EXMP(12000000000000) DOC_END
-        KV_SERIALIZE(expected_total_fee)  DOC_DSCR("Expected total transaction fee required for processing the transaction.") DOC_EXMP(10000000000) DOC_END
-        KV_SERIALIZE(txs_count)           DOC_DSCR("Total number of transactions needed to convert all bare outputs .") DOC_EXMP(2) DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-  };
-
-  struct COMMAND_RPC_SWEEP_BARE_OUTS
-  {
-    DOC_COMMAND("Execute transactions needed be convert all bare(pre-zarcanum) outputs to post-zarcanum outputs. (Only outputs that have been created in Zarcanum era can participaet in staking)");
-
-
-    struct request
-    {
-      BEGIN_KV_SERIALIZE_MAP()
-      END_KV_SERIALIZE_MAP()
-    };
-
-    struct response
-    {
-      uint64_t      bare_outs_swept;
-      uint64_t      amount_swept;
-      uint64_t      fee_spent;
-      uint64_t      txs_sent;
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(bare_outs_swept)   DOC_DSCR("Number of bare outputs swept in the transactions.") DOC_EXMP(112) DOC_END
-        KV_SERIALIZE(amount_swept)      DOC_DSCR("Amount of native coins swept in the transactions.") DOC_EXMP(12000000000000) DOC_END
-        KV_SERIALIZE(fee_spent)         DOC_DSCR("Total fee spent on the transactions.") DOC_EXMP(10000000000) DOC_END
-        KV_SERIALIZE(txs_sent)          DOC_DSCR("Total number of transactions sent.") DOC_EXMP(2) DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-  };
-
   struct COMMAND_SIGN_TRANSFER
   {
     DOC_COMMAND("Sign transaction with the wallet's keys");
@@ -1752,7 +1694,6 @@ namespace tools::wallet_public
     std::string path;
     bool is_auditable;
     bool is_watch_only;
-    bool has_bare_unspent_outputs;
     uint64_t current_pos_attempts;              //every attempt happens every 2 seconds
     uint64_t est_iterations_per_pos_block;      //estimated iterations for PoS block, valid only if balances valid, 
 
@@ -1764,7 +1705,6 @@ namespace tools::wallet_public
       KV_SERIALIZE(path)                        DOC_DSCR("Path to wallet file")          DOC_EXMP("/some/path/to/wallet/file.zan") DOC_END
       KV_SERIALIZE(is_auditable)                DOC_DSCR("Flag indicating whether the wallet is auditable")             DOC_EXMP(false) DOC_END
       KV_SERIALIZE(is_watch_only)               DOC_DSCR("Flag indicating whether the wallet is watch-only")            DOC_EXMP(false) DOC_END
-      KV_SERIALIZE(has_bare_unspent_outputs)    DOC_DSCR("Flag indicating whether the wallet has bare unspent outputs(pre-zarcanum outputs)") DOC_EXMP(false) DOC_END
       KV_SERIALIZE(current_pos_attempts)        DOC_DSCR("Current POS iterations that reset after PoS block found, used to calculate estimation of the next PoS block time(attempt is happening every 2 seconds)") DOC_EXMP(12344) DOC_END
       KV_SERIALIZE(est_iterations_per_pos_block)DOC_DSCR("Estimated iterations needed to find PoS block with given balance, valid only if balances valid") DOC_EXMP(464400000) DOC_END
     END_KV_SERIALIZE_MAP()
@@ -2377,4 +2317,4 @@ namespace tools::wallet_public
 
 LOOP_BACK_BOOST_SERIALIZATION_VERSION(tools::wallet_public::wallet_transfer_info);
 
-#include "wallet_public_structs_backward_comp.h"
+

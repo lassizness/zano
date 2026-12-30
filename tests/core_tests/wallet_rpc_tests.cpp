@@ -1959,7 +1959,7 @@ bool wallet_rpc_hardfork_verification::c1(currency::core& c, size_t, const std::
   miner_wlt->get_debug_events_dispatcher()
     .SUBSCIRBE_DEBUG_EVENT<wde_error_type>([&](const wde_error_type& e)
     {
-      if (e == wde_pulling_hardforks_missmatch)
+      if (e == wde_protocol_version_mismatch)
         hf_mismatch_err = true;
     });
 
@@ -5061,14 +5061,14 @@ bool wallet_rpc_sweep_below::c1(currency::core& c, size_t ev_index, const std::v
     dan_wlt->refresh();
 
     currency::core_runtime_config sweep_decoy_config = c.get_blockchain_storage().get_core_runtime_config();
-    sweep_decoy_config.hf4_minimum_mixins = CURRENCY_HF4_MANDATORY_DECOY_SET_SIZE;
+    sweep_decoy_config.minimum_decoys = CURRENCY_NATIVE_MIN_DECOYS;
     c.get_blockchain_storage().set_core_runtime_config(sweep_decoy_config);
     miner_wlt->set_core_runtime_config(sweep_decoy_config);
     alice_wlt->set_core_runtime_config(sweep_decoy_config);
     bob_wlt->set_core_runtime_config(sweep_decoy_config);
     carol_wlt->set_core_runtime_config(sweep_decoy_config);
     dan_wlt->set_core_runtime_config(sweep_decoy_config);
-    CHECK_AND_ASSERT_MES(sweep_decoy_config.hf4_minimum_mixins > 0, false, "case WO: hf4_minimum_mixins must be nonzero");
+    CHECK_AND_ASSERT_MES(sweep_decoy_config.minimum_decoys > 0, false, "case WO: minimum_decoys must be nonzero");
 
     const uint64_t dan_asset_initial  = dan_wlt->balance(custom_asset_id);
     const uint64_t dan_native_initial = dan_wlt->balance(currency::native_coin_asset_id);
@@ -5127,7 +5127,7 @@ bool wallet_rpc_sweep_below::c1(currency::core& c, size_t ev_index, const std::v
     for (const auto& batch : trace_proxy->m_v4_request.batches)
     {
       CHECK_AND_ASSERT_EQ(batch.input_amount, 0);
-      CHECK_AND_ASSERT_EQ(batch.heights.size(), CURRENCY_HF4_MANDATORY_DECOY_SET_SIZE + 1);
+      CHECK_AND_ASSERT_EQ(batch.heights.size(), CURRENCY_NATIVE_MIN_DECOYS + 1);
       CHECK_AND_ASSERT_MES(batch.global_offsets.empty(), false, "case WO: ZC input used bare candidates");
     }
     CHECK_AND_ASSERT_EQ(trace_proxy->m_v4_response.status, std::string(API_RETURN_CODE_OK));
@@ -5167,7 +5167,7 @@ bool wallet_rpc_sweep_below::c1(currency::core& c, size_t ev_index, const std::v
     CHECK_AND_ASSERT_EQ(pool_txs.front().vin.size(), 3);
     for (const auto& input : pool_txs.front().vin)
       CHECK_AND_ASSERT_MES(input.type() == typeid(txin_zc_input), false, "case WO: sweep_below produced a non-ZC input");
-    CHECK_AND_ASSERT_MES(check_mixin_value_for_each_input(CURRENCY_HF4_MANDATORY_DECOY_SET_SIZE, get_transaction_hash(pool_txs.front()), c), false,
+    CHECK_AND_ASSERT_MES(check_mixin_value_for_each_input(CURRENCY_NATIVE_MIN_DECOYS, get_transaction_hash(pool_txs.front()), c), false,
       "case WO: unexpected sweep_below ring size");
 
     // mine and verify Carol received
@@ -5323,7 +5323,7 @@ bool wallet_rpc_sweep_below::c1(currency::core& c, size_t ev_index, const std::v
     for (const auto& batch : trace_proxy->m_v4_request.batches)
     {
       CHECK_AND_ASSERT_EQ(batch.input_amount, 0);
-      CHECK_AND_ASSERT_EQ(batch.heights.size(), CURRENCY_HF4_MANDATORY_DECOY_SET_SIZE + 1);
+      CHECK_AND_ASSERT_EQ(batch.heights.size(), CURRENCY_NATIVE_MIN_DECOYS + 1);
       CHECK_AND_ASSERT_MES(batch.global_offsets.empty(), false, "case max_inputs=2: ZC input used bare candidates");
     }
     CHECK_AND_ASSERT_EQ(trace_proxy->m_v4_response.status, std::string(API_RETURN_CODE_OK));
@@ -5337,7 +5337,7 @@ bool wallet_rpc_sweep_below::c1(currency::core& c, size_t ev_index, const std::v
     r = c.get_pool_transactions(pool_txs);
     CHECK_AND_ASSERT_MES(r && pool_txs.size() == 1, false, "case max_inputs=2: get_pool_transactions failed");
     CHECK_AND_ASSERT_EQ(pool_txs.front().vin.size(), 2);
-    CHECK_AND_ASSERT_MES(check_mixin_value_for_each_input(CURRENCY_HF4_MANDATORY_DECOY_SET_SIZE, get_transaction_hash(pool_txs.front()), c), false,
+    CHECK_AND_ASSERT_MES(check_mixin_value_for_each_input(CURRENCY_NATIVE_MIN_DECOYS, get_transaction_hash(pool_txs.front()), c), false,
       "case max_inputs=2: unexpected sweep_below ring size");
 
     r = mine_next_pow_blocks_in_playtime(m_accounts[MINER_ACC_IDX].get_public_address(), c, CURRENCY_MINED_MONEY_UNLOCK_WINDOW + 1);

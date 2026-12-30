@@ -88,11 +88,11 @@ namespace currency
           }
           else
           {
-            // it means embedded_payment_id.size() > CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE
+            // it means embedded_payment_id.size() > CURRENCY_INTRINSIC_PAYMENT_ID_SIZE
             if (!allow_legacy_payment_id_size)
             {
               er.code = WALLET_RPC_ERROR_CODE_WRONG_PAYMENT_ID;
-              er.message = std::string("payment_id embeded into integrated address ") + it->address + " is too long, maximum is " + epee::string_tools::num_to_string_fast(CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE) + " bytes";
+              er.message = std::string("payment_id embeded into integrated address ") + it->address + " is too long, maximum is " + epee::string_tools::num_to_string_fast(CURRENCY_INTRINSIC_PAYMENT_ID_SIZE) + " bytes";
               return false;
             }
             if (it != destinations_in_api.begin())

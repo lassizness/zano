@@ -115,10 +115,6 @@ namespace tools
       LOG_PRINT_L0("Wallet migration: removed " << removed_count << " legacy unconfirmed payment entries");
   }
   //---------------------------------------------------------------
-  void legacy::wallet_transfer_info_hf5::restore_fee_from_tx()
-  {
-    fee = currency::is_coinbase(tx) ? 0 : currency::get_tx_fee(tx);
-  }
   //---------------------------------------------------------------
   uint64_t wallet2::get_max_unlock_time_from_receive_indices(const currency::transaction& tx, const wallet_public::employed_tx_entries& td)
   {
@@ -1861,14 +1857,14 @@ void wallet2::pull_blocks(size_t& blocks_added, std::atomic<bool>& stop, bool& f
   if (!r)
     throw error::no_connection_to_daemon(LOCATION_STR, "getblocks.bin");
 
-  // check if wallet are "on the same hardfork" with daemon with latest height of daemon
+  // Require the native protocol version.
   if(res.protocol_version != CURRENT_TRANSACTION_VERSION)
   {
     LOG_ERROR("Daemon protocol version (" << res.protocol_version
                                                    << ") at heigh (" << res.current_height << "), while wallet requires protocol version (" << CURRENT_TRANSACTION_VERSION << ") at a given height");
-    m_debug_events_dispatcher.RAISE_DEBUG_EVENT(wde_pulling_hardforks_missmatch);
+    m_debug_events_dispatcher.RAISE_DEBUG_EVENT(wde_protocol_version_mismatch);
     m_core_proxy->set_incompatible_server_flag(true);
-    THROW_IF_TRUE_WALLET_EX(true, error::wallet_internal_error, "Daemon and wallet ver validation failed, hardforks missmatch");
+    THROW_IF_TRUE_WALLET_EX(true, error::wallet_internal_error, "Daemon and wallet protocol versions do not match");
   }
 
 
@@ -1912,16 +1908,16 @@ void wallet2::pull_blocks(size_t& blocks_added, std::atomic<bool>& stop, bool& f
     "wrong daemon response: m_start_height=" + std::to_string(res.start_height) +
     " not less than local blockchain size=" + std::to_string(get_blockchain_current_size()));
 
-  //check if wallet are "on the same hardfork" with daemon with latest height of daemon
+  // Verify the native protocol version after any genesis reset.
   //we have two entries of the same code for now, after all daemons would be updated to lates version we can get rid of this
   //one, as older version doesn't fill protocol_version if genesis mismatch
   if (res.protocol_version != CURRENT_TRANSACTION_VERSION)
   {    
     LOG_ERROR("Daemon protocol version (" << res.protocol_version 
       << ") at heigh (" << res.current_height << "), while wallet requires protocol version (" << CURRENT_TRANSACTION_VERSION  << ") at a given height");
-    m_debug_events_dispatcher.RAISE_DEBUG_EVENT(wde_pulling_hardforks_missmatch);
+    m_debug_events_dispatcher.RAISE_DEBUG_EVENT(wde_protocol_version_mismatch);
     m_core_proxy->set_incompatible_server_flag(true);
-    THROW_IF_TRUE_WALLET_EX(true, error::wallet_internal_error, "Daemon and wallet ver validation failed, hardforks missmatch");
+    THROW_IF_TRUE_WALLET_EX(true, error::wallet_internal_error, "Daemon and wallet protocol versions do not match");
   }
   
 
@@ -2177,53 +2173,6 @@ bool wallet2::has_related_alias_entry_unconfirmed(const currency::transaction& t
 
   }
   return false;
-}
-//----------------------------------------------------------------------------------------------------
-bool wallet2::has_bare_unspent_outputs() const
-{
-  // Recompute from actual wallet outputs until the native genesis codec lands.
-  balance();
-
-  WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(m_has_bare_unspent_outputs.has_value(), "m_has_bare_unspent_outputs has no value after balance()");
-
-  return m_has_bare_unspent_outputs.value();
-}
-//----------------------------------------------------------------------------------------------------
-#define MAX_INPUTS_FOR_SIMPLE_TX_EURISTIC 20
-bool wallet2::get_bare_unspent_outputs_stats(std::vector<batch_of_bare_unspent_outs>& groups) const
-{
-  groups.clear();
-  return false; // Native wallets cannot migrate a previous chain's outputs.
-}
-//----------------------------------------------------------------------------------------------------
-bool wallet2::sweep_bare_unspent_outputs(const currency::account_public_address& target_address, const std::vector<batch_of_bare_unspent_outs>& tids_grouped_by_txs,
-  std::function<void(size_t batch_index, const currency::transaction& tx, uint64_t amount, uint64_t fee, bool sent_ok, const std::string& err)> on_tx_sent)
-{
-  // Retain the callable API for now, but do not attempt a legacy migration.
-  (void)target_address;
-  (void)tids_grouped_by_txs;
-  (void)on_tx_sent;
-  return false;
-}
-//----------------------------------------------------------------------------------------------------
-bool wallet2::sweep_bare_unspent_outputs(const currency::account_public_address& target_address, const std::vector<batch_of_bare_unspent_outs>& tids_grouped_by_txs,
-  size_t& total_txs_sent, uint64_t& total_amount_sent, uint64_t& total_fee_spent, uint64_t& total_bare_outs_sent)
-{
-  total_txs_sent = 0;
-  total_amount_sent = 0;
-  total_fee_spent = 0;
-  total_bare_outs_sent = 0;
-  auto on_tx_sent_callback = [&](size_t batch_index, const currency::transaction& tx, uint64_t amount, uint64_t fee, bool sent_ok, const std::string& err) {
-    if (sent_ok)
-    {
-      total_bare_outs_sent += count_type_in_variant_container<txin_to_key>(tx.vin);
-      ++total_txs_sent;
-      total_fee_spent += fee;
-      total_amount_sent += amount;
-    }
-    };
-
-  return sweep_bare_unspent_outputs(target_address, tids_grouped_by_txs, on_tx_sent_callback);
 }
 //----------------------------------------------------------------------------------------------------
 uint64_t wallet2::get_directly_spent_transfer_index_by_input_in_tracking_wallet(const currency::txin_to_key& intk)
@@ -3593,7 +3542,6 @@ uint64_t wallet2::balance(const crypto::public_key& asset_id) const
 bool wallet2::balance(std::unordered_map<crypto::public_key, wallet_public::asset_balance_entry_base>& balances, uint64_t& mined) const
 {
   mined = 0;
-  m_has_bare_unspent_outputs = false;
 
   for (auto& tr : m_transfers)
   {
@@ -3616,9 +3564,6 @@ bool wallet2::balance(std::unordered_map<crypto::public_key, wallet_public::asse
           mined += CURRENCY_BLOCK_REWARD; //this code would work only for cases where block reward is full. For reduced block rewards might need more flexible code (TODO)
         }
       }
-
-      if (!td.is_zc())
-        m_has_bare_unspent_outputs = true;
 
       e.outs_amount_min = (e.outs_count == 0) ? td.amount() : std::min(e.outs_amount_min, td.amount());
       e.outs_amount_max = (e.outs_count == 0) ? td.amount() : std::max(e.outs_amount_max, td.amount());
@@ -4859,7 +4804,7 @@ void wallet2::plan_decoy_batches_for_sources(const std::vector<uint64_t>& select
     WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(it != m_transfers.end(), "internal error: idx " << tr_idx << " not found in m_transfers");
     const transfer_details& td = it->second;
     WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(td.is_zc(), "Native wallet cannot spend a legacy output");
-    const size_t target_outputs = this->is_auditable() ? 0 : m_core_runtime_config.hf4_minimum_mixins;
+    const size_t target_outputs = this->is_auditable() ? 0 : m_core_runtime_config.minimum_decoys;
     const bool needs_decoys = target_outputs > 0;
     size_t batch_idx = SIZE_MAX;
     if (needs_decoys)
@@ -4987,7 +4932,7 @@ bool wallet2::prepare_pos_zc_input_and_ring(const transfer_details& td, const cu
   decoy_storage.clear();
 
   // get decoys outputs and construct miner tx
-  const size_t required_decoys_count = m_core_runtime_config.hf4_minimum_mixins == 0 ? 4 /* <-- for tests */ : m_core_runtime_config.hf4_minimum_mixins;
+  const size_t required_decoys_count = m_core_runtime_config.minimum_decoys == 0 ? 4 /* <-- for tests */ : m_core_runtime_config.minimum_decoys;
 
   if (required_decoys_count > 0 && !is_auditable())
   {
@@ -6844,7 +6789,7 @@ bool wallet2::prepare_tx_sources_for_defragmentation_tx(std::vector<currency::tx
     if (!td.is_native_coin() || td.m_amount > m_max_allowed_output_amount_for_defragmentation_tx)
       continue;
 
-    uint64_t fake_outs_count_for_td = m_decoys_count_for_defragmentation_tx == SIZE_MAX ? (td.is_zc() ? m_core_runtime_config.hf4_minimum_mixins : CURRENCY_DEFAULT_DECOY_SET_SIZE) : m_decoys_count_for_defragmentation_tx;
+    uint64_t fake_outs_count_for_td = m_decoys_count_for_defragmentation_tx == SIZE_MAX ? (td.is_zc() ? m_core_runtime_config.minimum_decoys : CURRENCY_DEFAULT_DECOY_SET_SIZE) : m_decoys_count_for_defragmentation_tx;
     if (is_transfer_ready_to_go(td, fake_outs_count_for_td))
     {
       found_money += td.m_amount;
@@ -6972,7 +6917,7 @@ void wallet2::select_decoys(currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS
   std::list<out_entry> local_outs;
   std::list<out_entry> coinbases;
 
-  while (amount_entry.outs.size() && local_outs.size() != m_core_runtime_config.hf4_minimum_mixins)
+  while (amount_entry.outs.size() && local_outs.size() != m_core_runtime_config.minimum_decoys)
   {
     out_entry entry = extract_random_from_container(amount_entry.outs);
 
@@ -6998,13 +6943,13 @@ void wallet2::select_decoys(currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS
   }
 
   //extend with coin base outs if needed
-  while (coinbases.size() && local_outs.size() != m_core_runtime_config.hf4_minimum_mixins)
+  while (coinbases.size() && local_outs.size() != m_core_runtime_config.minimum_decoys)
   {
     out_entry entry = extract_random_from_container(coinbases);
     local_outs.push_back(entry);
   }
 
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(local_outs.size() == m_core_runtime_config.hf4_minimum_mixins, "Amount is not 0 in zc decoys entry");
+  THROW_IF_FALSE_WALLET_INT_ERR_EX(local_outs.size() == m_core_runtime_config.minimum_decoys, "Amount is not 0 in zc decoys entry");
   amount_entry.outs = local_outs;
 }
 //----------------------------------------------------------------------------------------------------------------
@@ -7012,7 +6957,7 @@ void wallet2::build_distribution_for_input(std::vector<uint64_t>& height_distrib
 {
   decoy_selection_generator zarcanum_decoy_set_generator;
   const uint64_t chain_size = get_blockchain_current_size();
-  const uint64_t want = height_distrib.empty() ? m_core_runtime_config.hf4_minimum_mixins : height_distrib.size();
+  const uint64_t want = height_distrib.empty() ? m_core_runtime_config.minimum_decoys : height_distrib.size();
 
   if (chain_size <= WALLET_DEFAULT_TX_SPENDABLE_AGE)
   {
@@ -7059,7 +7004,7 @@ void wallet2::build_distribution_for_input(std::vector<uint64_t>& offsets, uint6
   zarcanum_decoy_set_generator.init(get_actual_zc_global_index(), decoy_selection_generator::dist_kind::regular);
 
   THROW_IF_FALSE_WALLET_INT_ERR_EX(zarcanum_decoy_set_generator.is_initialized(), "zarcanum_decoy_set_generator are not initialized");
-  if (m_core_runtime_config.hf4_minimum_mixins)
+  if (m_core_runtime_config.minimum_decoys)
   {
     uint64_t actual_zc_index = get_actual_zc_global_index();
     offsets = zarcanum_decoy_set_generator.generate_unique_reversed_distribution(actual_zc_index - 1 > WALLET_FETCH_RANDOM_OUTS_SIZE ? WALLET_FETCH_RANDOM_OUTS_SIZE : actual_zc_index - 1, own_index);
@@ -7273,7 +7218,7 @@ void wallet2::add_sent_tx_detailed_info(const transaction& tx, const std::vector
       }
       else if (addr.type() == typeid(gateway_address_id_type))
       {
-        if (payment_id.size() > CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE)
+        if (payment_id.size() > CURRENCY_INTRINSIC_PAYMENT_ID_SIZE)
         {
           WLT_LOG_YELLOW("outgoing tx " << get_transaction_hash(tx) << " has gw destination " << boost::get<gateway_address_id_type>(addr) << " AND a legacy tx-wide PID > 8 bytes, won't be properly added to wti/recipients", LOG_LEVEL_0);
           payment_id.clear(); // clearing payment id so the get_account_address_as_str() below doesn't fail, rather making plain gw addr
@@ -7574,7 +7519,7 @@ uint64_t wallet2::select_indices_for_transfer(std::vector<uint64_t>& selected_in
     uint64_t fake_outputs_count = fake_outputs_count_;
     if (!this->is_auditable() && m_transfers.at(*it->second.begin()).is_zc())
     {
-      fake_outputs_count = m_core_runtime_config.hf4_minimum_mixins;
+      fake_outputs_count = m_core_runtime_config.minimum_decoys;
     }
     if (is_transfer_ready_to_go(m_transfers.at(*it->second.begin()), fake_outputs_count))
     {
@@ -7636,7 +7581,7 @@ bool wallet2::prepare_free_transfers_cache(uint64_t fake_outputs_count)
       if (td.m_zc_info_ptr)
       {
         //zarcanum out, redefine fake_outputs_count
-        fake_outputs_count_local = this->is_auditable() ? 0 : m_core_runtime_config.hf4_minimum_mixins;
+        fake_outputs_count_local = this->is_auditable() ? 0 : m_core_runtime_config.minimum_decoys;
       }
       if (is_transfer_able_to_go(td, fake_outputs_count_local))
       {
@@ -8434,16 +8379,16 @@ void wallet2::sweep_below(const crypto::public_key& asset_id, size_t fake_outs_c
   std::vector<uint64_t> selected_transfers;
   selected_transfers.reserve(m_transfers.size());
   const bool auditable = is_auditable();
-  // getrandom_outs4 filters legacy bare candidates against hf4_minimum_mixins.
+  // getrandom_outs4 filters legacy bare candidates against minimum_decoys.
   // Keep an explicit zero, but do not build a smaller non-zero ring than the
   // daemon-side filter assumes, otherwise a forced-mix decoy may be invalid for
   // the resulting ring size.
   const size_t effective_fake_outs_count = auditable || fake_outs_count == 0
     ? 0
-    : std::max(fake_outs_count, static_cast<size_t>(m_core_runtime_config.hf4_minimum_mixins));
+    : std::max(fake_outs_count, static_cast<size_t>(m_core_runtime_config.minimum_decoys));
   auto get_fake_outs_count_for_transfer = [this, auditable, effective_fake_outs_count](const transfer_details& td) -> size_t
   {
-    return auditable ? 0 : (td.is_zc() ? m_core_runtime_config.hf4_minimum_mixins : effective_fake_outs_count);
+    return auditable ? 0 : (td.is_zc() ? m_core_runtime_config.minimum_decoys : effective_fake_outs_count);
   };
 
   struct {

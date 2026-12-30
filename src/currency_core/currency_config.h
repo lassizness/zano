@@ -56,9 +56,9 @@
 #define CURRENT_BLOCK_MAJOR_VERSION                     1
 
 #define CURRENCY_DEFAULT_DECOY_SET_SIZE                 10
-#define CURRENCY_HF4_MANDATORY_DECOY_SET_SIZE           15
-#define CURRENCY_HF4_MANDATORY_MIN_COINAGE              10
-#define CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE          8 // size of intrinsic (per-output) payment id
+#define CURRENCY_NATIVE_MIN_DECOYS           15
+#define CURRENCY_NATIVE_MIN_COINAGE              10
+#define CURRENCY_INTRINSIC_PAYMENT_ID_SIZE          8 // size of intrinsic (per-output) payment id
 
 #define CURRENT_BLOCK_MINOR_VERSION                     0
 #define CURRENCY_BLOCK_FUTURE_TIME_LIMIT                60*60*2

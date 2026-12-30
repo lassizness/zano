@@ -474,14 +474,14 @@ bool test_generator::build_wallets(const blockchain_vector& blockchain,
       // cap so as not to take outputs from the future block
       const uint64_t hul_exclusive = (hul_inclusive == 0 ? 0 : hul_inclusive - 1);
 
-      const bool zc_allowed = m_blockchain.size() >= CURRENCY_HF4_MANDATORY_MIN_COINAGE;
+      const bool zc_allowed = m_blockchain.size() >= CURRENCY_NATIVE_MIN_COINAGE;
       uint64_t zc_cap = 0;
       if (zc_allowed)
       {
-        const uint64_t zc_hard_cap = m_blockchain.size() - CURRENCY_HF4_MANDATORY_MIN_COINAGE;
+        const uint64_t zc_hard_cap = m_blockchain.size() - CURRENCY_NATIVE_MIN_COINAGE;
         zc_cap = std::min<uint64_t>(hul_exclusive, zc_hard_cap);
       }
-      const uint64_t mix_count = m_core_runtime_config.hf4_minimum_mixins;
+      const uint64_t mix_count = m_core_runtime_config.minimum_decoys;
 
       auto block_fits = [&](uint64_t h) -> bool
       {
@@ -1676,7 +1676,7 @@ bool fill_tx_sources(std::vector<currency::tx_source_entry>& sources, const std:
       }
 
       if ((fts_flags & fts_check_for_hf4_min_coinage) && blk_head.miner_tx.version >= TRANSACTION_VERSION_POST_HF4 // TODO potential issue: need to check upcoming block's miner tx version, which is unavailable yet, so it's necessary to bring hardfork description and make a smart check -- sowle
-        && next_block_height - get_block_height(*oi.p_blk) < CURRENCY_HF4_MANDATORY_MIN_COINAGE)
+        && next_block_height - get_block_height(*oi.p_blk) < CURRENCY_NATIVE_MIN_COINAGE)
       {
         //ignore outs that doesn't fit the HF4 rule
         continue;
@@ -3116,7 +3116,7 @@ bool test_chain_unit_enchanced::configure_core(currency::core& c, size_t ev_inde
   currency::core_runtime_config pc = c.get_blockchain_storage().get_core_runtime_config();
   pc.min_coinstake_age = TESTS_POS_CONFIG_MIN_COINSTAKE_AGE;
   pc.pos_minimum_heigh = TESTS_POS_CONFIG_POS_MINIMUM_HEIGH;
-  pc.hf4_minimum_mixins = 0;
+  pc.minimum_decoys = 0;
   pc.hard_forks = m_hardforks;
   c.get_blockchain_storage().set_core_runtime_config(pc);
   return true;

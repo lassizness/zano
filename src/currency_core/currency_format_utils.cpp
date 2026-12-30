@@ -783,7 +783,7 @@ namespace currency
   {
     CHECK_AND_ASSERT_MES(out_tx_version == CURRENT_TRANSACTION_VERSION, false, "Unsupported output transaction version");
     if (mix_attr != CURRENCY_TO_KEY_OUT_FORCED_NO_MIX)
-      return fake_outputs_count >= rtc.hf4_minimum_mixins;
+      return fake_outputs_count >= rtc.minimum_decoys;
     return fake_outputs_count == 0;
   }
   //---------------------------------------------------------------
@@ -1142,9 +1142,9 @@ namespace currency
   //---------------------------------------------------------------
   bool convert_payment_id(const payment_id_t& payment_id, uint64_t& result)
   {
-    if (payment_id.size() > CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE)
+    if (payment_id.size() > CURRENCY_INTRINSIC_PAYMENT_ID_SIZE)
       return false;
-    epee::string_tools::get_pod_from_strbuff(std::string(CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE - payment_id.size(), '\0') + payment_id, result);
+    epee::string_tools::get_pod_from_strbuff(std::string(CURRENCY_INTRINSIC_PAYMENT_ID_SIZE - payment_id.size(), '\0') + payment_id, result);
     return true;
   }
   //---------------------------------------------------------------
@@ -2949,14 +2949,8 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
   bool check_inputs_types_supported(const transaction& tx)
   {
     for (const auto& in : tx.vin)
-    {
-      CHECK_AND_ASSERT_MES(
-        in.type() == typeid(txin_to_key) ||
-        in.type() == typeid(txin_multisig) ||
-        in.type() == typeid(txin_zc_input) ||
-        in.type() == typeid(txin_gateway),
-        false, "wrong input type: " << in.type().name() << ", in transaction " << get_transaction_hash(tx));
-    }
+      CHECK_AND_ASSERT_MES(in.type() == typeid(txin_zc_input), false,
+        "Unsupported native spend input: " << in.type().name());
     return true;
   }
 
@@ -2965,17 +2959,14 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
   {
     for (const auto& in : tx.vin)
     {
-      if ((in.type() == typeid(txin_to_key) || in.type() == typeid(txin_zc_input)))
-      {
-        const std::vector<txout_ref_v>& key_offsets = in.type() == typeid(txin_to_key) ? boost::get<txin_to_key>(in).key_offsets : boost::get<txin_zc_input>(in).key_offsets;
-
-        for (const auto& in : key_offsets)
-        {
-          CHECK_AND_ASSERT_MES(in.type() != typeid(ref_by_id), false, "wrong key offset type: " << in.type().name() << ", in transaction " << get_transaction_hash(tx));
-        }
-      }
+      if (in.type() == typeid(txin_gen))
+        continue;
+      const auto* zc = boost::get<txin_zc_input>(&in);
+      CHECK_AND_ASSERT_MES(zc != nullptr, false, "Unsupported native input type");
+      for (const auto& offset : zc->key_offsets)
+        CHECK_AND_ASSERT_MES(offset.type() != typeid(ref_by_id), false,
+          "Unsupported native key offset in transaction " << get_transaction_hash(tx));
     }
-
     return true;
   }
   //------------------------------------------------------------------
@@ -3037,44 +3028,13 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
   //-----------------------------------------------------------------------------------------------
   bool check_outs_valid(const transaction& tx)
   {
-    for(const auto& vo : tx.vout)
+    for (const auto& vo : tx.vout)
     {
-      VARIANT_SWITCH_BEGIN(vo);
-      VARIANT_CASE_CONST(tx_out_bare, out)
-      {
-        CHECK_AND_NO_ASSERT_MES(0 < out.amount, false, "zero amount output in transaction id=" << get_transaction_hash(tx));
-        
-        VARIANT_SWITCH_BEGIN(out.target);
-        VARIANT_CASE_CONST(txout_to_key, tk)
-          if (!check_key(tk.key))
-            return false;
-        VARIANT_CASE_CONST(txout_multisig, ms)
-          if (!(ms.keys.size() > 0 && ms.minimum_sigs > 0 && ms.minimum_sigs <= ms.keys.size()))
-          {
-            LOG_ERROR("wrong multisig output in transaction " << get_transaction_hash(tx));
-            return false;
-          }
-        VARIANT_CASE_OTHER()
-          LOG_ERROR("wrong output type: " << out.target.type().name() << " in transaction " << get_transaction_hash(tx));
-          return false;
-        VARIANT_SWITCH_END();
-      }
-      VARIANT_CASE_CONST(tx_out_zarcanum, o)
-      {
-        if (!check_key(o.stealth_address))
-          return false;
-        if (!check_key(o.concealing_point))
-          return false;
-        if (!check_key(o.amount_commitment))
-          return false;
-        if (!check_key(o.blinded_asset_id))
-          return false;
-      }
-      VARIANT_CASE_CONST(tx_out_gateway, o)
-      {
-        //TODO: @Val do we need to check anything here?
-      }
-      VARIANT_SWITCH_END();
+      const auto* out = boost::get<tx_out_zarcanum>(&vo);
+      CHECK_AND_ASSERT_MES(out != nullptr, false, "Unsupported native output type");
+      if (!check_key(out->stealth_address) || !check_key(out->concealing_point) ||
+          !check_key(out->amount_commitment) || !check_key(out->blinded_asset_id))
+        return false;
     }
     return true;
   }
@@ -4220,7 +4180,7 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
   bool is_payment_id_size_ok(const payment_id_t& payment_id, bool allow_legacy_payment_id_size /* = true */)
   {
     if (!allow_legacy_payment_id_size)
-      return payment_id.size() <= CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE;
+      return payment_id.size() <= CURRENCY_INTRINSIC_PAYMENT_ID_SIZE;
     return payment_id.size() <= BC_PAYMENT_ID_SERVICE_SIZE_MAX;
   }
   //-----------------------------------------------------------------------
@@ -4804,12 +4764,12 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
   //        that let us never dive into floating point calculations (which we can't use in consensus)
   //        this multiplier should be greater than max multiprecision::uint128_t power 2
 
-  boost::multiprecision::uint1024_t get_adjuster_for_fork_choice_rule_hf4()
+  boost::multiprecision::uint1024_t get_native_fork_choice_multiplier()
   {
     return boost::multiprecision::uint1024_t(std::numeric_limits<boost::multiprecision::uint128_t>::max()) * 10 * std::numeric_limits<boost::multiprecision::uint128_t>::max();
   }
 
-  const boost::multiprecision::uint1024_t adjusting_multiplier = get_adjuster_for_fork_choice_rule_hf4();
+  const boost::multiprecision::uint1024_t adjusting_multiplier = get_native_fork_choice_multiplier();
 
   boost::multiprecision::uint1024_t get_a_to_b_relative_cumulative_difficulty_native(const wide_difficulty_type& difficulty_pos_at_split_point,
     const wide_difficulty_type& difficulty_pow_at_split_point,

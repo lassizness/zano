@@ -52,7 +52,7 @@ bool escrow_altchain_meta_impl::configure_core(currency::core& c, size_t ev_inde
   currency::core_runtime_config pc = c.get_blockchain_storage().get_core_runtime_config();
   pc.min_coinstake_age = TESTS_POS_CONFIG_MIN_COINSTAKE_AGE;
   pc.pos_minimum_heigh = TESTS_POS_CONFIG_POS_MINIMUM_HEIGH;
-  pc.hf4_minimum_mixins = 0;
+  pc.minimum_decoys = 0;
   pc.hard_forks.m_height_the_hardfork_n_active_after[1] = 5;
   pc.hard_forks.m_height_the_hardfork_n_active_after[2] = 5;
   pc.hard_forks.m_height_the_hardfork_n_active_after[3] = 5;

@@ -234,7 +234,7 @@ namespace currency
     TIME_MEASURE_START_PD(check_inputs_time);
     blockchain_storage::check_tx_inputs_context ctic{};
     ctic.calculate_max_used_block_id = true;
-    ctic.check_hf4_coinage_rule = false;
+    ctic.check_coinage_rule = false;
     bool ch_inp_res = m_blockchain.check_tx_inputs(tx, id, ctic);
     if (!ch_inp_res && !kept_by_block && !from_core)
     {
@@ -247,10 +247,10 @@ namespace currency
     if (!from_core)
     {
       {
-        TIME_MEASURE_START_PD(check_post_hf4_balance);
+        TIME_MEASURE_START_PD(check_native_balance);
         r = check_tx_balance(tx, id);
         CHECK_AND_ASSERT_MES_CUSTOM(r, false, { tvc.m_verification_failed = true; }, "post-HF4 tx: balance proof is invalid");
-        TIME_MEASURE_FINISH_PD(check_post_hf4_balance);
+        TIME_MEASURE_FINISH_PD(check_native_balance);
 
         r = process_type_in_variant_container_and_make_sure_its_unique<asset_descriptor_operation>(tx.extra, [&](const asset_descriptor_operation& ado) {
           asset_op_verification_context avc = { tx, id, ado, m_blockchain.get_top_block_height() + 1 };
@@ -276,7 +276,7 @@ namespace currency
       << "/" << m_performance_data.validate_alias_time.get_last_val()
       << "/" << m_performance_data.check_keyimages_ws_ms_time.get_last_val()
       << "/" << m_performance_data.check_inputs_time.get_last_val()
-      << "/b"<< m_performance_data.check_post_hf4_balance.get_last_val()
+      << "/b"<< m_performance_data.check_native_balance.get_last_val()
       << "/" << m_performance_data.begin_tx_time.get_last_val()
       << "/" << m_performance_data.update_db_time.get_last_val()
       << "/" << m_performance_data.db_commit_time.get_last_val()
@@ -954,7 +954,7 @@ namespace currency
         return false;//we already sure that this tx is broken for this height
 
       blockchain_storage::check_tx_inputs_context ctic{};
-      ctic.check_hf4_coinage_rule = false;
+      ctic.check_coinage_rule = false;
       if(!m_blockchain.check_tx_inputs(txd.tx, id, ctic))
       {
         txd.last_failed_height = m_blockchain.get_top_block_height();
@@ -975,7 +975,7 @@ namespace currency
           return false;
         //check ring signature again, it is possible (with very small chance) that this transaction become again valid
         blockchain_storage::check_tx_inputs_context ctic{};
-        ctic.check_hf4_coinage_rule = false;
+        ctic.check_coinage_rule = false;
         if(!m_blockchain.check_tx_inputs(txd.tx, id, ctic))
         {
           txd.last_failed_height = m_blockchain.get_top_block_height();
@@ -987,7 +987,7 @@ namespace currency
       }
     }
 
-    if (m_blockchain.get_current_blockchain_size() < txd.max_used_block_height + CURRENCY_HF4_MANDATORY_MIN_COINAGE) // coinage rule since HF4, s.a. scan_outputkeys_for_indexes()
+    if (m_blockchain.get_current_blockchain_size() < txd.max_used_block_height + CURRENCY_NATIVE_MIN_COINAGE) // native coinage rule, s.a. scan_outputkeys_for_indexes()
       return false;
 
     //if we here, transaction seems valid, but, anyway, check for key_images collisions with blockchain, just to be sure

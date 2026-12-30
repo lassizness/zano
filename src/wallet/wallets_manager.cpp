@@ -2032,7 +2032,6 @@ void wallets_manager::prepare_wallet_status_info(wallet_vs_options& wo, view::wa
   wsi.wallet_id = wo.wallet_id;
   wsi.is_alias_operations_available = !wo.has_related_alias_in_unconfirmed;
   wo.w->get()->balance(wsi.balances, wsi.minied_total);
-  wsi.has_bare_unspent_outputs = wo.w->get()->has_bare_unspent_outputs();
   wsi.current_pos_attempts = wo.w->get()->get_current_pos_attempts();
   wsi.est_iterations_per_pos_block = tools::estimate_iterations_per_pos_block(wsi.balances);
 }

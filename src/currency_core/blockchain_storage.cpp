@@ -3133,7 +3133,7 @@ bool blockchain_storage::get_target_outs_for_postzarcanum(const COMMAND_RPC_GET_
   for (auto global_index : details.global_offsets)
   {
     //pick up a random output from selected_global_indes
-    bool res = add_out_to_get_random_outs(result_outs, details.amount, global_index, this->get_core_runtime_config().hf4_minimum_mixins, false);
+    bool res = add_out_to_get_random_outs(result_outs, details.amount, global_index, this->get_core_runtime_config().minimum_decoys, false);
     if (!res)
     {
       COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry& oen = *result_outs.outs.insert(result_outs.outs.end(), COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry{});
@@ -6454,7 +6454,7 @@ bool blockchain_storage::check_tx_input(const transaction& tx, size_t in_index, 
   std::vector<crypto::public_key> dummy_output_keys; // won't be used
   uint64_t dummy_source_max_unlock_time_for_pos_coinbase_dummy = 0; // won't be used
   scan_for_keys_context scan_contex{};
-  scan_contex.check_hf4_coinage_rule = ctic.check_hf4_coinage_rule;
+  scan_contex.check_coinage_rule = ctic.check_coinage_rule;
 
   if (!get_output_keys_for_input_with_checks(tx, zc_in, dummy_output_keys, ctic.max_used_block_height, dummy_source_max_unlock_time_for_pos_coinbase_dummy, scan_contex))
   {
@@ -8582,7 +8582,7 @@ bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
 
   uint64_t alt_bl_h = split_height + alt_chain.size() + 1;
   {
-    if (alt_bl_h - max_related_block_height < CURRENCY_HF4_MANDATORY_MIN_COINAGE)
+    if (alt_bl_h - max_related_block_height < CURRENCY_NATIVE_MIN_COINAGE)
     {
       LOG_ERROR("Coinage rule broken(altblock): h = " << alt_bl_h << ", max_related_block_height=" << max_related_block_height << ", tx: " << input_tx_hash);
       return false;
@@ -8868,7 +8868,7 @@ bool blockchain_storage::validate_alt_block_txs(const block& b, const crypto::ha
     ki_lookup_time_total += ki_lookup;
 
     {
-      CHECK_AND_ASSERT_MES(height - max_related_block_height >= CURRENCY_HF4_MANDATORY_MIN_COINAGE, false, "Coinage rule broken (altblock): h = " <<
+      CHECK_AND_ASSERT_MES(height - max_related_block_height >= CURRENCY_NATIVE_MIN_COINAGE, false, "Coinage rule broken (altblock): h = " <<
         abei.height << ", max_related_block_height=" << max_related_block_height << ", miner tx: " << get_transaction_hash(b.miner_tx));
     }
   }
@@ -8983,7 +8983,7 @@ bool blockchain_storage::collect_all_outs_in_block(uint64_t input_amount, const 
   if (input_amount != 0)
     return false;
   const uint64_t height = bei.height;
-  const uint64_t mix_count = this->get_core_runtime_config().hf4_minimum_mixins;
+  const uint64_t mix_count = this->get_core_runtime_config().minimum_decoys;
 
   auto process_tx = [&](const crypto::hash& txid, const transaction_chain_entry& tx_entry) -> bool
   {

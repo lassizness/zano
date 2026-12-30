@@ -855,7 +855,7 @@ bool zarcanum_in_alt_chain_2::generate(std::vector<test_event_entry>& events) co
   // 
 
   // if any of the following constants changed in future this test sould be carefully reviewed
-  static_assert(CURRENCY_HF4_MANDATORY_MIN_COINAGE == 10);
+  static_assert(CURRENCY_NATIVE_MIN_COINAGE == 10);
   static_assert(POS_MINIMUM_COINSTAKE_AGE == 10);
   static_assert(CURRENCY_MINED_MONEY_UNLOCK_WINDOW == 10);
 

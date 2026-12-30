@@ -2572,7 +2572,7 @@ bool tx_input_mixins::configure_core(currency::core& c, size_t ev_index, const s
   currency::core_runtime_config pc = c.get_blockchain_storage().get_core_runtime_config();
   pc.min_coinstake_age = TESTS_POS_CONFIG_MIN_COINSTAKE_AGE;
   pc.pos_minimum_heigh = TESTS_POS_CONFIG_POS_MINIMUM_HEIGH;
-  pc.hf4_minimum_mixins = 5;
+  pc.minimum_decoys = 5;
   pc.hard_forks.set_hardfork_height(1, 0);
   pc.hard_forks.set_hardfork_height(2, 1);
   pc.hard_forks.set_hardfork_height(3, 1);

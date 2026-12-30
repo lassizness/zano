@@ -152,13 +152,13 @@ namespace currency
 
     struct scan_for_keys_context
     {
-      bool check_hf4_coinage_rule = true;                      // input
+      bool check_coinage_rule = true;                      // input
       std::list<tx_out_zarcanum> zc_outs;                      // output
     };
 
     struct check_tx_inputs_context
     {
-      bool check_hf4_coinage_rule = true;                      // input
+      bool check_coinage_rule = true;                      // input
       bool calculate_max_used_block_id = false;                // input
       crypto::hash max_used_block_id{};                        // output
       uint64_t max_used_block_height = 0;                      // output
@@ -908,11 +908,11 @@ namespace currency
       ++output_index;
     }
 
-    if (scan_context.check_hf4_coinage_rule)
+    if (scan_context.check_coinage_rule)
     { 
       //with hard fork 4 make it network rule to have at least 10 confirmations
       
-      if (this->get_current_blockchain_size() - max_related_block_height < CURRENCY_HF4_MANDATORY_MIN_COINAGE)
+      if (this->get_current_blockchain_size() - max_related_block_height < CURRENCY_NATIVE_MIN_COINAGE)
       {
         LOG_ERROR("Coinage rule is broken (mainblock): current blockchain size = " << this->get_current_blockchain_size() << ", max_related_block_height = " << max_related_block_height << ", tx: " << get_transaction_hash(validated_tx));
         return false;
