@@ -146,8 +146,10 @@ new transaction variant). This reserved prefix is validated even for raw
 transactions; coinbase, separate signature mode and zero-fee anchors are
 rejected. Other user data does not become an anchor.
 
-Use `utils/fork/proof_anchor.py` to build a batch of salted SHA-256 commitments.
-Scopes and canonical source bytes are application-defined. Keep bytes, nonce
+The application builds its own batch of salted commitments, according to the
+proof specification in the documentation repository. No application SDK or
+Merkle implementation is required by the node. Scopes and canonical source
+bytes are application-defined. Keep bytes, nonce
 and inclusion path off-chain. Use the root's 64-character hex representation
 as optional `proof_anchor_root` in wallet JSON-RPC `transfer` with ordinary
 destinations (a self-transfer is sufficient), normal fees and maturity/mixins.
@@ -159,8 +161,8 @@ Daemon JSON-RPC method `get_proof_anchor` takes `tx_hash` and returns
 Only an inclusion in the current main-chain block is reported as OK.
 Missing/pooled/rolled-back/non-anchor transactions return NOT_FOUND. A verifier
 must check the expected genesis, root, confirmations and current inclusion
-using a trusted or independently validated daemon. The Python Merkle verifier
-does not authenticate a remote daemon or verify external events. The protocol
+using a trusted or independently validated daemon. An application-side Merkle
+verifier is not a consensus verifier or a verifier of external events. The protocol
 does not guarantee an exact timestamp, identity, delivery, ownership, or
 quality of a service. Do not store raw documents or personal data in extra.
 
@@ -168,12 +170,11 @@ Offline test commands:
 ```bash
 g++ -std=c++17 -Wall -Wextra -Werror utils/fork/tests/proof_anchor_codec_test.cpp -o "$check_dir/anchor-test"
 "$check_dir/anchor-test"
-python3 utils/fork/tests/proof_anchor_test.py
 ```
 
 Integration gate after full build: use fresh isolated native devnet, mature
 confidential outputs, use wallet transfer to anchor a batch, mine/confirm,
-retrieve its root and verify all proof paths; negative cases (bad envelope,
+retrieve and compare its root with a known test vector; negative cases (bad envelope,
 unsupported version, coinbase, separate signature, zero fee), restart/reorg
 and expiry policy. The native decoy route no longer selects bare amounts, and
 legacy bare export and sweep RPC/CLI were removed. The old selector fields in
