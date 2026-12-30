@@ -518,8 +518,7 @@ inline bool build_custom_escrow_accept_proposal(
   std::vector<extra_v> extra;
   extra.push_back(tsa);
 
-  if (unlock_time != 0)
-    extra.push_back(etc_tx_details_unlock_time({ unlock_time })); // should be explicitly specified here, as construct_tx ignores it when append_mode is true
+  CHECK_AND_ASSERT_MES(unlock_time == 0, false, "Native transactions do not support explicit timelocks");
 
   if (expiration_time != 0)
     extra.push_back(etc_tx_details_expiration_time({expiration_time})); // should be explicitly specified here, as construct_tx ignores it when append_mode is true

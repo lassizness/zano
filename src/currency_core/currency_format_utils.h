@@ -1006,30 +1006,6 @@ namespace currency
       tv.short_view = std::string("timestamp: ") + std::to_string(ee.v) + " " + epee::misc_utils::get_internet_time_str(ee.v);
       return true;
     }
-    bool operator()(const etc_tx_details_unlock_time& ee)
-    {
-      tv.type = "unlock_time";
-      if (ee.v < CURRENCY_MAX_BLOCK_NUMBER)
-        tv.short_view = std::string("height: ") + std::to_string(ee.v);
-      else
-        tv.short_view = std::string("timestamp: ") + std::to_string(ee.v) + " " + epee::misc_utils::get_internet_time_str(ee.v);
-
-      return true;
-    }
-    bool operator()(const etc_tx_details_unlock_time2& ee)
-    {
-      tv.type = "unlock_time";
-      std::stringstream ss;
-      ss << "[";
-      for (auto v : ee.unlock_time_array)
-      {
-        ss << " " << v;
-      }
-      ss << "]";
-      tv.short_view = ss.str();
-
-      return true;
-    }
     bool operator()(const etc_tx_details_expiration_time& ee)
     {
       tv.type = "expiration_time";
@@ -1066,10 +1042,6 @@ namespace currency
       tv.details_view = currency::obj_to_json_str(ee);
 
       return true;
-    }
-    bool operator()(const extra_alias_entry_old& ee)
-    {
-      return operator()(static_cast<const extra_alias_entry&>(ee));
     }
     bool operator()(const extra_user_data& ee)
     {

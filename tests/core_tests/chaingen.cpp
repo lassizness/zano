@@ -1875,7 +1875,7 @@ bool construct_miner_tx_manually(size_t height, uint64_t already_generated_coins
   tx.vout.push_back(out);
 
   tx.version = TRANSACTION_VERSION_PRE_HF4;
-  currency::set_tx_unlock_time(tx, height + CURRENCY_MINED_MONEY_UNLOCK_WINDOW);
+  // Legacy bare-output fixture: explicit timelocks are no longer representable.
 
   return true;
 }

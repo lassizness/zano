@@ -116,42 +116,6 @@ namespace tools
   }
   //---------------------------------------------------------------
   //---------------------------------------------------------------
-  uint64_t wallet2::get_max_unlock_time_from_receive_indices(const currency::transaction& tx, const wallet_public::employed_tx_entries& td)
-  {
-    uint64_t max_unlock_time = 0;
-    // etc_tx_details_expiration_time have priority over etc_tx_details_expiration_time2
-    uint64_t major_unlock_time = get_tx_x_detail<etc_tx_details_unlock_time>(tx);
-    if (major_unlock_time)
-      return major_unlock_time;
-
-    etc_tx_details_unlock_time2 ut2 = AUTO_VAL_INIT(ut2);
-    get_type_in_variant_container(tx.extra, ut2);
-    if (!ut2.unlock_time_array.size())
-      return 0;
-
-    CHECK_AND_ASSERT_THROW_MES(ut2.unlock_time_array.size() == tx.vout.size(), "Internal error: wrong tx transfer details: ut2.unlock_time_array.size()" << ut2.unlock_time_array.size() << " is not equal transaction outputs vector size=" << tx.vout.size());
-
-    // this logic reflects consensus rules where unlock_time is checked only for outputs reffered by to_key and ZC inputs (s.a. outputs_visitor::handle_output())
-    // expected to be removed entirely soon as we get rid of unlock_time whatsoever -- sowle
-    for (auto r : td.receive)
-    {
-      uint64_t ri = r.index;
-      bool update = false;
-      CHECK_AND_ASSERT_THROW_MES(ri < tx.vout.size(), "Internal error: wrong tx transfer details: reciev index=" << ri << " is greater than transaction outputs vector " << tx.vout.size());
-      VARIANT_SWITCH_BEGIN(tx.vout[ri]);
-      VARIANT_CASE_CONST(tx_out_bare, o)
-        if (o.target.type() == typeid(currency::txout_to_key))
-          update = true;
-      VARIANT_CASE_CONST(tx_out_zarcanum, o);
-        update = true;
-      VARIANT_SWITCH_END();
-      
-      //update unlock_time if needed
-      if (update && ut2.unlock_time_array[ri] > max_unlock_time)
-        max_unlock_time = ut2.unlock_time_array[ri];
-    }
-    return max_unlock_time;
-  }
 //----------------------------------------------------------------------------------------------------
 std::string wallet2::transfer_flags_to_str(uint32_t flags)
 {
@@ -656,20 +620,6 @@ void wallet2::process_new_transaction(const currency::transaction& tx_from_block
     ptc.i++;
   }
 
-  //skip non-coinbase txs that carry any unlock_time
-  if (!ptc.coin_base_tx &&
-    (currency::have_type_in_variant_container<currency::etc_tx_details_unlock_time>(tx.extra) ||
-    currency::have_type_in_variant_container<currency::etc_tx_details_unlock_time2>(tx.extra)))
-  {
-    WLT_LOG_L1("Ignoring outputs of non-coinbase tx with unlock_time at height " << height << ", tx: " << ptc.tx_hash());
-    return;
-  }
-
-  /*
-  collect unlock_time from every output that transfered coins to this account and use maximum of
-  all values m_payments entry, use this strict policy is required to protect exchanges from being feeded with
-  useless outputs
-  */
   ptc.max_out_unlock_time = 0;
 
   std::vector<wallet_out_info> outs;
@@ -885,9 +835,6 @@ void wallet2::process_new_transaction(const currency::transaction& tx_from_block
             WLT_CHECK_AND_ASSERT_MES_NO_RET(m_amount_gindex_to_transfer_id.count(amount_gindex_pair) == 0, "update m_amount_gindex_to_transfer_id: amount_for_global_output_index: " << td.amount_for_global_output_index() << ", gindex: " << td.m_global_output_index << " already exists");
             m_amount_gindex_to_transfer_id[amount_gindex_pair] = transfer_index;
           }
-
-          if (ptc.max_out_unlock_time < get_tx_unlock_time(tx, o))
-            ptc.max_out_unlock_time = get_tx_unlock_time(tx, o);
 
           if (out_type_to_key || out_type_zc)
           {
@@ -1548,7 +1495,7 @@ void wallet2::prepare_wti(wallet_public::wallet_transfer_info& wti, const proces
 
   wti.height = tx_process_context.height;
   wti.employed_entries = tx_process_context.employed_entries;
-  wti.unlock_time = get_max_unlock_time_from_receive_indices(tx_process_context.tx, tx_process_context.employed_entries);
+  wti.unlock_time = 0;
   wti.timestamp = tx_process_context.timestamp;
   wti.tx_blob_size = static_cast<uint32_t>(currency::get_tx_real_blobsize(wti.tx));
   wti.tx_hash = tx_process_context.tx_hash();
@@ -5440,17 +5387,8 @@ bool wallet2::is_transfer_unlocked(const transfer_details& td, bool for_pos_mini
 
 
 
-  uint64_t unlock_time = get_tx_unlock_time(td.m_ptx_wallet_info->m_tx, td.m_internal_output_index);
-  if (for_pos_mining && true)
-  {
-    //allowed of staking locked coins with 
-    stake_lock_time = unlock_time;
-  }
-  else
-  {
-    if (!currency::is_tx_spendtime_unlocked(unlock_time, get_blockchain_current_size(), m_core_runtime_config.get_core_time()))
-      return false;
-  }
+  if (for_pos_mining)
+    stake_lock_time = 0;
   return true;
 }
 //----------------------------------------------------------------------------------------------------

@@ -18,13 +18,6 @@ struct hard_fork_2_base_test : public wallet_test
   size_t m_hardfork_03_height;
 };
 
-struct hard_fork_2_tx_extra_alias_entry_in_wallet : public hard_fork_2_base_test
-{
-  hard_fork_2_tx_extra_alias_entry_in_wallet();
-  bool generate(std::vector<test_event_entry>& events) const;
-  bool c1(currency::core& c, size_t ev_index, const std::vector<test_event_entry>& events);
-};
-
 struct hard_fork_2_auditable_addresses_basics : public wallet_test //hard_fork_2_base_test
 {
   hard_fork_2_auditable_addresses_basics();

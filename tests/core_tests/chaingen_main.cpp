@@ -1196,7 +1196,6 @@ static void register_all_tests(bool& stop_on_first_fail, bool& skip_all_till_the
     GENERATE_AND_PLAY_HF(wallet_rpc_gateway_owner_change_altchain, "6"); // change to "6,8-*
     GENERATE_AND_PLAY_HF(wallet_rpc_gateway_limits, "6"); // change to "6,8-*
     GENERATE_AND_PLAY_HF(wallet_rpc_gateway_decrypt_op, "6"); // change to "6,8-*
-    GENERATE_AND_PLAY_HF(wallet_rpc_and_tx_unlock_time, "5-*");
     GENERATE_AND_PLAY_HF(wallet_rpc_sweep_below, "4-*");
     GENERATE_AND_PLAY_HF(wallet_rpc_sweep_below_wo_native, "4-*");
     GENERATE_AND_PLAY_HF(wallet_rpc_sweep_below_wo_reservation, "4-*");
@@ -1272,10 +1271,6 @@ static void register_all_tests(bool& stop_on_first_fail, bool& skip_all_till_the
     //GENERATE_AND_PLAY(gen_block_invalid_prev_id); disabled because impossible to generate text chain with wrong prev_id - pow hash not works without chaining
     GENERATE_AND_PLAY_HF(gen_block_invalid_nonce, "0,3");
     GENERATE_AND_PLAY_HF(gen_block_no_miner_tx, "0,3");
-    GENERATE_AND_PLAY_HF(gen_block_unlock_time_is_low, "0,3");
-    GENERATE_AND_PLAY_HF(gen_block_unlock_time_is_high, "0,3");
-    GENERATE_AND_PLAY_HF(gen_block_unlock_time_is_timestamp_in_past, "0,3");
-    GENERATE_AND_PLAY_HF(gen_block_unlock_time_is_timestamp_in_future, "0,3");
     GENERATE_AND_PLAY_HF(gen_block_height_is_low, "0,3");
     GENERATE_AND_PLAY_HF(gen_block_height_is_high, "0,3");
     GENERATE_AND_PLAY_HF(block_with_correct_prev_id_on_wrong_height, "3-*");
@@ -1353,17 +1348,10 @@ static void register_all_tests(bool& stop_on_first_fail, bool& skip_all_till_the
     GENERATE_AND_PLAY(inthe_middle_hard_fork_1_cumulative_difficulty);
     GENERATE_AND_PLAY(after_hard_fork_1_cumulative_difficulty);
     // disabled because we skip non coinbase unlick_time tx in wallet
-    //GENERATE_AND_PLAY(hard_fork_1_locked_mining_test);
     GENERATE_AND_PLAY(hard_fork_1_bad_pos_source);
-    GENERATE_AND_PLAY(hard_fork_1_unlock_time_2_in_normal_tx);
-    GENERATE_AND_PLAY(hard_fork_1_unlock_time_2_in_coinbase);
     GENERATE_AND_PLAY(hard_fork_1_chain_switch_pow_only);
-    GENERATE_AND_PLAY(hard_fork_1_checkpoint_basic_test);
-    GENERATE_AND_PLAY(hard_fork_1_pos_locked_height_vs_time);
-    GENERATE_AND_PLAY(hard_fork_1_pos_and_locked_coins);
 
     // Hardfork 2 tests
-    GENERATE_AND_PLAY(hard_fork_2_tx_extra_alias_entry_in_wallet);
     GENERATE_AND_PLAY_HF(hard_fork_2_auditable_addresses_basics, "2-*");
     GENERATE_AND_PLAY(hard_fork_2_awo_wallets_basic_test<true>);
     GENERATE_AND_PLAY(hard_fork_2_awo_wallets_basic_test<false>);

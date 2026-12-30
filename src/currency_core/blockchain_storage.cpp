@@ -395,91 +395,7 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
       }
 #elif !defined(TESTNET)
       // MAINNET ONLY
-      if ((m_db_storage_major_compatibility_version == 93 || m_db_storage_major_compatibility_version == 94) && BLOCKCHAIN_STORAGE_MAJOR_COMPATIBILITY_VERSION == 95)
-      {
-        // migrate DB to rebuild aliases container
-        LOG_PRINT_MAGENTA("Migrating DB: " << m_db_storage_major_compatibility_version << " -> " << BLOCKCHAIN_STORAGE_MAJOR_COMPATIBILITY_VERSION, LOG_LEVEL_0);
-
-        res = m_db_aliases.deinit();
-        CHECK_AND_ASSERT_MES(res, false, "Unable to deinit m_db_aliases");
-        res = m_db_addr_to_alias.deinit();
-        CHECK_AND_ASSERT_MES(res, false, "Unable to deinit m_db_addr_to_alias");
-
-        typedef tools::db::cached_key_value_accessor<std::string, std::list<extra_alias_entry_base_old>, true, true> aliases_container_old;
-        aliases_container_old db_aliases_old(m_db);
-        res = db_aliases_old.init(BLOCKCHAIN_STORAGE_CONTAINER_ALIASES);
-        CHECK_AND_ASSERT_MES(res, false, "Unable to init db_aliases_old");
-        
-        typedef tools::db::cached_key_value_accessor<account_public_address_old, std::set<std::string>, true, false> address_to_aliases_container_old;
-        address_to_aliases_container_old db_addr_to_alias_old(m_db);
-        res = db_addr_to_alias_old.init(BLOCKCHAIN_STORAGE_CONTAINER_ADDR_TO_ALIAS);
-        CHECK_AND_ASSERT_MES(res, false, "Unable to init db_addr_to_alias_old");
-
-        // temporary set db compatibility version to zero during migration in order to trigger db reinit on the next launch in case the process stops in the middle
-        uint64_t tmp_db_maj_version = 0;
-        {
-          auto db_tx_ptr = m_db.begin_transaction_obj();
-          tmp_db_maj_version = m_db_storage_major_compatibility_version;
-          m_db_storage_major_compatibility_version = 0;
-          db_tx_ptr->commit_transaction();
-        }
-
-        typedef std::vector<std::pair<std::string, std::list<extra_alias_entry_base>>> tmp_container_t;
-        tmp_container_t temp_container;
-        db_aliases_old.enumerate_items([&temp_container](uint64_t i, const std::string& alias, const std::list<extra_alias_entry_base_old>& alias_entries)
-        {
-          std::pair<std::string, std::list<extra_alias_entry_base>> p(alias, std::list<extra_alias_entry_base>());
-          for(auto& entry : alias_entries)
-            p.second.push_back(static_cast<extra_alias_entry_base>(entry)); // here conversion to the new format goes
-          temp_container.emplace_back(p);
-          return true;
-        });
-
-        typedef std::vector<std::pair<account_public_address, std::set<std::string>>> add_to_alias_container_t;
-        add_to_alias_container_t addr_to_alias_container;
-        db_addr_to_alias_old.enumerate_items([&addr_to_alias_container](uint64_t n, const account_public_address_old& addr_old, const std::set<std::string>& aliases){
-          addr_to_alias_container.emplace_back(std::make_pair(account_public_address::from_old(addr_old), aliases));
-          return true;
-        });
-
-        // clear and close old format container
-        {
-          auto db_tx_ptr = m_db.begin_transaction_obj();
-          db_aliases_old.clear();
-          db_addr_to_alias_old.clear();
-          db_tx_ptr->commit_transaction();
-        }
-        db_aliases_old.deinit();
-        db_addr_to_alias_old.deinit();
-  
-        res = m_db_aliases.init(BLOCKCHAIN_STORAGE_CONTAINER_ALIASES);
-        CHECK_AND_ASSERT_MES(res, false, "Unable to init m_db_aliases");
-        res = m_db_addr_to_alias.init(BLOCKCHAIN_STORAGE_CONTAINER_ADDR_TO_ALIAS);
-        CHECK_AND_ASSERT_MES(res, false, "Unable to init m_db_addr_to_alias");
-
-        // re-populate all alias entries back
-        {
-          auto db_tx_ptr = m_db.begin_transaction_obj();
-          
-          for (auto& el : temp_container)
-            m_db_aliases.set(el.first, el.second);
-
-          for (auto& el : addr_to_alias_container)
-            m_db_addr_to_alias.set(el.first, el.second);
-          
-          db_tx_ptr->commit_transaction();
-        }
-
-        // restore db maj compartibility
-        {
-          auto db_tx_ptr = m_db.begin_transaction_obj();
-          m_db_storage_major_compatibility_version = tmp_db_maj_version;
-          db_tx_ptr->commit_transaction();
-        }
-
-        LOG_PRINT_MAGENTA("Migrating DB: successfully done", LOG_LEVEL_0);
-      }
-      else if (m_db_storage_major_compatibility_version == 93 && BLOCKCHAIN_STORAGE_MAJOR_COMPATIBILITY_VERSION == 94)
+      if (m_db_storage_major_compatibility_version == 93 && BLOCKCHAIN_STORAGE_MAJOR_COMPATIBILITY_VERSION == 94)
       {
         // do not reinit db if moving from version 93 to version 94
         LOG_PRINT_MAGENTA("DB storage does not need reinit because moving from v93 to v94", LOG_LEVEL_0);
@@ -2818,10 +2734,6 @@ bool blockchain_storage::build_random_out_entry_from_tx_entry(const transaction_
 
   //do not use outputs that obviously spent for mixins
   if (tx_entry.m_spent_flags[out_no])
-    return false;
-
-  //check if transaction is unlocked
-  if (!is_tx_spendtime_unlocked(get_tx_unlock_time(tx, out_no)))
     return false;
 
   const tx_out_v& out_v = tx.vout[out_no];
@@ -5707,24 +5619,17 @@ void blockchain_storage::do_full_db_warm_up() const
 //------------------------------------------------------------------
 struct outputs_visitor
 {
-  std::vector<crypto::public_key >&  m_results_collector;
   blockchain_storage::scan_for_keys_context& m_scan_context;
   const blockchain_storage& m_bch;
-  uint64_t& m_source_max_unlock_time_for_pos_coinbase;
 
-  outputs_visitor(std::vector<crypto::public_key>& results_collector,
-    const blockchain_storage& bch,
-    uint64_t& source_max_unlock_time_for_pos_coinbase, 
-    blockchain_storage::scan_for_keys_context& scan_context)
-    : m_results_collector(results_collector)
+  outputs_visitor(const blockchain_storage& bch, blockchain_storage::scan_for_keys_context& scan_context)
+    : m_scan_context(scan_context)
     , m_bch(bch)
-    , m_source_max_unlock_time_for_pos_coinbase(source_max_unlock_time_for_pos_coinbase)
-    , m_scan_context(scan_context)
   {}
 
-  bool handle_output(std::shared_ptr<const transaction_chain_entry> source_tx_ptr, const transaction& validated_tx, const tx_out_v& out_v, uint64_t out_i)
+  bool handle_output(std::shared_ptr<const transaction_chain_entry> source_tx_ptr, const transaction&, const tx_out_v& out_v, uint64_t out_i)
   {
-    //as in hardfork 6 lock time entries are not allowed anymore, we would need now explicitly check coinbase outputs for needed confirmation time
+    // Native coinbase outputs mature by confirmation count.
     {
       if (is_coinbase(source_tx_ptr->tx))
       {
@@ -5742,26 +5647,6 @@ struct outputs_visitor
     }
     
 
-    const transaction& source_tx = source_tx_ptr->tx;
-    //check tx unlock time
-    uint64_t source_out_unlock_time = get_tx_unlock_time(source_tx, out_i);
-    //let coinbase sources for PoS block to have locked inputs, the outputs supposed to be locked same way, except the reward 
-    if (is_pos_miner_tx(validated_tx))
-    {
-      CHECK_AND_ASSERT_MES(should_unlock_value_be_treated_as_block_height(source_out_unlock_time), false, "source output #" << out_i << " is locked by time, not by height, which is not allowed for PoS coinbase");
-      if (source_out_unlock_time > m_source_max_unlock_time_for_pos_coinbase)
-        m_source_max_unlock_time_for_pos_coinbase = source_out_unlock_time;
-    }
-    else
-    {
-      if (!m_bch.is_tx_spendtime_unlocked(source_out_unlock_time))
-      {
-        uint64_t limit = source_out_unlock_time < CURRENCY_MAX_BLOCK_NUMBER ? m_bch.get_current_blockchain_size() - 1 + CURRENCY_LOCKED_TX_ALLOWED_DELTA_BLOCKS : m_bch.get_core_runtime_config().get_core_time() + CURRENCY_LOCKED_TX_ALLOWED_DELTA_SECONDS;
-        LOG_PRINT_L0("An output has unlock time value of " << get_tx_unlock_time(source_tx, out_i) << " while the current limit is " << limit);
-        return false;
-      }
-    }
-
     const auto* out_zc = boost::get<tx_out_zarcanum>(&out_v);
     CHECK_AND_ASSERT_MES(out_zc, false, "Unexpected referenced output type");
     m_scan_context.zc_outs.push_back(*out_zc);
@@ -5772,38 +5657,29 @@ struct outputs_visitor
 
 //------------------------------------------------------------------
 // Checks each referenced output against the current blockchain state for:
-// 1) source tx unlock time validity
+// 1) coinbase maturity
 // 2) mixin restrictions
 // 3) general global index correctness
-bool blockchain_storage::get_output_keys_for_input_with_checks(const transaction& tx, const txin_v& verifying_input, std::vector<crypto::public_key>& output_keys, uint64_t& max_related_block_height, uint64_t& source_max_unlock_time_for_pos_coinbase, scan_for_keys_context& scan_context) const
+bool blockchain_storage::get_output_keys_for_input_with_checks(const transaction& tx, const txin_v& verifying_input, uint64_t& max_related_block_height, scan_for_keys_context& scan_context) const
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
 
-  outputs_visitor vi(output_keys, *this, source_max_unlock_time_for_pos_coinbase, scan_context);
+  outputs_visitor vi(*this, scan_context);
   return scan_outputkeys_for_indexes(tx, verifying_input, vi, max_related_block_height, scan_context);
 }
-//------------------------------------------------------------------
-bool blockchain_storage::get_output_keys_for_input_with_checks(const transaction& tx, const txin_v& verifying_input, std::vector<crypto::public_key>& output_keys, uint64_t& max_related_block_height, uint64_t& source_max_unlock_time_for_pos_coinbase) const
-{
-  scan_for_keys_context scan_context_dummy = AUTO_VAL_INIT(scan_context_dummy);
-  return get_output_keys_for_input_with_checks(tx, verifying_input, output_keys, max_related_block_height, source_max_unlock_time_for_pos_coinbase, scan_context_dummy);
-}
-
 //------------------------------------------------------------------
 bool blockchain_storage::check_tx_input(const transaction& tx, size_t in_index, const txin_zc_input& zc_in, const crypto::hash& tx_prefix_hash, check_tx_inputs_context& ctic) const
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
 
   // we need a list<tx_out_zarcanum> this input is referring to
-  // and make sure that all of them are good (i.e. check: 1) source tx unlock time validity; 2) mixin restrictions; 3) general global index correctness)
+  // and make sure that all of them are good (i.e. check: 1) coinbase maturity; 2) mixin restrictions; 3) general global index correctness)
   // get_output_keys_for_input_with_checks is used for that
   //
-  std::vector<crypto::public_key> dummy_output_keys; // won't be used
-  uint64_t dummy_source_max_unlock_time_for_pos_coinbase_dummy = 0; // won't be used
   scan_for_keys_context scan_contex{};
   scan_contex.check_coinage_rule = ctic.check_coinage_rule;
 
-  if (!get_output_keys_for_input_with_checks(tx, zc_in, dummy_output_keys, ctic.max_used_block_height, dummy_source_max_unlock_time_for_pos_coinbase_dummy, scan_contex))
+  if (!get_output_keys_for_input_with_checks(tx, zc_in, ctic.max_used_block_height, scan_contex))
   {
     LOG_PRINT_L0("get_output_keys_for_input_with_checks failed for input #" << in_index << ", key_offset.size = " << zc_in.key_offsets.size() << ")");
     return false;
@@ -6300,10 +6176,8 @@ bool blockchain_storage::validate_pos_block(const block& b,
       // TODO @#@#: txs in alternative PoS blocks (including miner_tx) must be validated by validate_alt_block_txs()
       const zarcanum_sig& sig = boost::get<zarcanum_sig>(b.miner_tx.signatures[0]);
       uint64_t max_related_block_height = 0;
-      std::vector<crypto::public_key> dummy_output_keys; // won't be used
-      uint64_t dummy_source_max_unlock_time_for_pos_coinbase_dummy = 0; // won't be used
       scan_for_keys_context scan_contex = AUTO_VAL_INIT(scan_contex);
-      r = get_output_keys_for_input_with_checks(b.miner_tx, stake_input, dummy_output_keys, max_related_block_height, dummy_source_max_unlock_time_for_pos_coinbase_dummy, scan_contex);
+      r = get_output_keys_for_input_with_checks(b.miner_tx, stake_input, max_related_block_height, scan_contex);
 
 //#define ADD_ITEM_TO_SS(item) ss << "      " #item ": " << m_performance_data.item.get_last_val() << ENDL
 //      ADD_ITEM_TO_SS(tx_check_inputs_loop_scan_outputkeys_get_item_size);
@@ -7736,7 +7610,6 @@ bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
     if (max_related_block_height < p->m_keeper_block_height)
       max_related_block_height = p->m_keeper_block_height;
 
-    // TODO: consider checking p->tx for unlock time validity as it's checked in get_output_keys_for_input_with_checks()
     // make sure it was actually found
 
     // let's disable this check due to missing equal check in main chain validation code

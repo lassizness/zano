@@ -902,7 +902,6 @@ namespace currency
   bool sign_extra_alias_entry(extra_alias_entry& ai, const crypto::public_key& pkey, const crypto::secret_key& skey)
   {
     ai.m_sign.clear();
-    get_sign_buff_hash_for_alias_update(ai);
     crypto::signature sig = AUTO_VAL_INIT(sig);
     crypto::generate_signature(get_sign_buff_hash_for_alias_update(ai), pkey, skey, sig);
     ai.m_sign.push_back(sig);
@@ -911,10 +910,9 @@ namespace currency
   //---------------------------------------------------------------
   crypto::hash get_sign_buff_hash_for_alias_update(const extra_alias_entry& ai)
   {
-    extra_alias_entry_old ai_old = ai.to_old();
-    if (ai_old.m_sign.size())
-      ai_old.m_sign.clear();
-    return get_object_hash(ai_old);
+    extra_alias_entry unsigned_alias = ai;
+    unsigned_alias.m_sign.clear();
+    return get_object_hash(unsigned_alias);
   }
   //---------------------------------------------------------------
   struct tx_extra_handler : public boost::static_visitor<bool>
@@ -966,10 +964,6 @@ namespace currency
       ENSURE_ONETIME(was_gateway, "gateway");
       rei.m_opt_gateway_address_operation = gao;
       return true;
-    }
-    bool operator()(const extra_alias_entry_old& ae) const
-    {
-      return operator()(static_cast<const extra_alias_entry&>(ae));
     }
     bool operator()(const extra_user_data& ud) const
     {

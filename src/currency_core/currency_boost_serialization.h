@@ -150,22 +150,6 @@ namespace boost
     }
 
     template <class Archive>
-    inline void serialize(Archive &a, currency::extra_alias_entry_base_old &x, const boost::serialization::version_type ver)
-    {
-      a & x.m_address;
-      a & x.m_text_comment;
-      a & x.m_view_key;
-      a & x.m_sign;
-    }
-
-    template <class Archive>
-    inline void serialize(Archive &a, currency::extra_alias_entry_old &x, const boost::serialization::version_type ver)
-    {
-      a & x.m_alias;
-      a & static_cast<currency::extra_alias_entry_base_old&>(x);
-    }
-
-    template <class Archive>
     inline void serialize(Archive &a, currency::signed_parts &x, const boost::serialization::version_type ver)
     {
       a & x.n_outs;
@@ -195,18 +179,6 @@ namespace boost
       a & at.instruction;
       a & at.body;
       a & at.flags;
-    }
-
-    template <class Archive>
-    inline void serialize(Archive &a, currency::etc_tx_details_unlock_time &at, const boost::serialization::version_type ver)
-    {
-      a & at.v;
-    }
-
-    template <class Archive>
-    inline void serialize(Archive &a, currency::etc_tx_details_unlock_time2 &at, const boost::serialization::version_type ver)
-    {
-      a & at.unlock_time_array;
     }
 
     template <class Archive>

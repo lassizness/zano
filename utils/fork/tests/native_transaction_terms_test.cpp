@@ -2,6 +2,7 @@
 // Build with the native protocol branch's usual core headers and libraries.
 #include "../../../src/currency_core/native_transaction_terms.h"
 #include "../../../src/currency_core/currency_format_utils_transactions.h"
+#include "../../../src/currency_core/currency_format_utils.h"
 
 using namespace currency;
 using namespace currency::native_transaction_terms;
@@ -76,6 +77,45 @@ int main()
   if (!t_unserializable_object_from_blob(decoded_ref, expected_ref) ||
       boost::get<uint64_t>(decoded_ref) != 0x0102030405060708ULL)
     return 30;
+
+  // Alias updates sign the same modern payload as the native codec.
+  extra_alias_entry alias{};
+  alias.m_alias = "nativealias";
+  alias.m_text_comment = "native comment";
+  const auto unsigned_hash = get_object_hash(alias);
+  if (get_sign_buff_hash_for_alias_update(alias) != unsigned_hash)
+    return 31;
+  alias.m_sign.emplace_back(crypto::signature{});
+  if (get_sign_buff_hash_for_alias_update(alias) != unsigned_hash)
+    return 32;
+  alias.m_address.flags ^= ACCOUNT_PUBLIC_ADDRESS_FLAG_AUDITABLE;
+  if (get_sign_buff_hash_for_alias_update(alias) == unsigned_hash)
+    return 33;
+  alias.m_sign.clear();
+  const auto signer = keypair::generate();
+  if (!sign_extra_alias_entry(alias, signer.pub, signer.sec) ||
+      alias.m_sign.size() != 1 ||
+      !crypto::check_signature(get_sign_buff_hash_for_alias_update(alias), signer.pub, alias.m_sign.front()))
+    return 37;
+  alias.m_address.flags ^= ACCOUNT_PUBLIC_ADDRESS_FLAG_AUDITABLE;
+  if (crypto::check_signature(get_sign_buff_hash_for_alias_update(alias), signer.pub, alias.m_sign.front()))
+    return 38;
+  alias.m_sign.clear();
+  payload_items_v modern_alias{alias};
+  std::string alias_wire;
+  if (!t_serializable_object_to_blob(modern_alias, alias_wire))
+    return 34;
+  payload_items_v decoded_alias{};
+  if (!t_unserializable_object_from_blob(decoded_alias, alias_wire) ||
+      get_object_hash(boost::get<extra_alias_entry>(decoded_alias)) != get_object_hash(alias))
+    return 35;
+  transaction no_timelock{};
+  set_tx_unlock_time(no_timelock, 0);
+  bool rejected_timelock = false;
+  try { set_tx_unlock_time(no_timelock, 1); }
+  catch (...) { rejected_timelock = true; }
+  if (!rejected_timelock || !no_timelock.extra.empty())
+    return 36;
 
   // Type validation is intentionally narrower than overall transaction validity.
   transaction tx{};

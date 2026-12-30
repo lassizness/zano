@@ -647,42 +647,9 @@ namespace currency
   };
 
 
-  struct extra_alias_entry_base_old
-  {
-    account_public_address_old m_address;
-    std::string m_text_comment;
-    std::vector<crypto::secret_key> m_view_key; // only one or zero elments expected (std::vector is using as memory efficient container for such a case)
-    std::vector<crypto::signature> m_sign;      // only one or zero elments expected (std::vector is using as memory efficient container for such a case)
-
-    BEGIN_SERIALIZE()
-      FIELD(m_address)
-      FIELD(m_text_comment)
-      FIELD(m_view_key)
-      FIELD(m_sign)
-    END_SERIALIZE()
-  };
-
-  struct extra_alias_entry_old : public extra_alias_entry_base_old
-  {
-    std::string m_alias;
-
-    BEGIN_SERIALIZE()
-      FIELD(m_alias)
-      CHAIN_BASE(extra_alias_entry_base_old)
-   END_SERIALIZE()
-  };
-
   struct extra_alias_entry_base
   {
     extra_alias_entry_base() = default;
-    extra_alias_entry_base(const extra_alias_entry_base_old& old)
-      : m_address(account_public_address::from_old(old.m_address))
-      , m_text_comment(old.m_text_comment)
-      , m_view_key(old.m_view_key)
-      , m_sign(old.m_sign)
-    {
-    }
-
     account_public_address m_address;
     std::string m_text_comment;
     std::vector<crypto::secret_key> m_view_key; // only one or zero elments expected (std::vector is using as memory efficient container for such a case)
@@ -711,11 +678,6 @@ namespace currency
   struct extra_alias_entry : public extra_alias_entry_base
   {
     extra_alias_entry() = default;
-    extra_alias_entry(const extra_alias_entry_old& old)
-      : extra_alias_entry_base(old)
-      , m_alias(old.m_alias)
-    {}
-    
     std::string m_alias;
 
     BEGIN_SERIALIZE()
@@ -723,16 +685,6 @@ namespace currency
       CHAIN_BASE(extra_alias_entry_base)
     END_SERIALIZE()
 
-    extra_alias_entry_old to_old() const
-    {
-      extra_alias_entry_old result = AUTO_VAL_INIT(result);
-      result.m_address = m_address.to_old();
-      result.m_text_comment = m_text_comment;
-      result.m_view_key = m_view_key;
-      result.m_sign = m_sign;
-      result.m_alias = m_alias;
-      return result;
-    }
   };
 
 #define ASSET_DESCRIPTOR_BASE_CURRENT_VERSION  1
@@ -938,25 +890,6 @@ namespace currency
   };
 
 
-  //number of block (or timestamp if v bigger then CURRENCY_MAX_BLOCK_NUMBER), used as a limitation: spend this tx not early then block/time
-  struct etc_tx_details_unlock_time
-  {
-    uint64_t v;
-    BEGIN_SERIALIZE()
-      VARINT_FIELD(v)
-    END_SERIALIZE()
-  };
-
-  //number of block (or timestamp if unlock_time_array[i] bigger then CURRENCY_MAX_BLOCK_NUMBER), used as a limitation: spend this tx not early then block/time
-  //unlock_time_array[i], i - index of output, unlock_time_array.size() == vout.size()
-  struct etc_tx_details_unlock_time2
-  {
-    std::vector<uint64_t> unlock_time_array;
-    BEGIN_SERIALIZE()
-      FIELD(unlock_time_array)
-    END_SERIALIZE()
-  };
-
   struct etc_tx_details_expiration_time
   {
     uint64_t v;
@@ -1063,9 +996,9 @@ namespace currency
 
 
 
-  typedef boost::mpl::vector21<
-    tx_service_attachment, tx_comment, tx_derivation_hint, std::string, tx_crypto_checksum, etc_tx_time, etc_tx_details_unlock_time, etc_tx_details_expiration_time,
-    etc_tx_details_flags, crypto::public_key, extra_attachment_info, extra_alias_entry_old, extra_user_data, extra_padding, etc_tx_flags16_t, etc_tx_details_unlock_time2,
+  typedef boost::mpl::vector18<
+    tx_service_attachment, tx_comment, tx_derivation_hint, std::string, tx_crypto_checksum, etc_tx_time, etc_tx_details_expiration_time,
+    etc_tx_details_flags, crypto::public_key, extra_attachment_info, extra_user_data, extra_padding, etc_tx_flags16_t,
     extra_alias_entry, zarcanum_tx_data_v1, asset_descriptor_operation, 
     //hf6
     gateway_address_descriptor_operation, 

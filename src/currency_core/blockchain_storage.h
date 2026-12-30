@@ -337,8 +337,7 @@ namespace currency
     bool check_tx_inputs(const transaction& tx, const crypto::hash& tx_prefix_hash, uint64_t& max_used_block_height, crypto::hash& max_used_block_id)const;
     bool validate_native_transaction(const transaction& tx, const crypto::hash& tx_id, uint64_t block_height) const;
     bool validate_native_transaction(const transaction& tx, const crypto::hash& tx_id) const;
-    bool get_output_keys_for_input_with_checks(const transaction& tx, const txin_v& verified_input, std::vector<crypto::public_key>& output_keys, uint64_t& max_related_block_height, uint64_t& source_max_unlock_time_for_pos_coinbase, scan_for_keys_context& scan_context) const;
-    bool get_output_keys_for_input_with_checks(const transaction& tx, const txin_v& verified_input, std::vector<crypto::public_key>& output_keys, uint64_t& max_related_block_height, uint64_t& source_max_unlock_time_for_pos_coinbase) const;
+    bool get_output_keys_for_input_with_checks(const transaction& tx, const txin_v& verified_input, uint64_t& max_related_block_height, scan_for_keys_context& scan_context) const;
 
     uint64_t get_current_comulative_blocksize_limit()const;
     uint64_t get_current_hashrate(size_t aprox_count)const;

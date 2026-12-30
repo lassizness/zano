@@ -379,63 +379,63 @@ namespace currency
   bool tx_memory_pool::validate_alias_info(const transaction& tx, bool is_in_block) const
   {
     LOCAL_READONLY_TRANSACTION();
-    extra_alias_entry eai = AUTO_VAL_INIT(eai);
-
-    bool r = false;
-    bool found = handle_2_alternative_types_in_variant_container<extra_alias_entry, extra_alias_entry_old>(tx.extra, [this, &r, &tx, is_in_block](const extra_alias_entry& eai) {
-      //check in blockchain
-      extra_alias_entry eai2 = AUTO_VAL_INIT(eai2);
-      bool already_have_alias_registered = m_blockchain.get_alias_info(eai.m_alias, eai2);
-      //size_t alias_size = eai.m_alias.size();
-      
-      if (!is_in_block  && !eai.m_sign.size() && already_have_alias_registered)
+    const extra_alias_entry* alias = nullptr;
+    for (const auto& entry : tx.extra)
+    {
+      if (const auto* current = boost::get<extra_alias_entry>(&entry))
       {
-        LOG_PRINT_L0("Alias \"" << eai.m_alias  << "\" already registered in blockchain, transaction rejected");
-        r = false;
-        return false; // stop handling
+        CHECK_AND_ASSERT_MES(alias == nullptr, false, "Duplicate alias entry");
+        alias = current;
       }
+    }
+    if (!alias)
+      return true;
+    const auto& eai = *alias;
+
+    //check in blockchain
+    extra_alias_entry eai2 = AUTO_VAL_INIT(eai2);
+    bool already_have_alias_registered = m_blockchain.get_alias_info(eai.m_alias, eai2);
+    //size_t alias_size = eai.m_alias.size();
+    
+    if (!is_in_block  && !eai.m_sign.size() && already_have_alias_registered)
+    {
+      LOG_PRINT_L0("Alias \"" << eai.m_alias  << "\" already registered in blockchain, transaction rejected");
+      return false;
+    }
 
 #ifndef TESTNET
-      std::string prev_alias = m_blockchain.get_alias_by_address(eai.m_address);
-      if (!is_in_block && !eai.m_sign.size() &&
-        prev_alias.size())
-      {
-        LOG_PRINT_L0("Address \"" << get_account_address_as_str(eai.m_address)  
-          << "\" already registered with \""<< prev_alias 
-          << "\" alias in blockchain (new alias: \"" << eai.m_alias  << "\"), transaction rejected");
-        r = false;
-        return false; // stop handling
-      }
+    std::string prev_alias = m_blockchain.get_alias_by_address(eai.m_address);
+    if (!is_in_block && !eai.m_sign.size() &&
+      prev_alias.size())
+    {
+      LOG_PRINT_L0("Address \"" << get_account_address_as_str(eai.m_address)  
+        << "\" already registered with \""<< prev_alias 
+        << "\" alias in blockchain (new alias: \"" << eai.m_alias  << "\"), transaction rejected");
+      return false;
+    }
 #endif
 
-      if (!is_in_block)
+    if (!is_in_block)
+    {
+      if (m_db_alias_names.get(eai.m_alias))
       {
-        if (m_db_alias_names.get(eai.m_alias))
-        {
-          LOG_PRINT_L0("Alias \"" << eai.m_alias << "\" already in transaction pool, transaction rejected");
-          r = false;
-          return false; // stop handling
-        }
-        if (m_db_alias_addresses.get(eai.m_address))
-        {
-          LOG_PRINT_L0("Alias \"" << eai.m_alias << "\" already in transaction pool by it's address(" << get_account_address_as_str(eai.m_address) << ") , transaction rejected");
-          r = false;
-          return false; // stop handling
-        }
-        //validate alias reward
-        if (!m_blockchain.prevalidate_alias_info(tx, eai))
-        {
-          LOG_PRINT_L0("Alias \"" << eai.m_alias << "\" reward validation failed, transaction rejected");
-          r = false;
-          return false; // stop handling
-        }
+        LOG_PRINT_L0("Alias \"" << eai.m_alias << "\" already in transaction pool, transaction rejected");
+        return false;
       }
+      if (m_db_alias_addresses.get(eai.m_address))
+      {
+        LOG_PRINT_L0("Alias \"" << eai.m_alias << "\" already in transaction pool by it's address(" << get_account_address_as_str(eai.m_address) << ") , transaction rejected");
+        return false;
+      }
+      //validate alias reward
+      if (!m_blockchain.prevalidate_alias_info(tx, eai))
+      {
+        LOG_PRINT_L0("Alias \"" << eai.m_alias << "\" reward validation failed, transaction rejected");
+        return false;
+      }
+    }
 
-      r = true;
-      return true; // continue handling
-    });
-
-    return !found || r; // if found, r must be true for success
+    return true;
   }
   //---------------------------------------------------------------------------------
   bool tx_memory_pool::add_tx(const transaction &tx, tx_verification_context& tvc, bool kept_by_block, bool from_core)

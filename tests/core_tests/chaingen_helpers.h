@@ -118,20 +118,7 @@ inline bool mine_next_pow_block_in_playtime_with_given_txs(const currency::accou
     CHECKED_GET_SPECIFIC_VARIANT(b.miner_tx.vin[0], currency::txin_gen, in, false);
     in.height = height;
 
-    // etc_tx_details_unlock_time forbidden for hf6+
-    bool has_etc_unlock_time = false;
-    for (const auto& ev : b.miner_tx.extra)
-    {
-      if (ev.type() == typeid(currency::etc_tx_details_unlock_time))
-      {
-        has_etc_unlock_time = true;
-        break;
-      }
-    }
-    if (has_etc_unlock_time)
-      set_tx_unlock_time(b.miner_tx, height + CURRENCY_MINED_MONEY_UNLOCK_WINDOW);
-
-    //for hf6+ coinbase new unlock time regenerate proof when height changed
+    // Regenerate native coinbase proofs when height changes.
     bool has_zc_range_proof = false;
     bool has_zc_balance_proof = false;
     for (const auto& pv : b.miner_tx.proofs)
