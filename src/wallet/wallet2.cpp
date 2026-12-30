@@ -2188,10 +2188,8 @@ uint64_t wallet2::get_directly_spent_transfer_index_by_input_in_tracking_wallet(
 
   // try to find a reference among own UTXOs
   std::vector<txout_ref_v> abs_key_offsets = relative_output_offsets_to_absolute(key_offsets); // potential speed-up: don't convert to abs offsets as we interested only in direct spends for auditable wallets. Now it's kind a bit paranoid.
-  for (auto v : abs_key_offsets)
+  for (const auto& v : abs_key_offsets)
   {
-    if (v.type() != typeid(uint64_t))
-      continue;
     uint64_t gindex = boost::get<uint64_t>(v);
     auto it = m_amount_gindex_to_transfer_id.find(std::make_pair(amount, gindex));
     if (it != m_amount_gindex_to_transfer_id.end())
@@ -4875,14 +4873,12 @@ void wallet2::distribute_decoys_and_build_sources(
     auto it_to_insert = std::find_if(src.outputs.begin(), src.outputs.end(),
       [&](const tx_output_entry& a)
       {
-        if (a.out_reference.type().hash_code() == typeid(uint64_t).hash_code())
-          return boost::get<uint64_t>(a.out_reference) >= td.m_global_output_index;
-        return false; // TODO: implement deterministics real output placement in case there're ref_by_id outs
+        return boost::get<uint64_t>(a.out_reference) >= td.m_global_output_index;
       });
 
     //size_t real_index = src.outputs.size() ? (rand() % src.outputs.size() ):0;
     tx_output_entry real_oe = AUTO_VAL_INIT(real_oe);
-    real_oe.out_reference = td.m_global_output_index; // TODO: use ref_by_id when neccessary
+    real_oe.out_reference = td.m_global_output_index;
 
     VARIANT_SWITCH_BEGIN(td.m_ptx_wallet_info->m_tx.vout[td.m_internal_output_index]);
     VARIANT_CASE_CONST(tx_out_zarcanum, o)

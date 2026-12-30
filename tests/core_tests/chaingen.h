@@ -685,7 +685,7 @@ bool construct_tx_to_key(const currency::hard_forks_descriptor& hf,
                          const std::vector<currency::payload_items_v>& att = empty_attachment, 
                          bool check_for_spends = true,
                          bool check_for_unlocktime = true,
-                         bool use_ref_by_id = false,
+                         bool unsupported_reference_mode = false,
                          bool shuffle = true);
 
 currency::transaction construct_tx_with_fee(const currency::hard_forks_descriptor& hf, std::vector<test_event_entry>& events, const currency::block& blk_head,
@@ -694,7 +694,7 @@ currency::transaction construct_tx_with_fee(const currency::hard_forks_descripto
 
 bool construct_tx_with_many_outputs(const currency::hard_forks_descriptor& hf, std::vector<test_event_entry>& events, const currency::block& blk_head,
                                             const currency::account_keys& keys_from, const currency::account_public_address& addr_to,
-                                            uint64_t total_amount, size_t outputs_count, uint64_t fee, currency::transaction& tx, bool use_ref_by_id = false);
+                                            uint64_t total_amount, size_t outputs_count, uint64_t fee, currency::transaction& tx, bool unsupported_reference_mode = false);
 
 bool construct_tx(const currency::account_keys& sender_account_keys,
                   const std::vector<currency::tx_source_entry>& sources,
@@ -763,18 +763,18 @@ enum fill_tx_sources_flag_t
   fts_none                      = 0,
   fts_check_for_spends          = 1 << 0,
   fts_check_for_unlocktime      = 1 << 1,
-  fts_use_ref_by_id             = 1 << 2,
+  fts_unsupported_reference_mode             = 1 << 2,
   fts_check_for_hf4_min_coinage = 1 << 3,
   // keep the following line at the end
   fts_default                   = (fts_check_for_spends | fts_check_for_unlocktime | fts_check_for_hf4_min_coinage)
 };
 
 bool fill_tx_sources(std::vector<currency::tx_source_entry>& sources, const std::vector<test_event_entry>& events,
-                     const currency::block& blk_head, const currency::account_keys& from, uint64_t amount, size_t nmix, bool check_for_spends = true, bool check_for_unlocktime = true, bool use_ref_by_id = false);
+                     const currency::block& blk_head, const currency::account_keys& from, uint64_t amount, size_t nmix, bool check_for_spends = true, bool check_for_unlocktime = true, bool unsupported_reference_mode = false);
 bool fill_tx_sources(std::vector<currency::tx_source_entry>& sources, const std::vector<test_event_entry>& events,
                      const currency::block& blk_head, const currency::account_keys& from, uint64_t amount, size_t nmix,
                      const std::vector<currency::tx_source_entry>& sources_to_avoid, bool check_for_spends = true, bool check_for_unlocktime = true,
-                     bool use_ref_by_id = false, uint64_t* p_sources_amount_found = nullptr,
+                     bool unsupported_reference_mode = false, uint64_t* p_sources_amount_found = nullptr,
                      const mixins_per_input* nmix_map = nullptr);
 bool fill_tx_sources(std::vector<currency::tx_source_entry>& sources, const std::vector<test_event_entry>& events,
                      const currency::block& blk_head, const currency::account_keys& from, uint64_t amount, size_t nmix,
@@ -792,7 +792,7 @@ bool fill_tx_sources_and_destinations(const std::vector<test_event_entry>& event
                                       bool check_for_spends = true,
                                       bool check_for_unlocktime = true,
                                       size_t minimum_sigs = SIZE_MAX,
-                                      bool use_ref_by_id = false,
+                                      bool unsupported_reference_mode = false,
                                       const mixins_per_input* nmix_map = nullptr);
 bool fill_tx_sources_and_destinations(const std::vector<test_event_entry>& events, const currency::block& blk_head,
                                       const currency::account_keys& from, const currency::account_public_address& to,
@@ -801,7 +801,7 @@ bool fill_tx_sources_and_destinations(const std::vector<test_event_entry>& event
                                       std::vector<currency::tx_destination_entry>& destinations, 
                                       bool check_for_spends = true, 
                                       bool check_for_unlocktime = true,
-                                      bool use_ref_by_id = false,
+                                      bool unsupported_reference_mode = false,
                                       const mixins_per_input* nmix_map = nullptr);
 bool fill_tx_sources_and_destinations(const std::vector<test_event_entry>& events, const currency::block& blk_head,
                                       const currency::account_base& from, const currency::account_base& to,
@@ -810,7 +810,7 @@ bool fill_tx_sources_and_destinations(const std::vector<test_event_entry>& event
                                       std::vector<currency::tx_destination_entry>& destinations, 
                                       bool check_for_spends = true, 
                                       bool check_for_unlocktime = true,
-                                      bool use_ref_by_id = false,
+                                      bool unsupported_reference_mode = false,
                                       const mixins_per_input* nmix_map = nullptr);
 uint64_t get_balance(const currency::account_keys& addr, const std::vector<currency::block>& blockchain, const map_hash2tx_t& mtx, bool dbg_log = false);
 uint64_t get_balance(const currency::account_base& addr, const std::vector<currency::block>& blockchain, const map_hash2tx_t& mtx, bool dbg_log = false);
@@ -856,8 +856,6 @@ uint64_t decode_native_output_amount_or_throw(const currency::account_base& acc,
 
 bool generate_pos_block_with_extra_nonce(test_generator& generator, const std::vector<test_event_entry>& events, const currency::account_base& miner, const currency::account_base& recipient, const currency::block& prev_block, const currency::transaction& stake_tx, const currency::blobdata& pos_nonce, currency::block& result, uint64_t total_txs_size = 0);
 bool generate_pos_block_with_given_coinstake(test_generator& generator, const std::vector<test_event_entry> &events, const currency::account_base& miner, const currency::block& prev_block, const currency::transaction& stake_tx, size_t stake_output_idx, currency::block& result, uint64_t stake_output_gidx = UINT64_MAX);
-bool check_ring_signature_at_gen_time(const std::vector<test_event_entry>& events, const crypto::hash& last_block_id, const currency::txin_to_key& in_t_k,
-  const crypto::hash& hash_for_sig, const std::vector<crypto::signature> &sig);
 
 bool check_mixin_value_for_each_input(size_t mixin, const crypto::hash& tx_id, currency::core& c);
 
@@ -1148,33 +1146,6 @@ inline void get_sources_total_amount(const std::vector<currency::tx_source_entry
   amounts.clear();
   for (auto& e : s)
     amounts[e.asset_id] += e.amount;
-}
-
-inline void count_ref_by_id_and_gindex_refs_for_tx_inputs(const currency::transaction& tx, size_t& refs_by_id, size_t& refs_by_gindex)
-{
-  refs_by_id = 0;
-  refs_by_gindex = 0;
-  for (auto& in : tx.vin)
-  {
-    const currency::referring_input* p_ri = nullptr;
-    VARIANT_SWITCH_BEGIN(in)
-      VARIANT_CASE_CONST(currency::txin_to_key, intk)
-        p_ri = &intk;
-      VARIANT_CASE_CONST(currency::txin_zc_input, inzc)
-        p_ri = &inzc;
-    VARIANT_SWITCH_END()
-
-    if (!p_ri)
-      continue;
-
-    for (auto& ko : p_ri->key_offsets)
-    {
-      if (ko.type() == typeid(currency::ref_by_id))
-        ++refs_by_id;
-      else if (ko.type() == typeid(uint64_t))
-        ++refs_by_gindex;
-    }
-  }
 }
 
 template<typename U, typename V>

@@ -2897,9 +2897,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
         continue;
       const auto* zc = boost::get<txin_zc_input>(&in);
       CHECK_AND_ASSERT_MES(zc != nullptr, false, "Unsupported native input type");
-      for (const auto& offset : zc->key_offsets)
-        CHECK_AND_ASSERT_MES(offset.type() != typeid(ref_by_id), false,
-          "Unsupported native key offset in transaction " << get_transaction_hash(tx));
     }
     return true;
   }
@@ -3717,44 +3714,22 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
   //---------------------------------------------------------------
   std::vector<txout_ref_v> relative_output_offsets_to_absolute(const std::vector<txout_ref_v>& off)
   {
-    //if array has both types of outs, then global index (uint64_t) should be first, and then the rest could be out_by_id
-
     std::vector<txout_ref_v> res = off;
-    for (size_t i = 1; i < res.size(); i++)
-    {
-      if (res[i].type() == typeid(ref_by_id))
-        break;
+    for (size_t i = 1; i < res.size(); ++i)
       boost::get<uint64_t>(res[i]) += boost::get<uint64_t>(res[i - 1]);
-    }
-
     return res;
   }
   //---------------------------------------------------------------
   bool absolute_sorted_output_offsets_to_relative_in_place(std::vector<txout_ref_v>& offsets) noexcept
   {
-    if (offsets.size() < 2)
-      return true;
-
-    size_t i = offsets.size() - 1;
-    while (i != 0 && offsets[i].type() == typeid(ref_by_id))
-      --i;
-
-    try
+    for (size_t i = offsets.size(); i > 1; --i)
     {
-      for (; i != 0; i--)
-      {
-        uint64_t& offset_i   = boost::get<uint64_t>(offsets[i]);
-        uint64_t& offset_im1 = boost::get<uint64_t>(offsets[i - 1]);
-        if (offset_i <= offset_im1)
-          return false; // input was not properly sorted
-        offset_i -= offset_im1;
-      }
+      uint64_t& current = boost::get<uint64_t>(offsets[i - 1]);
+      const uint64_t previous = boost::get<uint64_t>(offsets[i - 2]);
+      if (current <= previous)
+        return false;
+      current -= previous;
     }
-    catch(...)
-    {
-      return false; // unexpected type in boost::get (all ref_by_id's must be at the end of 'offsets')
-    }
-
     return true;
   }
   //---------------------------------------------------------------
@@ -3891,56 +3866,18 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
   //------------------------------------------------------------------
   bool fill_tx_rpc_inputs(tx_rpc_extended_info& tei, const transaction& tx)
   {
-    auto handle_intokey_and_zc = [](const txin_v& in, tx_in_rpc_entry& entry_to_fill)
+    for (const auto& in : tx.vin)
     {
-      entry_to_fill.amount = get_amount_from_variant(in);
-      entry_to_fill.kimage_or_ms_id = epee::string_tools::pod_to_hex(get_key_image_from_txin_v(in));
-      const std::vector<txout_ref_v>& key_offsets = get_key_offsets_from_txin_v(in);
-      std::vector<txout_ref_v> absolute_offsets = relative_output_offsets_to_absolute(key_offsets);
-      for (auto& ao : absolute_offsets)
+      tx_in_rpc_entry entry{};
+      if (in.type() != typeid(txin_gen))
       {
-        entry_to_fill.global_indexes.push_back(0);
-        if (ao.type() == typeid(uint64_t))
-        {
-          entry_to_fill.global_indexes.back() = boost::get<uint64_t>(ao);
-        }
-        else// if (ao.type() == typeid(ref_by_id))
-        {
-          //disable for the reset at the moment 
-          entry_to_fill.global_indexes.back() = std::numeric_limits<uint64_t>::max();
-        }
+        const auto* zc = boost::get<txin_zc_input>(&in);
+        CHECK_AND_ASSERT_MES(zc, false, "Non-native input in RPC transaction");
+        entry.kimage_or_ms_id = epee::string_tools::pod_to_hex(zc->k_image);
+        for (const auto& offset : relative_output_offsets_to_absolute(zc->key_offsets))
+          entry.global_indexes.push_back(boost::get<uint64_t>(offset));
       }
-      //tk.etc_details -> visualize it may be later
-    };
-
-    //handle inputs
-    for (auto in : tx.vin)
-    {
-      tei.ins.push_back(tx_in_rpc_entry());
-      tx_in_rpc_entry& entry_to_fill = tei.ins.back();
-      VARIANT_SWITCH_BEGIN(in)
-        VARIANT_CASE_CONST(txin_gen, in_gen)
-          entry_to_fill.amount = 0;
-        VARIANT_CASE_CONST(txin_to_key, in_tk)
-          handle_intokey_and_zc(in, entry_to_fill);
-        VARIANT_CASE_CONST(txin_zc_input, in_zc)
-          handle_intokey_and_zc(in, entry_to_fill);
-        VARIANT_CASE_CONST(txin_multisig, tms)
-          entry_to_fill.amount = tms.amount;
-          entry_to_fill.kimage_or_ms_id = epee::string_tools::pod_to_hex(tms.multisig_out_id);
-          if (tx.signatures.size() >= tei.ins.size() &&
-            tx.signatures[tei.ins.size() - 1].type() == typeid(NLSAG_sig))
-          {
-            entry_to_fill.multisig_count = boost::get<NLSAG_sig>(tx.signatures[tei.ins.size() - 1]).s.size();
-          }
-        VARIANT_CASE_CONST(txin_gateway, in_gw)
-          entry_to_fill.amount    = in_gw.amount;
-          entry_to_fill.gw_addr   = get_account_address_as_str(in_gw.gateway_addr);
-          entry_to_fill.asset_id  = crypto::point_t(in_gw.asset_id).modify_mul8().to_string();
-          entry_to_fill.kimage_or_ms_id = entry_to_fill.gw_addr + "," + entry_to_fill.asset_id; // temporary, remove later
-        VARIANT_CASE_OTHER()
-          entry_to_fill.kimage_or_ms_id = "unknown input type";
-      VARIANT_SWITCH_END()
+      tei.ins.push_back(std::move(entry));
     }
     return true;
   }
@@ -4526,11 +4463,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
 
 
   //--------------------------------------------------------------------------------
-  std::ostream& operator <<(std::ostream& o, const ref_by_id& r)
-  {
-    return o << "<" << r.n << ":" << r.tx_id << ">";
-  }
-  //--------------------------------------------------------------------------------
   std::ostream& operator <<(std::ostream& o, const std::type_info& ti)
   {
     return o << ti.name();
@@ -4592,11 +4524,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     //@#@ TODO
     ASSERT_MES_AND_THROW("not implemented yet");
     return false;
-  }
-  //--------------------------------------------------------------------------------
-  bool operator ==(const currency::ref_by_id& a, const currency::ref_by_id& b)
-  {
-    return a.n == b.n && a.tx_id == b.tx_id;
   }
   //--------------------------------------------------------------------------------
   bool operator ==(const currency::gateway_sig& a, const currency::gateway_sig& b)

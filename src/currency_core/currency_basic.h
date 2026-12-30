@@ -238,21 +238,9 @@ namespace currency
     END_SERIALIZE()
   };
 
-  // ref_by_id is used by txin_to_key to reference an output by source transaction hash and output's internal index,
-  // rather than amount and global output index (by default). Useful when output global index is unknown or may change.
-  struct ref_by_id
-  {
-    crypto::hash tx_id; // source transaction hash
-    uint32_t n;         // output index in source transaction
-
-    BEGIN_SERIALIZE_OBJECT()
-      FIELD(tx_id)
-      VARINT_FIELD(n)
-    END_SERIALIZE()
-  };
-
-  typedef boost::variant<uint64_t, ref_by_id> txout_ref_v;
-  
+  // Keep the numeric variant tag in the v1 binary encoding.
+  // Its only alternative is the global output index (tag 26).
+  typedef boost::variant<uint64_t> txout_ref_v;
 
   struct signed_parts
   {
@@ -1335,7 +1323,6 @@ namespace currency
   bool operator ==(const currency::NLSAG_sig& a, const currency::NLSAG_sig& b);
   bool operator ==(const currency::ZC_sig& a, const currency::ZC_sig& b);
   bool operator ==(const currency::zarcanum_sig& a, const currency::zarcanum_sig& b);
-  bool operator ==(const currency::ref_by_id& a, const currency::ref_by_id& b);
   bool operator ==(const currency::gateway_sig& a, const currency::gateway_sig& b);
 
   // TODO: REPLACE all of the following operators to "bool operator==(..) const = default" once we moved to C++20 -- sowle

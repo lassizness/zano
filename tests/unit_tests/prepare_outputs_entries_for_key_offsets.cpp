@@ -51,89 +51,30 @@ TEST(prepare_outputs_for_key_offsets, pass_index_greater_or_equal_to_length_of_o
   }
 }
 
-TEST(prepare_outputs_for_key_offsets, uint64_reference_lower_than_by_id_reference)
+TEST(prepare_outputs_for_key_offsets, numeric_references_sort_and_keep_real_output)
 {
-  std::vector<currency::tx_source_entry::output_entry> outputs{}, expected_prepared_outputs{};
-  size_t index{};
-
-  outputs.reserve(2);
-  outputs.emplace_back(currency::ref_by_id{}, currency::null_pkey);
-  outputs.emplace_back(0, currency::null_pkey);
-  expected_prepared_outputs.reserve(outputs.size());
-  expected_prepared_outputs.emplace_back(0, currency::null_pkey);
-  expected_prepared_outputs.emplace_back(currency::ref_by_id{}, currency::null_pkey);
-  ASSERT_EQ(outputs.size(), expected_prepared_outputs.size());
-  ASSERT_EQ(currency::prepare_outputs_entries_for_key_offsets(outputs, 0, index), expected_prepared_outputs);
-  ASSERT_EQ(index, 1);
-}
-
-TEST(prepare_outputs_for_key_offsets, subsequence_of_ref_by_id_references_is_not_changed)
-{
-  {
-    std::vector<currency::tx_source_entry::output_entry> outputs{}, expected_prepared_outputs{};
-    size_t index{};
-
-    outputs.reserve(6);
-    outputs.emplace_back(3, currency::null_pkey);
-    outputs.emplace_back(currency::ref_by_id{currency::null_hash, 1}, currency::null_pkey);
-    outputs.emplace_back(currency::ref_by_id{currency::null_hash, 0}, currency::null_pkey);
-    outputs.emplace_back(2, currency::null_pkey);
-    outputs.emplace_back(currency::ref_by_id{currency::null_hash, 3}, currency::null_pkey);
-    outputs.emplace_back(1, currency::null_pkey);
-    expected_prepared_outputs.reserve(outputs.size());
-    expected_prepared_outputs.emplace_back(1, currency::null_pkey);
-    expected_prepared_outputs.emplace_back(1, currency::null_pkey);
-    expected_prepared_outputs.emplace_back(1, currency::null_pkey);
-    expected_prepared_outputs.emplace_back(currency::ref_by_id{currency::null_hash, 1}, currency::null_pkey);
-    expected_prepared_outputs.emplace_back(currency::ref_by_id{currency::null_hash, 0}, currency::null_pkey);
-    expected_prepared_outputs.emplace_back(currency::ref_by_id{currency::null_hash, 3}, currency::null_pkey);
-    ASSERT_EQ(outputs.size(), expected_prepared_outputs.size());
-    ASSERT_EQ(currency::prepare_outputs_entries_for_key_offsets(outputs, 0, index), expected_prepared_outputs);
-    ASSERT_EQ(index, 2);
-  }
-
-  {
-    std::vector<currency::tx_source_entry::output_entry> outputs{}, expected_prepared_outputs{};
-    size_t index{};
-
-    outputs.reserve(5);
-    outputs.emplace_back(currency::ref_by_id{currency::null_hash, 1}, currency::null_pkey);
-    outputs.emplace_back(currency::ref_by_id{currency::null_hash, 0}, currency::null_pkey);
-    outputs.emplace_back(currency::ref_by_id{currency::null_hash, 3}, currency::null_pkey);
-    outputs.emplace_back(1, currency::null_pkey);
-    outputs.emplace_back(0, currency::null_pkey);
-    expected_prepared_outputs.reserve(outputs.size());
-    expected_prepared_outputs.emplace_back(0, currency::null_pkey);
-    expected_prepared_outputs.emplace_back(1, currency::null_pkey);
-    expected_prepared_outputs.emplace_back(currency::ref_by_id{currency::null_hash, 1}, currency::null_pkey);
-    expected_prepared_outputs.emplace_back(currency::ref_by_id{currency::null_hash, 0}, currency::null_pkey);
-    expected_prepared_outputs.emplace_back(currency::ref_by_id{currency::null_hash, 3}, currency::null_pkey);
-    ASSERT_EQ(outputs.size(), expected_prepared_outputs.size());
-    ASSERT_EQ(currency::prepare_outputs_entries_for_key_offsets(outputs, 0, index), expected_prepared_outputs);
-    ASSERT_EQ(outputs.at(0), expected_prepared_outputs.at(2));
-    ASSERT_EQ(index, 2);
-  }
+  using currency::tx_source_entry;
+  const std::vector<tx_source_entry::output_entry> outputs{
+    {uint64_t(31), currency::null_pkey}, {uint64_t(4), currency::null_pkey},
+    {uint64_t(12), currency::null_pkey}};
+  const std::vector<tx_source_entry::output_entry> expected{
+    {uint64_t(4), currency::null_pkey}, {uint64_t(8), currency::null_pkey},
+    {uint64_t(19), currency::null_pkey}};
+  size_t real_index = SIZE_MAX;
+  ASSERT_EQ(currency::prepare_outputs_entries_for_key_offsets(outputs, 0, real_index), expected);
+  ASSERT_EQ(real_index, 2);
+  ASSERT_EQ(currency::prepare_outputs_entries_for_key_offsets(outputs, 1, real_index), expected);
+  ASSERT_EQ(real_index, 0);
 }
 
 TEST(prepare_outputs_for_key_offsets, index_will_not_be_changed_if_old_index_is_size_max)
 {
-  std::vector<currency::tx_source_entry::output_entry> outputs{}, expected_prepared_outputs{};
-  auto index{crypto::rand<size_t>()};
-  const auto index_before_preparing_outputs{index};
-
-  outputs.reserve(5);
-  outputs.emplace_back(currency::ref_by_id{currency::null_hash, 1}, currency::null_pkey);
-  outputs.emplace_back(currency::ref_by_id{currency::null_hash, 0}, currency::null_pkey);
-  outputs.emplace_back(currency::ref_by_id{currency::null_hash, 3}, currency::null_pkey);
-  outputs.emplace_back(1, currency::null_pkey);
-  outputs.emplace_back(0, currency::null_pkey);
-  expected_prepared_outputs.reserve(outputs.size());
-  expected_prepared_outputs.emplace_back(0, currency::null_pkey);
-  expected_prepared_outputs.emplace_back(1, currency::null_pkey);
-  expected_prepared_outputs.emplace_back(currency::ref_by_id{currency::null_hash, 1}, currency::null_pkey);
-  expected_prepared_outputs.emplace_back(currency::ref_by_id{currency::null_hash, 0}, currency::null_pkey);
-  expected_prepared_outputs.emplace_back(currency::ref_by_id{currency::null_hash, 3}, currency::null_pkey);
-  ASSERT_EQ(outputs.size(), expected_prepared_outputs.size());
-  ASSERT_EQ(currency::prepare_outputs_entries_for_key_offsets(outputs, SIZE_MAX, index), expected_prepared_outputs);
-  ASSERT_EQ(index, index_before_preparing_outputs);
+  using currency::tx_source_entry;
+  const std::vector<tx_source_entry::output_entry> outputs{
+    {uint64_t(11), currency::null_pkey}, {uint64_t(3), currency::null_pkey}};
+  const std::vector<tx_source_entry::output_entry> expected{
+    {uint64_t(3), currency::null_pkey}, {uint64_t(8), currency::null_pkey}};
+  size_t real_index = 42;
+  ASSERT_EQ(currency::prepare_outputs_entries_for_key_offsets(outputs, SIZE_MAX, real_index), expected);
+  ASSERT_EQ(real_index, 42);
 }

@@ -253,13 +253,6 @@ namespace boost
     }
 
     
-    template <class Archive>
-      inline void serialize(Archive &a, currency::ref_by_id &o, const boost::serialization::version_type ver)
-    {
-      a & o.tx_id;
-      a & o.n;
-    }
-
 
   }
 }

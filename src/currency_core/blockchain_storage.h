@@ -810,27 +810,18 @@ namespace currency
     size_t output_index = 0;
     for (const txout_ref_v& o : absolute_offsets)
     {
-      crypto::hash tx_id = null_hash;
-      size_t n = 0;
-      if (o.type() == typeid(ref_by_id))
+      TIME_MEASURE_START_PD(tx_check_inputs_loop_scan_outputkeys_loop_get_subitem);
+      const uint64_t i = boost::get<uint64_t>(o);
+      if (i >= outs_count_for_amount)
       {
-        tx_id = boost::get<ref_by_id>(o).tx_id;
-        n = boost::get<ref_by_id>(o).n;
+        LOG_ERROR("Wrong index in transaction inputs: " << i << ", expected maximum " << outs_count_for_amount - 1);
+        return false;
       }
-      else if (o.type() == typeid(uint64_t))
-      {
-        TIME_MEASURE_START_PD(tx_check_inputs_loop_scan_outputkeys_loop_get_subitem);
-        uint64_t i = boost::get<uint64_t>(o);
-        if (i >= outs_count_for_amount)
-        {
-          LOG_ERROR("Wrong index in transaction inputs: " << i << ", expected maximum " << outs_count_for_amount - 1);
-          return false;
-        }
-        auto out_ptr = m_db_outputs.get_subitem(amount, i);
-        tx_id = out_ptr->tx_id;
-        n = out_ptr->out_no;
-        TIME_MEASURE_FINISH_PD(tx_check_inputs_loop_scan_outputkeys_loop_get_subitem);
-      }
+      auto out_ptr = m_db_outputs.get_subitem(amount, i);
+      CHECK_AND_ASSERT_MES(out_ptr, false, "Missing global output " << i);
+      const crypto::hash tx_id = out_ptr->tx_id;
+      const size_t n = out_ptr->out_no;
+      TIME_MEASURE_FINISH_PD(tx_check_inputs_loop_scan_outputkeys_loop_get_subitem);
       TIME_MEASURE_START_PD(tx_check_inputs_loop_scan_outputkeys_loop_find_tx);
       auto tx_ptr = m_db_transactions.find(tx_id);
       CHECK_AND_ASSERT_MES(tx_ptr, false, "Wrong transaction id in output indexes: " << epst::pod_to_hex(tx_id));

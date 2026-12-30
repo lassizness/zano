@@ -121,16 +121,6 @@ struct multisig_and_altchains : public wallet_test
 
 };
 
-struct ref_by_id_basics : public wallet_test
-{
-  bool generate(std::vector<test_event_entry>& events) const;
-};
-
-struct ref_by_id_mixed_inputs_types : public wallet_test
-{
-  bool generate(std::vector<test_event_entry>& events) const;
-};
-
 struct multisig_n_participants_seq_signing : public wallet_test
 {
   multisig_n_participants_seq_signing();

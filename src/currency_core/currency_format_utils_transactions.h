@@ -25,7 +25,7 @@ namespace currency
       output_entry(const txout_ref_v& out_reference, const crypto::public_key& stealth_address, const crypto::public_key& concealing_point, const crypto::public_key& amount_commitment, const crypto::public_key& blinded_asset_id)
         : out_reference(out_reference), stealth_address(stealth_address), concealing_point(concealing_point), amount_commitment(amount_commitment), blinded_asset_id(blinded_asset_id) {}
 
-      txout_ref_v         out_reference;      // either global output index or ref_by_id
+      txout_ref_v         out_reference;      // global output index
       crypto::public_key  stealth_address;    // a.k.a output's one-time public key
       crypto::public_key  concealing_point = null_pkey;   // only for ZC outputs
       crypto::public_key  amount_commitment;  // only for ZC outputs
@@ -42,7 +42,6 @@ namespace currency
       END_SERIALIZE()
     };
 
-    //typedef serializable_pair<txout_ref_v, crypto::public_key> output_entry; // txout_ref_v is either global output index or ref_by_id; public_key - is output's stealth address
 
     std::vector<output_entry> outputs;
     uint64_t real_output = 0;                                 //index in outputs vector of real output_entry

@@ -53,7 +53,7 @@ int main()
       !rejects_wire_alternative<txin_v>(2, txin_multisig{}) ||
       !rejects_wire_alternative<tx_out_v>(36, tx_out_bare{}) ||
       !rejects_wire_alternative<signature_v>(42, NLSAG_sig{}) ||
-      !rejects_wire_alternative<txout_ref_v>(25, ref_by_id{}) ||
+      !rejects_removed_tag<txout_ref_v>(25) ||
       !rejects_removed_tag<signature_v>(44))
     return 26;
   for (unsigned char tag : {8, 14, 20, 29, 30, 31, 32, 73})
@@ -65,6 +65,17 @@ int main()
       !rejects_removed_tag<proof_v>(76) ||
       !rejects_removed_tag<proof_v>(77))
     return 28;
+
+  // The numeric-only reference keeps its original tag and byte order.
+  txout_ref_v numeric_ref{uint64_t(0x0102030405060708ULL)};
+  const std::string expected_ref("\x1a\x08\x07\x06\x05\x04\x03\x02\x01", 9);
+  std::string actual_ref;
+  if (!t_serializable_object_to_blob(numeric_ref, actual_ref) || actual_ref != expected_ref)
+    return 29;
+  txout_ref_v decoded_ref{};
+  if (!t_unserializable_object_from_blob(decoded_ref, expected_ref) ||
+      boost::get<uint64_t>(decoded_ref) != 0x0102030405060708ULL)
+    return 30;
 
   // Type validation is intentionally narrower than overall transaction validity.
   transaction tx{};

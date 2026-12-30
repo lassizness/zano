@@ -5519,8 +5519,6 @@ bool blockchain_storage::print_tx_outputs_lookup(const crypto::hash& tx_id)const
 
         for (txout_ref_v& off : txi_in_tokey.key_offsets)
         {
-          if(off.type() != typeid(uint64_t))
-            continue;
           uint64_t index = boost::get<uint64_t>(off);
           auto index_it = amount_it->second.find(index);
           if(index_it == amount_it->second.end())
@@ -5776,7 +5774,7 @@ struct outputs_visitor
 // Checks each referenced output against the current blockchain state for:
 // 1) source tx unlock time validity
 // 2) mixin restrictions
-// 3) general gindex/ref_by_id corectness
+// 3) general global index correctness
 bool blockchain_storage::get_output_keys_for_input_with_checks(const transaction& tx, const txin_v& verifying_input, std::vector<crypto::public_key>& output_keys, uint64_t& max_related_block_height, uint64_t& source_max_unlock_time_for_pos_coinbase, scan_for_keys_context& scan_context) const
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
@@ -5797,7 +5795,7 @@ bool blockchain_storage::check_tx_input(const transaction& tx, size_t in_index, 
   CRITICAL_REGION_LOCAL(m_read_lock);
 
   // we need a list<tx_out_zarcanum> this input is referring to
-  // and make sure that all of them are good (i.e. check: 1) source tx unlock time validity; 2) mixin restrictions; 3) general gindex/ref_by_id corectness)
+  // and make sure that all of them are good (i.e. check: 1) source tx unlock time validity; 2) mixin restrictions; 3) general global index correctness)
   // get_output_keys_for_input_with_checks is used for that
   //
   std::vector<crypto::public_key> dummy_output_keys; // won't be used
@@ -6011,7 +6009,7 @@ bool blockchain_storage::fill_tx_rpc_details(tx_rpc_extended_info& tei, const tr
   if (is_short)
     return true;
 
-  fill_tx_rpc_inputs(tei, tx);
+  CHECK_AND_ASSERT_MES(fill_tx_rpc_inputs(tei, tx), false, "Non-native RPC input");
   fill_tx_rpc_outputs(tei, tx, ptce);
   fill_tx_rpc_payload_items(tei.extra, tx.extra);
   fill_tx_rpc_payload_items(tei.attachments, tx.attachment);
@@ -6025,7 +6023,7 @@ bool blockchain_storage::fill_tx_rpc_inputs(tx_rpc_extended_info& tei, const tra
 {
 
   //handle inputs
-  for (auto in : tx.vin)
+  for (const auto& in : tx.vin)
   {
     tei.ins.push_back(tx_in_rpc_entry());
     tx_in_rpc_entry& entry_to_fill = tei.ins.back();
@@ -6033,42 +6031,13 @@ bool blockchain_storage::fill_tx_rpc_inputs(tx_rpc_extended_info& tei, const tra
     {
       entry_to_fill.amount = 0;
     }
-    else if (in.type() == typeid(txin_to_key) || in.type() == typeid(txin_zc_input))
+    else
     {
-      entry_to_fill.amount = get_amount_from_variant(in);
-      entry_to_fill.kimage_or_ms_id = epee::string_tools::pod_to_hex(get_key_image_from_txin_v(in));
-      const std::vector<txout_ref_v>& key_offsets = get_key_offsets_from_txin_v(in);
-      std::vector<txout_ref_v> absolute_offsets = relative_output_offsets_to_absolute(key_offsets);
-      for (auto& ao : absolute_offsets)
-      {
-        entry_to_fill.global_indexes.push_back(0);
-        if (ao.type() == typeid(uint64_t))
-        {
-          entry_to_fill.global_indexes.back() = boost::get<uint64_t>(ao);
-        }
-        else if (ao.type() == typeid(ref_by_id))
-        {
-          //disable for the reset at the moment 
-          auto tx_ptr = get_tx_chain_entry(boost::get<ref_by_id>(ao).tx_id);
-          if (!tx_ptr || tx_ptr->m_global_output_indexes.size() <= boost::get<ref_by_id>(ao).n)
-          {
-            tei.ins.back().global_indexes.back() = std::numeric_limits<uint64_t>::max();
-            return false;
-          }
-          tei.ins.back().global_indexes.back() = tx_ptr->m_global_output_indexes[boost::get<ref_by_id>(ao).n];
-        }
-      }
-    }
-    else if (in.type() == typeid(txin_multisig))
-    {
-      txin_multisig& tms = boost::get<txin_multisig>(in);
-      entry_to_fill.amount = tms.amount;
-      entry_to_fill.kimage_or_ms_id = epee::string_tools::pod_to_hex(tms.multisig_out_id);
-      if (tx.signatures.size() >= tei.ins.size() &&
-        tx.signatures[tei.ins.size() - 1].type() == typeid(NLSAG_sig))
-      {
-        entry_to_fill.multisig_count = boost::get<NLSAG_sig>(tx.signatures[tei.ins.size() - 1]).s.size();
-      }
+      const auto* zc = boost::get<txin_zc_input>(&in);
+      CHECK_AND_ASSERT_MES(zc, false, "Non-native input in RPC transaction");
+      entry_to_fill.kimage_or_ms_id = epee::string_tools::pod_to_hex(zc->k_image);
+      for (const auto& offset : relative_output_offsets_to_absolute(zc->key_offsets))
+        entry_to_fill.global_indexes.push_back(boost::get<uint64_t>(offset));
     }
 
     const std::vector<txin_etc_details_v>& etc_options = get_txin_etc_options(in);
@@ -7684,64 +7653,56 @@ bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
     crypto::hash tx_id = null_hash;
     uint64_t out_n = UINT64_MAX;
     auto &off = abs_key_offsets[pk_n];
-    if (off.type() == typeid(uint64_t))
+    uint64_t offset_gindex = boost::get<uint64_t>(off);
+    CHECK_AND_ASSERT_MES(amount_touched_altchain || (offset_gindex < global_outs_for_amount), false,
+      "invalid global output index " << offset_gindex << " for amount " << print_money_brief(input_amount) << 
+      ", max is " << global_outs_for_amount << 
+      ", referred to by offset #" << pk_n << 
+      ", amount_touched_altchain = " << amount_touched_altchain);
+    if (amount_touched_altchain)
     {
-      uint64_t offset_gindex = boost::get<uint64_t>(off);
-      CHECK_AND_ASSERT_MES(amount_touched_altchain || (offset_gindex < global_outs_for_amount), false,
-        "invalid global output index " << offset_gindex << " for amount " << print_money_brief(input_amount) << 
-        ", max is " << global_outs_for_amount << 
-        ", referred to by offset #" << pk_n << 
-        ", amount_touched_altchain = " << amount_touched_altchain);
-      if (amount_touched_altchain)
+      bool found = false;
+      for (auto alt_it = alt_chain.rbegin(); alt_it != alt_chain.rend(); alt_it++)
       {
-        bool found = false;
-        for (auto alt_it = alt_chain.rbegin(); alt_it != alt_chain.rend(); alt_it++)
+        auto it_aag = (*alt_it)->second.gindex_lookup_table.find(input_amount);
+        if (it_aag == (*alt_it)->second.gindex_lookup_table.end())
         {
-          auto it_aag = (*alt_it)->second.gindex_lookup_table.find(input_amount);
-          if (it_aag == (*alt_it)->second.gindex_lookup_table.end())
-          {
-            CHECK_AND_ASSERT_MES(alt_it != alt_chain.rbegin(), false, "internal error: was marked as amount_touched_altchain but unable to find on first entry");
-            //item supposed to be in main chain
-            break;
-          }
-          if (offset_gindex >= it_aag->second)
-          {
-            //source tx found in altchain
-            //GOT IT!!
-            //TODO: At the moment we ignore check of mix_attr against mixing to simplify alt chain check, but in future consider it for stronger validation
-            uint64_t local_offset = offset_gindex - it_aag->second;
-            auto& alt_outputs = (*alt_it)->second.outputs;            
-            CHECK_AND_ASSERT_MES(local_offset < alt_outputs[input_amount].size(), false, "Internal error: local_offset=" << local_offset << " while alt_outputs[" << input_amount << " ].size()=" << alt_outputs.size());
-            const tx_out_v& out_in_alt = alt_outputs[input_amount][local_offset];
-            
-            uint64_t height_of_source_block = (*alt_it)->second.height;
-            CHECK_AND_ASSERT_MES(height_of_current_alt_block > height_of_source_block, false, "Intenral error: height_of_current_alt_block > height_of_source_block failed");
-            uint64_t top_minus_source_height = height_of_current_alt_block - height_of_source_block;
-
-            bool r = is_output_allowed_for_input(out_in_alt, input_v, top_minus_source_height);
-            CHECK_AND_ASSERT_MES(r, false, "Input and output incompatible type");
-
-            r = add_output_to_the_ring(out_in_alt, pk_n, top_minus_source_height);
-            CHECK_AND_ASSERT_MES(r, false, "offset #" << pk_n << ": add_output_to_the_ring failed");
-            
-            found = true;
-            break;
-          }
+          CHECK_AND_ASSERT_MES(alt_it != alt_chain.rbegin(), false, "internal error: was marked as amount_touched_altchain but unable to find on first entry");
+          //item supposed to be in main chain
+          break;
         }
-        if (found)
-          continue;
-        //otherwise lookup in main chain index
+        if (offset_gindex >= it_aag->second)
+        {
+          //source tx found in altchain
+          //GOT IT!!
+          //TODO: At the moment we ignore check of mix_attr against mixing to simplify alt chain check, but in future consider it for stronger validation
+          uint64_t local_offset = offset_gindex - it_aag->second;
+          auto& alt_outputs = (*alt_it)->second.outputs;            
+          CHECK_AND_ASSERT_MES(local_offset < alt_outputs[input_amount].size(), false, "Internal error: local_offset=" << local_offset << " while alt_outputs[" << input_amount << " ].size()=" << alt_outputs.size());
+          const tx_out_v& out_in_alt = alt_outputs[input_amount][local_offset];
+          
+          uint64_t height_of_source_block = (*alt_it)->second.height;
+          CHECK_AND_ASSERT_MES(height_of_current_alt_block > height_of_source_block, false, "Intenral error: height_of_current_alt_block > height_of_source_block failed");
+          uint64_t top_minus_source_height = height_of_current_alt_block - height_of_source_block;
+
+          bool r = is_output_allowed_for_input(out_in_alt, input_v, top_minus_source_height);
+          CHECK_AND_ASSERT_MES(r, false, "Input and output incompatible type");
+
+          r = add_output_to_the_ring(out_in_alt, pk_n, top_minus_source_height);
+          CHECK_AND_ASSERT_MES(r, false, "offset #" << pk_n << ": add_output_to_the_ring failed");
+          
+          found = true;
+          break;
+        }
       }
-      auto p = m_db_outputs.get_subitem(input_amount, offset_gindex);
-      CHECK_AND_ASSERT_MES(p != nullptr, false, "global output was not found, amount: " << input_amount << ", gindex: " << offset_gindex << ", referred to by offset #" << pk_n);
-      tx_id = p->tx_id;
-      out_n = p->out_no;
+      if (found)
+        continue;
+      //otherwise lookup in main chain index
     }
-    else
-    {
-      LOG_ERROR("Non-numeric output reference in native alt-chain input");
-      return false;
-    }
+    auto out_ptr = m_db_outputs.get_subitem(input_amount, offset_gindex);
+    CHECK_AND_ASSERT_MES(out_ptr != nullptr, false, "global output was not found, amount: " << input_amount << ", gindex: " << offset_gindex << ", referred to by offset #" << pk_n);
+    tx_id = out_ptr->tx_id;
+    out_n = out_ptr->out_no;
 
     // lookup the output in the main chain
 

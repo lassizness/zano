@@ -1459,11 +1459,9 @@ bool init_spent_output_indices(map_output_idx_t& outs, map_output_t& outs_mine, 
   return true;
 }
 
-bool fill_output_entries(const std::vector<output_index>& out_indices, size_t real_out_index, size_t nmix, bool check_for_unlocktime, bool use_ref_by_id,
+bool fill_output_entries(const std::vector<output_index>& out_indices, size_t real_out_index, size_t nmix, bool check_for_unlocktime,
                          uint64_t next_block_height, uint64_t head_block_ts, uint64_t& real_entry_idx, std::vector<tx_source_entry::output_entry>& output_entries)
 {
-  // use_ref_by_id = true; // <-- HINT: this could be used to enforce using ref_by_id across all the tests if needed
-
   if (out_indices.size() <= nmix)
     return false;
 
@@ -1515,18 +1513,7 @@ bool fill_output_entries(const std::vector<output_index>& out_indices, size_t re
 
     if (append)
     {
-      txout_ref_v out_ref_v{};
-      if (use_ref_by_id)
-      {
-        ref_by_id rbi = AUTO_VAL_INIT(rbi);
-        rbi.n = oi.out_no;
-        rbi.tx_id = get_transaction_hash(*oi.p_tx);
-        out_ref_v = rbi;
-      }
-      else
-      {
-        out_ref_v = oi.idx;
-      }
+      const txout_ref_v out_ref_v = oi.idx;
 
       VARIANT_SWITCH_BEGIN(oi.out_v)
       VARIANT_CASE_CONST(tx_out_bare, ob)
@@ -1546,19 +1533,19 @@ bool fill_output_entries(const std::vector<output_index>& out_indices, size_t re
 
 
 bool fill_tx_sources(std::vector<tx_source_entry>& sources, const std::vector<test_event_entry>& events,
-                     const block& blk_head, const currency::account_keys& from, uint64_t amount, size_t nmix, bool check_for_spends, bool check_for_unlocktime, bool use_ref_by_id)
+                     const block& blk_head, const currency::account_keys& from, uint64_t amount, size_t nmix, bool check_for_spends, bool check_for_unlocktime, bool unsupported_reference_mode)
 {
-  return fill_tx_sources(sources, events, blk_head, from, amount, nmix, std::vector<tx_source_entry>(), check_for_spends, check_for_unlocktime, use_ref_by_id);
+  return fill_tx_sources(sources, events, blk_head, from, amount, nmix, std::vector<tx_source_entry>(), check_for_spends, check_for_unlocktime, unsupported_reference_mode);
 }
 
 bool fill_tx_sources(std::vector<currency::tx_source_entry>& sources, const std::vector<test_event_entry>& events,
   const currency::block& blk_head, const currency::account_keys& from, uint64_t amount, size_t nmix, const std::vector<currency::tx_source_entry>& sources_to_avoid,
-  bool check_for_spends, bool check_for_unlocktime, bool use_ref_by_id, uint64_t* p_sources_amount_found /* = nullptr */, const mixins_per_input* nmix_map /* = nullptr */)
+  bool check_for_spends, bool check_for_unlocktime, bool unsupported_reference_mode, uint64_t* p_sources_amount_found /* = nullptr */, const mixins_per_input* nmix_map /* = nullptr */)
 {
   uint64_t fts_flags =
     (check_for_spends     ? fts_check_for_spends      : fts_none) |
     (check_for_unlocktime ? fts_check_for_unlocktime  : fts_none) |
-    (use_ref_by_id        ? fts_use_ref_by_id         : fts_none) |
+    (unsupported_reference_mode        ? fts_unsupported_reference_mode         : fts_none) |
     fts_check_for_hf4_min_coinage;
 
   return fill_tx_sources(sources, events, blk_head, from, amount, nmix, sources_to_avoid, fts_flags, p_sources_amount_found, nmix_map);
@@ -1584,6 +1571,8 @@ bool fill_tx_sources(std::vector<currency::tx_source_entry>& sources, const std:
                      const std::vector<currency::tx_source_entry>& sources_to_avoid, uint64_t fts_flags, std::unordered_map<crypto::public_key, uint64_t>* p_sources_amounts /* = nullptr */,
                      const mixins_per_input* nmix_map /* = nullptr */)
 {
+  // Positional fixture options are retained temporarily; the removed reference mode cannot be generated.
+  CHECK_AND_ASSERT_MES(!(fts_flags & fts_unsupported_reference_mode), false, "Unsupported historical reference option");
   map_output_idx_t outs;
   map_output_t outs_mine;
 
@@ -1606,38 +1595,11 @@ bool fill_tx_sources(std::vector<currency::tx_source_entry>& sources, const std:
   {
     for (const auto& s_outputs_el : s.outputs) // avoid all outputs, including fake mix-ins
     {
-      txout_ref_v sout = s_outputs_el.out_reference;
-      if (sout.type().hash_code() == typeid(uint64_t).hash_code())       // output by global index
-      {
-        uint64_t gindex = boost::get<uint64_t>(sout);
-        auto& outs_by_amount = outs[s.amount_for_global_output_index()];
-        if (gindex >= outs_by_amount.size())
-          return false;
-        outs_by_amount[gindex].spent = true;
-      }
-      else if (sout.type().hash_code() == typeid(ref_by_id).hash_code()) // output by ref_by_id
-      {
-        ref_by_id out_ref_by_id = boost::get<ref_by_id>(sout);
-        const auto it = mtx.find(out_ref_by_id.tx_id);
-        if (it == mtx.end())
-          return false;
-        const transaction* p_tx = it->second;
-        for (auto& e : outs[s.amount]) // linear search by transaction among all outputs with such amount
-        {
-          if (e.p_tx == p_tx)
-          {
-            e.spent = true;
-            p_tx = nullptr; // means 'found'
-            break;
-          }
-        }
-        if (p_tx != nullptr)
-          return false; // output, referring by ref_by_id was not found
-      }
-      else
-      {
-        return false; // unknown output type
-      }
+      const uint64_t gindex = boost::get<uint64_t>(s_outputs_el.out_reference);
+      auto& outs_by_amount = outs[s.amount_for_global_output_index()];
+      if (gindex >= outs_by_amount.size())
+        return false;
+      outs_by_amount[gindex].spent = true;
     }
   }
 
@@ -1712,7 +1674,7 @@ bool fill_tx_sources(std::vector<currency::tx_source_entry>& sources, const std:
         // leave local_nmix at its default
       }
 
-      if (!fill_output_entries(outs[o.first], sender_out, local_nmix, fts_flags & fts_check_for_unlocktime, fts_flags & fts_use_ref_by_id,
+      if (!fill_output_entries(outs[o.first], sender_out, local_nmix, fts_flags & fts_check_for_unlocktime,
         next_block_height, head_block_ts, ts.real_output, ts.outputs))
       {
         continue;
@@ -1768,7 +1730,7 @@ bool fill_tx_sources_and_destinations(const std::vector<test_event_entry>& event
   bool check_for_spends,
   bool check_for_unlocktime,
   size_t minimum_sigs,
-  bool use_ref_by_id,
+  bool unsupported_reference_mode,
   const mixins_per_input* nmix_map
 )
 {
@@ -1779,7 +1741,7 @@ bool fill_tx_sources_and_destinations(const std::vector<test_event_entry>& event
   bool b_multisig = to.size() > 1;
 
   uint64_t source_amount_found = 0;
-  bool r = fill_tx_sources(sources, events, blk_head, from, amount + fee, nmix, std::vector<currency::tx_source_entry>(), check_for_spends, check_for_unlocktime, use_ref_by_id, &source_amount_found, nmix_map);
+  bool r = fill_tx_sources(sources, events, blk_head, from, amount + fee, nmix, std::vector<currency::tx_source_entry>(), check_for_spends, check_for_unlocktime, unsupported_reference_mode, &source_amount_found, nmix_map);
   CHECK_AND_ASSERT_MES(r, false, "couldn't fill transaction sources (nmix = " << nmix << "): " << ENDL <<
     "  required:      " << print_money(amount + fee) << " = " << std::fixed << std::setprecision(1) << ceil(1.0 * (amount + fee) / TESTS_DEFAULT_FEE) << " x TESTS_DEFAULT_FEE" << ENDL <<
     "  found coins:   " << print_money(source_amount_found) << " = " << std::fixed << std::setprecision(1) << ceil(1.0 * source_amount_found / TESTS_DEFAULT_FEE) << " x TESTS_DEFAULT_FEE" << ENDL <<
@@ -1851,10 +1813,10 @@ bool fill_tx_sources_and_destinations(const std::vector<test_event_entry>& event
                                       std::vector<tx_destination_entry>& destinations,
                                       bool check_for_spends,
                                       bool check_for_unlocktime,
-                                      bool use_ref_by_id,
+                                      bool unsupported_reference_mode,
                                       const mixins_per_input* nmix_map)
 {
-  return fill_tx_sources_and_destinations(events, blk_head, from, std::list<account_public_address>({ to }), amount, fee, nmix, sources, destinations, check_for_spends, check_for_unlocktime, 0, use_ref_by_id, nmix_map);
+  return fill_tx_sources_and_destinations(events, blk_head, from, std::list<account_public_address>({ to }), amount, fee, nmix, sources, destinations, check_for_spends, check_for_unlocktime, 0, unsupported_reference_mode, nmix_map);
 }
 
 bool fill_tx_sources_and_destinations(const std::vector<test_event_entry>& events, const currency::block& blk_head,
@@ -1864,10 +1826,10 @@ bool fill_tx_sources_and_destinations(const std::vector<test_event_entry>& event
                                       std::vector<currency::tx_destination_entry>& destinations,
                                       bool check_for_spends,
                                       bool check_for_unlocktime,
-                                      bool use_ref_by_id,
+                                      bool unsupported_reference_mode,
                                       const mixins_per_input* nmix_map)
 {
-  return fill_tx_sources_and_destinations(events, blk_head, from.get_keys(), to.get_public_address(), amount, fee, nmix, sources, destinations, check_for_spends, check_for_unlocktime, use_ref_by_id, nmix_map);
+  return fill_tx_sources_and_destinations(events, blk_head, from.get_keys(), to.get_public_address(), amount, fee, nmix, sources, destinations, check_for_spends, check_for_unlocktime, unsupported_reference_mode, nmix_map);
 }
 
 /*
@@ -1990,7 +1952,7 @@ bool construct_tx_to_key(const currency::hard_forks_descriptor& hf,
                          const std::vector<currency::payload_items_v>& att /* = empty_attachment */, 
                          bool check_for_spends /* = true */,
                          bool check_for_unlocktime /* = true */,
-                         bool use_ref_by_id /* = false */,
+                         bool unsupported_reference_mode /* = false */,
                          bool shuffle /* = true */)
 {
   [[maybe_unused]] crypto::secret_key sk; // stub
@@ -2013,7 +1975,7 @@ bool construct_tx_to_key(const currency::hard_forks_descriptor& hf,
   uint64_t fts_flags =
     (check_for_spends     ? fts_check_for_spends      : fts_none) |
     (check_for_unlocktime ? fts_check_for_unlocktime  : fts_none) |
-    (use_ref_by_id        ? fts_use_ref_by_id         : fts_none) |
+    (unsupported_reference_mode        ? fts_unsupported_reference_mode         : fts_none) |
     fts_check_for_hf4_min_coinage;
   std::vector<tx_source_entry> sources;
   if (!fill_tx_sources(sources, events, blk_head, from.get_keys(), amounts, nmix, sources_to_avoid, fts_flags))
@@ -2048,10 +2010,10 @@ transaction construct_tx_with_fee(const currency::hard_forks_descriptor& hf, std
 
 bool construct_tx_with_many_outputs(const currency::hard_forks_descriptor& hf, std::vector<test_event_entry>& events, const currency::block& blk_head,
   const currency::account_keys& keys_from, const currency::account_public_address& addr_to,
-  uint64_t total_amount, size_t outputs_count, uint64_t fee, currency::transaction& tx, bool use_ref_by_id /* = false */)
+  uint64_t total_amount, size_t outputs_count, uint64_t fee, currency::transaction& tx, bool unsupported_reference_mode /* = false */)
 {
   std::vector<currency::tx_source_entry> sources;
-  bool r = fill_tx_sources(sources, events, blk_head, keys_from, total_amount + fee, 0, true, true, use_ref_by_id);
+  bool r = fill_tx_sources(sources, events, blk_head, keys_from, total_amount + fee, 0, true, true, unsupported_reference_mode);
   CHECK_AND_ASSERT_MES(r, false, "fill_tx_sources failed");
 
   std::vector<currency::tx_destination_entry> destinations;
@@ -2874,47 +2836,6 @@ bool generate_pos_block_with_given_coinstake(test_generator& generator, const st
   }
 
   return false;
-}
-
-bool check_ring_signature_at_gen_time(const std::vector<test_event_entry>& events, const crypto::hash& last_block_id, const txin_to_key& in_t_k,
-  const crypto::hash& hash_for_sig, const std::vector<crypto::signature> &sig)
-{
-  std::vector<currency::block> blockchain;
-  map_hash2tx_t mtx;
-  bool r = find_block_chain(events, blockchain, mtx, last_block_id);
-  CHECK_AND_ASSERT_MES(r, false, "can't find a blockchain for given last block id == " << last_block_id);
-  for (auto& b : blockchain)
-    mtx[get_transaction_hash(b.miner_tx)] = &b.miner_tx;
-
-  std::vector<crypto::public_key> pub_keys;
-  pub_keys.reserve(in_t_k.key_offsets.size());
-  std::vector<const crypto::public_key*> pub_keys_ptrs;
-  pub_keys_ptrs.reserve(in_t_k.key_offsets.size());
-  for (auto& ko : in_t_k.key_offsets)
-  {
-    if (ko.type() == typeid(uint64_t))
-    {
-      CHECK_AND_ASSERT_MES(false, false, "not implemented");
-    }
-    else if (ko.type() == typeid(ref_by_id))
-    {
-      auto& rbi = boost::get<ref_by_id>(ko);
-      LOG_PRINT_YELLOW("rbi: tx: " << rbi.tx_id << ", out n: " << rbi.n, LOG_LEVEL_0);
-      auto it = mtx.find(rbi.tx_id);
-      CHECK_AND_ASSERT_MES(it != mtx.end(), false, "it == end");
-      CHECK_AND_ASSERT_MES(rbi.n < it->second->vout.size(), false, "FAIL: rbi.n < it->second->vout.size()");
-      auto& pub_key = boost::get<txout_to_key>(boost::get<tx_out_bare>(it->second->vout[rbi.n]).target).key;
-
-      pub_keys.push_back(pub_key);
-      pub_keys_ptrs.push_back(&pub_keys.back());
-    }
-  }
-
-  r = check_ring_signature(hash_for_sig, in_t_k.k_image, pub_keys_ptrs, sig.data());
-  LOG_PRINT("checking RING SIG: " << dump_ring_sig_data(hash_for_sig, in_t_k.k_image, pub_keys_ptrs, sig), LOG_LEVEL_0);
-  CHECK_AND_ASSERT_MES(r, false, "check_ring_signature failed!");
-
-  return true;
 }
 
 bool check_mixin_value_for_each_input(size_t mixin, const crypto::hash& tx_id, currency::core& c)

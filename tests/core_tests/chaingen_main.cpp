@@ -1061,8 +1061,6 @@ static void register_all_tests(bool& stop_on_first_fail, bool& skip_all_till_the
     GENERATE_AND_PLAY(multisig_out_spent_in_altchain_case_b4);
     GENERATE_AND_PLAY(multisig_n_participants_seq_signing);
 
-    GENERATE_AND_PLAY(ref_by_id_basics);
-    GENERATE_AND_PLAY(ref_by_id_mixed_inputs_types);
 
     GENERATE_AND_PLAY(escrow_wallet_test);
     GENERATE_AND_PLAY(escrow_w_and_fake_outputs);
@@ -1240,7 +1238,6 @@ static void register_all_tests(bool& stop_on_first_fail, bool& skip_all_till_the
     GENERATE_AND_PLAY_HF(alt_blocks_with_the_same_txs, "3-*");
     GENERATE_AND_PLAY_HF(alt_blocks_pruning, "3-*");
     GENERATE_AND_PLAY_HF(chain_switching_when_out_spent_in_alt_chain_mixin, "3-*");
-    GENERATE_AND_PLAY_HF(chain_switching_when_out_spent_in_alt_chain_ref_id, "3-4");
     GENERATE_AND_PLAY_HF(alt_chain_and_block_tx_fee_median, "3-*");
 
     // miscellaneous tests
@@ -1330,7 +1327,6 @@ static void register_all_tests(bool& stop_on_first_fail, bool& skip_all_till_the
     /* To execute the check of bare balance (function "check_tx_bare_balance") we need to run the test "tx_pool_semantic_validation" on the HF 3. By default behaviour bare outputs are disallowed on
     the heights >= 10. */
     GENERATE_AND_PLAY_HF(tx_pool_semantic_validation, "3");
-    GENERATE_AND_PLAY(input_refers_to_incompatible_by_type_output);
     GENERATE_AND_PLAY_HF(tx_pool_validation_and_chain_switch, "4-5");
     GENERATE_AND_PLAY_HF(tx_coinbase_separate_sig_flag, "4-*");
     GENERATE_AND_PLAY(tx_input_mixins);

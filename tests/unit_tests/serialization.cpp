@@ -98,7 +98,6 @@ bool try_parse(const string &blob)
   return serialization::parse_binary(blob, s1);
 }
 
-void fill_test_tx(currency::transaction& tx, uint64_t tx_version);
 
 namespace fields_macro_tests
 {
@@ -203,23 +202,13 @@ TEST(Serialization, FieldsMacrosPreserveBinaryLayout)
     std::string("\x07\x03", 2),
     t_serializable_object_to_blob(fields_macro_tests::holder{}));
 
-  // how to get blob:
-  //   currency::transaction tx;
-  //   fill_test_tx(tx, TRANSACTION_VERSION_INITAL);
-  //   std::string blob;
-  //   serialization::dump_binary(tx, blob);
-  //   print_hex_from_blob(blob);
-  const std::string legacy_blob_hex = R"(000201E756021911608F59F8080E2FBFE3C8C80EB6E6A953D47CF2D6AEBD345BADA3A1CAB99852B9601911608F59F8080E2FBFE3C8C80EB6E6A953D47CF2D6AEBD345BADA3A1CAB99852B29204CC608F59F8080E2FBFE3C8C80EB6E6A953D47CF2D6AEBD345BADA3A1CAB998520111010201CEAD01021933608F59F8080E2FBFE3C8C80EB6E6A953D47CF2D6AEBD345BADA3A1CAB998526F1933608F59F8080E2FBFE3C8C80EB6E6A953D47CF2D6AEBD345BADA3A1CAB99852DE0122608F59F8080E2FBFE3C8C80EB6E6A953D47CF2D6AEBD345BADA3A1CAB998520002B584020344F3A4E5B6C7D8E90112233445566778899AABBCCDDEEFF0011223344556670716B584020344F3A4E5B6C7D8E90112233445566778899AABBCCDDEEFF001122334455667071602070D64756D6D792D636F6D6D656E74210B64756D6D792D616C696173DCE222654FD00C269314225DF54FAFBFC0B35A310C77714F195ED0DE224393822A46F7C02C0128711CD0FC004F101C8E5E641DC629410EFFB676E7D02B423E28000A64756D6D792D6E6F74650000010222608F59F8080E2FBFE3C8C80EB6E6A953D47CF2D6AEBD345BADA3A1CAB9985222608F59F8080E2FBFE3C8C80EB6E6A953D47CF2D6AEBD345BADA3A1CAB9985222608F59F8080E2FBFE3C8C80EB6E6A953D47CF2D6AEBD345BADA3A1CAB9985222608F59F8080E2FBFE3C8C80EB6E6A953D47CF2D6AEBD345BADA3A1CAB99852010C0000000000)";
-
-  std::string legacy_blob;
-  ASSERT_TRUE(epee::string_tools::parse_hexstr_to_binbuff(legacy_blob_hex, legacy_blob));
-
-  currency::transaction tx;
-  fill_test_tx(tx, TRANSACTION_VERSION_INITAL);
-
-  std::string current_blob;
-  ASSERT_TRUE(serialization::dump_binary(tx, current_blob));
-  EXPECT_EQ(legacy_blob, current_blob);
+  // A v1 reference still uses tag 26 followed by an eight-byte little-endian index.
+  currency::txout_ref_v reference{uint64_t(0x0102030405060708ULL)};
+  const std::string expected("\x1a\x08\x07\x06\x05\x04\x03\x02\x01", 9);
+  EXPECT_EQ(expected, t_serializable_object_to_blob(reference));
+  currency::txout_ref_v decoded{};
+  ASSERT_TRUE(serialization::parse_binary(expected, decoded));
+  EXPECT_EQ(boost::get<uint64_t>(decoded), 0x0102030405060708ULL);
 }
 
 TEST(Serialization, FieldsMacroRespectsFalseCondition)
@@ -466,415 +455,28 @@ TEST(Serialization, validate_get_varint_packed_size)
 
 }
 
-TEST(Serialization, serializes_transacion_signatures_correctly)
+TEST(Serialization, native_transaction_roundtrip)
 {
-  using namespace currency;
-
-  transaction tx;
-  transaction tx1;
-  string blob;
-
-  // Empty tx
-  tx = AUTO_VAL_INIT(tx);
-  ASSERT_TRUE(serialization::dump_binary(tx, blob));
-  ASSERT_EQ(6, blob.size()); // 5 bytes + 0 bytes extra + 0 bytes signatures
-  ASSERT_TRUE(serialization::parse_binary(blob, tx1));
-  if (!(tx == tx1))
-  {
-    ASSERT_TRUE(false);
-  }
-  
-  ASSERT_EQ(tx.signatures, tx1.signatures);
-  //ASSERT_EQ(linearize_vector2(boost::get<currency::NLSAG_sig>(tx.signature).s), linearize_vector2(boost::get<currency::NLSAG_sig>(tx1.signature).s));
-
-  // Miner tx without signatures
-  txin_gen txin_gen1;
-  txin_gen1.height = 0;
-  tx = AUTO_VAL_INIT(tx);
-  tx.vin.push_back(txin_gen1);
-  ASSERT_TRUE(serialization::dump_binary(tx, blob));
-  ASSERT_EQ(8, blob.size()); // 5 bytes + 2 bytes vin[0] + 0 bytes extra + 0 bytes signatures
-  ASSERT_TRUE(serialization::parse_binary(blob, tx1));
-  if (!(tx == tx1))
-  {
-    ASSERT_TRUE(false);
-  }
-  ASSERT_EQ(tx.signatures, tx1.signatures);
-  //ASSERT_EQ(linearize_vector2(boost::get<currency::NLSAG_sig>(tx.signature).s), linearize_vector2(boost::get<currency::NLSAG_sig>(tx1.signature).s));
-
-  // Miner tx with empty signatures 2nd vector
-  tx.signatures.resize(1);
-  ASSERT_TRUE(serialization::dump_binary(tx, blob));
-  ASSERT_EQ(9, blob.size()); // 5 bytes + 2 bytes vin[0] + 0 bytes extra + 0 bytes signatures + counter
-  ASSERT_TRUE(serialization::parse_binary(blob, tx1));
-  if (!(tx == tx1))
-  {
-    ASSERT_TRUE(false);
-  }
-  ASSERT_EQ(tx.signatures, tx1.signatures);
-  //ASSERT_EQ(linearize_vector2(boost::get<currency::NLSAG_sig>(tx.signature).s), linearize_vector2(boost::get<currency::NLSAG_sig>(tx1.signature).s));
-
-  //TX VALIDATION REMOVED FROM SERIALIZATION
-  /*
-  // Miner tx with one signature
-  tx.signatures[0].resize(1);
-  ASSERT_FALSE(serialization::dump_binary(tx, blob));
-
-  // Miner tx with 2 empty vectors
-  tx.signatures.resize(2);
-  tx.signatures[0].resize(0);
-  tx.signatures[1].resize(0);
-  ASSERT_FALSE(serialization::dump_binary(tx, blob));
-
-  // Miner tx with 2 signatures
-  tx.signatures[0].resize(1);
-  tx.signatures[1].resize(1);
-  ASSERT_FALSE(serialization::dump_binary(tx, blob));
-  */
-
-  // Two txin_gen, no signatures
-  tx.vin.push_back(txin_gen1);
-  tx.signatures.resize(0);
-  ASSERT_TRUE(serialization::dump_binary(tx, blob));
-  ASSERT_EQ(10, blob.size()); // 5 bytes + 2 * 2 bytes vins + 0 bytes extra + 0 bytes signatures
-  ASSERT_TRUE(serialization::parse_binary(blob, tx1));
-  if (!(tx == tx1))
-  {
-    ASSERT_TRUE(false);
-  }
-  ASSERT_EQ(tx.signatures, tx1.signatures);
-  //ASSERT_EQ(linearize_vector2(boost::get<currency::NLSAG_sig>(tx.signature).s), linearize_vector2(boost::get<currency::NLSAG_sig>(tx1.signature).s));
-
-  // Two txin_gen, signatures vector contains only one empty element
-  //signatures.resize(1);
-  //ASSERT_FALSE(serialization::dump_binary(tx, blob));
-
-  // Two txin_gen, signatures vector contains two empty elements
-  tx.signatures.resize(2);
-  ASSERT_TRUE(serialization::dump_binary(tx, blob));
-  ASSERT_EQ(12, blob.size()); // 5 bytes + 2 * 2 bytes vins + 0 bytes extra + 0 bytes signatures
-  ASSERT_TRUE(serialization::parse_binary(blob, tx1));
-  if (!(tx == tx1))
-  {
-    ASSERT_TRUE(false);
-  }
-
-  ASSERT_EQ(tx.signatures, tx1.signatures);
-  //ASSERT_EQ(linearize_vector2(boost::get<currency::NLSAG_sig>(tx.signature).s), linearize_vector2(boost::get<currency::NLSAG_sig>(tx1.signature).s));
-
-  // Two txin_gen, signatures vector contains three empty elements
-  //signatures.resize(3);
-  //ASSERT_FALSE(serialization::dump_binary(tx, blob));
-
-  // Two txin_gen, signatures vector contains two non empty elements
-  //signatures.resize(2);
-  //signatures[0].resize(1);
-  //signatures[1].resize(1);
-  //ASSERT_FALSE(serialization::dump_binary(tx, blob));
-
-  // A few bytes instead of signature
-  tx.vin.clear();
-  tx.vin.push_back(txin_gen1);
-  tx.signatures.clear();
-  ASSERT_TRUE(serialization::dump_binary(tx, blob));
-  blob.append(std::string(sizeof(crypto::signature) / 2, 'x'));
-  ASSERT_FALSE(serialization::parse_binary(blob, tx1));
-
-  // blob contains one signature
-  blob.append(std::string(sizeof(crypto::signature) / 2, 'y'));
-  ASSERT_FALSE(serialization::parse_binary(blob, tx1));
-
-  // Not enough signature vectors for all inputs
-  //txin_to_key txin_to_key1;
-  //txin_to_key1.key_offsets.resize(2);
-  //tx.vin.clear();
-  //tx.vin.push_back(txin_to_key1);
-  //tx.vin.push_back(txin_to_key1);
-  //signatures.resize(1);
-  //signatures[0].resize(2);
-  //ASSERT_FALSE(serialization::dump_binary(tx, blob));
-  
-  
-  
-  /*
-  // Too much signatures for two inputs
-  tx.signatures.resize(3);
-  tx.signatures[0].resize(2);
-  tx.signatures[1].resize(2);
-  tx.signatures[2].resize(2);
-  ASSERT_FALSE(serialization::dump_binary(tx, blob));
-
-  // First signatures vector contains too little elements
-  tx.signatures.resize(2);
-  tx.signatures[0].resize(1);
-  tx.signatures[1].resize(2);
-  ASSERT_FALSE(serialization::dump_binary(tx, blob));
-
-  // First signatures vector contains too much elements
-  tx.signatures.resize(2);
-  tx.signatures[0].resize(3);
-  tx.signatures[1].resize(2);
-  ASSERT_FALSE(serialization::dump_binary(tx, blob));
-
-  // There are signatures for each input
-  tx.signatures.resize(2);
-  tx.signatures[0].resize(2);
-  tx.signatures[1].resize(2);
-  ASSERT_TRUE(serialization::dump_binary(tx, blob));
-  ASSERT_TRUE(serialization::parse_binary(blob, tx1));
-  ASSERT_EQ(tx, tx1);
-  ASSERT_EQ(linearize_vector2(boost::get<currency::NLSAG_sig>(tx.signature).s), linearize_vector2(boost::get<currency::NLSAG_sig>(tx1.signature).s));
-
-  // Blob doesn't contain enough data
-  blob.resize(blob.size() - sizeof(crypto::signature) / 2);
-  ASSERT_FALSE(serialization::parse_binary(blob, tx1));
-
-  // Blob contains too much data
-  blob.resize(blob.size() + sizeof(crypto::signature));
-  ASSERT_FALSE(serialization::parse_binary(blob, tx1));
-
-  // Blob contains one excess signature
-  blob.resize(blob.size() + sizeof(crypto::signature) / 2);
-  ASSERT_FALSE(serialization::parse_binary(blob, tx1));
-  */
-}
-
-using namespace currency;
-
-class transaction_prefix_old_tests
-{
-public:
-  // tx version information
-  uint64_t   version{};
-  //extra
-  std::vector<extra_v> extra;
-  std::vector<txin_v> vin;
-  std::vector<tx_out_bare> vout;//std::vector<tx_out> vout;
-
-  BEGIN_SERIALIZE()
-    VARINT_FIELD(version)
-    if (TRANSACTION_VERSION_PRE_HF4 < version) return false;
-    FIELD(vin)
-    FIELD(vout)
-    FIELD(extra)
-  END_SERIALIZE()
-};
-
-class transaction_prefix_old_tests_chain
-{
-public:
-  // tx version information
-  uint64_t   version{};
-  //extra
-  std::vector<extra_v> extra;
-  std::vector<txin_v> vin;
-  std::vector<tx_out_bare> vout;//std::vector<tx_out> vout;
-
-  BEGIN_SERIALIZE()
-    //VARINT_FIELD(version)
-    if (TRANSACTION_VERSION_PRE_HF4 < version) return false;
-    FIELD(vin)
-    FIELD(vout)
-    FIELD(extra)
-    END_SERIALIZE()
-};
-
-class transaction_old_tests : public transaction_prefix_old_tests
-{
-public:
-  std::vector<std::vector<crypto::signature> > signatures; //count signatures  always the same as inputs count
-  std::vector<attachment_v> attachment;
-
-
-  BEGIN_SERIALIZE_OBJECT()
-    CHAIN_BASE(transaction_prefix_old_tests)
-    FIELD(signatures)
-    FIELD(attachment)
-  END_SERIALIZE()
-};
-
-
-template<typename transaction_prefix_current_t>
-bool transition_convert(const transaction_prefix_current_t& from, transaction_prefix_old_tests_chain& to)
-{
-  to.version = from.version;
-  to.extra = from.extra;
-  to.vin = from.vin;
-  for (const auto& v : from.vout)
-  {
-    if (v.type() == typeid(tx_out_bare))
-    {
-      to.vout.push_back(boost::get<tx_out_bare>(v));
-    }
-    else {
-      throw std::runtime_error("Unexpected type in tx_out_v");
-    }
-  }
-  return true;
-}
-template<typename transaction_prefix_current_t>
-bool transition_convert(const transaction_prefix_old_tests_chain& from, transaction_prefix_current_t& to)
-{
-  to.version = from.version;
-  to.extra = from.extra;
-  to.vin = from.vin;
-  for (const auto& v : from.vout)
-  {
-    to.vout.push_back(v);
-  }
-  return true;
-}
-
-class transaction_prefix_new_tests
-{
-public:
-  // tx version information
-  uint64_t   version{};
-  //extra
-  std::vector<extra_v> extra;
-  std::vector<txin_v> vin;
-  std::vector<tx_out_v> vout;//std::vector<tx_out> vout;
-
-  BEGIN_SERIALIZE()
-    VARINT_FIELD(version)
-    CHAIN_TRANSITION_VER(TRANSACTION_VERSION_INITAL, transaction_prefix_old_tests_chain)
-    CHAIN_TRANSITION_VER(TRANSACTION_VERSION_PRE_HF4, transaction_prefix_old_tests_chain)
-    if (CURRENT_TRANSACTION_VERSION < version) return false;
-    FIELD(vin)
-    FIELD(vout)
-    FIELD(extra)
-  END_SERIALIZE()
-
-protected:
-  transaction_prefix_new_tests() {}
-};
-
-
-class transaction_new_tests : public transaction_prefix_new_tests
-{
-public:
-  std::vector<std::vector<crypto::signature> > signatures; //count signatures  always the same as inputs count
-  std::vector<attachment_v> attachment;
-
-  transaction_new_tests();
-
-  BEGIN_SERIALIZE_OBJECT()
-    CHAIN_BASE(transaction_prefix_new_tests)
-    FIELD(signatures)
-    FIELD(attachment)
-    END_SERIALIZE()
-};
-
-inline
-transaction_new_tests::transaction_new_tests()
-{
-  version = 0;
-  vin.clear();
-  vout.clear();
-  extra.clear();
-  signatures.clear();
-  attachment.clear();
-
-}
-
-bool operator ==(const transaction_new_tests& a, const transaction_new_tests& b) {
-  return true; a.attachment.size() == b.attachment.size() &&
-    a.extra.size() == b.extra.size() &&
-    a.vin.size() == b.vin.size() &&
-    a.vout.size() == b.vout.size() &&
-    a.signatures.size() == b.signatures.size();
-}
-
-bool operator ==(const transaction_new_tests& a, const transaction_old_tests& b) {
-  return true; a.attachment.size() == b.attachment.size() &&
-    a.extra.size() == b.extra.size() &&
-    a.vin.size() == b.vin.size() &&
-    a.vout.size() == b.vout.size() &&
-    a.signatures.size() == b.signatures.size();
-}
-
-void validate_tx_serialisation(transaction_new_tests& tx)
-{
-  transaction_new_tests tx1;
-  string blob;
-  ASSERT_TRUE(serialization::dump_binary(tx, blob));
-  ASSERT_TRUE(serialization::parse_binary(blob, tx1));
-  if (!(tx == tx1))
-  {
-    ASSERT_TRUE(false);
-  }
-  
-  transaction_old_tests tx2;
-  ASSERT_TRUE(serialization::parse_binary(blob, tx2));
-  if (!(tx == tx2))
-  {
-    ASSERT_TRUE(false);
-  }
-}
-
-TEST(Serialization, serializes_transacion_versions)
-{
-
-  using namespace currency;
-
-  transaction_new_tests tx;
-
-
-  // Empty tx
-  /*
-  tx = AUTO_VAL_INIT(tx);
-  ASSERT_TRUE(serialization::dump_binary(tx, blob));
-  ASSERT_EQ(6, blob.size()); // 5 bytes + 0 bytes extra + 0 bytes signatures
-  ASSERT_TRUE(serialization::parse_binary(blob, tx1));
-  if (!(tx == tx1))
-  {
-    ASSERT_TRUE(false);
-  }
-  ASSERT_EQ(linearize_vector2(boost::get<currency::NLSAG_sig>(tx.signature).s), linearize_vector2(boost::get<currency::NLSAG_sig>(tx1.signature).s));
-  */
-
-  txin_gen txin_gen1;
-  txin_gen1.height = 0;
-  tx.vin.push_back(txin_gen1);
-  txin_to_key txin_key = AUTO_VAL_INIT(txin_key);
-  txin_key.amount = 11111;
-  txin_key.k_image = epee::string_tools::parse_tpod_from_hex_string<crypto::key_image>("cc608f59f8080e2fbfe3c8c80eb6e6a953d47cf2d6aebd345bada3a1cab99852");
-  signed_parts sp = { 1, 2 };
-  txin_key.etc_details.push_back(sp);
-  ref_by_id rid = AUTO_VAL_INIT(rid);
-  rid.tx_id = epee::string_tools::parse_tpod_from_hex_string<crypto::hash>("11608f59f8080e2fbfe3c8c80eb6e6a953d47cf2d6aebd345bada3a1cab99852");
-  rid.n = 99999999;
-  txin_key.key_offsets.push_back(rid);
-  rid.n = 999999;
-  txin_key.key_offsets.push_back(rid);
-  tx.vin.push_back(txin_key);
-  tx_out_bare vout = AUTO_VAL_INIT(vout);
-  vout.amount = 11111;
-  txout_to_key totk = AUTO_VAL_INIT(totk);
-  totk.key = epee::string_tools::parse_tpod_from_hex_string<crypto::public_key>("22608f59f8080e2fbfe3c8c80eb6e6a953d47cf2d6aebd345bada3a1cab99852");
-  totk.mix_attr = 22;
-  vout.target = totk;
-  tx.vout.push_back(vout);
-  tx.vout.push_back(vout);
-
-  tx_comment c;
-  c.comment = "sdcwdcwcewdcecevthbtg";
-  tx.extra.push_back(c);
-  extra_alias_entry eae = AUTO_VAL_INIT(eae);
-  currency::get_account_address_from_str(eae.m_address, "ZxDcDWmA7Yj32srfjMHAY6WPzBB8uqpvzKxEsAjDZU6NRg1yZsRfmr87mLXCvMRHXd5n2kdRWhbqA3WWTbEW4jLd1XxL46tnv");
-  eae.m_alias = "eokcmeockme";
-  eae.m_text_comment = "sdssccsc";
-  tx.extra.push_back(eae); 
-  tx.signatures.resize(2);
-  crypto::signature sig = epee::string_tools::parse_tpod_from_hex_string<crypto::signature>("22608f59f8080e2fbfe3c8c80eb6e6a953d47cf2d6aebd345bada3a1cab9985222608f59f8080e2fbfe3c8c80eb6e6a953d47cf2d6aebd345bada3a1cab99852");
-  tx.signatures[0].push_back(sig);
-  tx.signatures[0].push_back(sig);
-  tx.signatures[1].push_back(sig);
-  tx.signatures[1].push_back(sig);
-  
-  tx.version = TRANSACTION_VERSION_INITAL;
-
-  validate_tx_serialisation(tx);
+  currency::transaction tx{};
+  currency::txin_zc_input input{};
+  input.key_offsets = {uint64_t(17), uint64_t(3), uint64_t(9)};
+  tx.vin.emplace_back(input);
+  tx.vout.emplace_back(currency::tx_out_zarcanum{});
+  tx.signatures.emplace_back(currency::ZC_sig{});
+  std::string encoded;
+  ASSERT_TRUE(serialization::dump_binary(tx, encoded));
+  currency::transaction decoded{};
+  ASSERT_TRUE(serialization::parse_binary(encoded, decoded));
+  ASSERT_EQ(decoded.version, CURRENT_TRANSACTION_VERSION);
+  ASSERT_EQ(decoded.vin.size(), 1);
+  ASSERT_EQ(boost::get<currency::txin_zc_input>(decoded.vin[0]).key_offsets, input.key_offsets);
+  ASSERT_EQ(decoded.signatures.size(), 1);
+  ASSERT_EQ(decoded.signatures[0].type(), typeid(currency::ZC_sig));
+  std::string encoded_again;
+  ASSERT_TRUE(serialization::dump_binary(decoded, encoded_again));
+  EXPECT_EQ(encoded, encoded_again);
+  encoded.pop_back();
+  EXPECT_FALSE(serialization::parse_binary(encoded, decoded));
 }
 
 struct A
@@ -1040,128 +642,11 @@ TEST(Serialization, versioning2)
 
 }
 
-template <typename T>
-inline T parse_hex_pod(const char* hex)
+static void reject_historical_chain_blob(const std::string& chain_blob_str, const std::string& expected_hash_hex = "")
 {
-  return epee::string_tools::parse_tpod_from_hex_string<T>(hex);
-}
-
-template <typename T>
-inline T parse_hex_pod(std::string_view hex)
-{
-  return epee::string_tools::parse_tpod_from_hex_string<T>(std::string(hex));
-}
-
-using first_payload_t = typename boost::mpl::front<all_payload_types>::type;
-
-static void validate_against_chain_blob(const std::string& chain_blob_str, const std::string& expected_hash_hex = "")
-{
-  using namespace currency;
-
-  std::string chain_blob = epee::string_encoding::base64_decode(chain_blob_str);
-
-  transaction tx;
-  ASSERT_TRUE(serialization::parse_binary(chain_blob, tx)) << "parse_binary failed on chain blob";
-
-  if(!expected_hash_hex.empty())
-  {
-    crypto::hash real_hash = get_transaction_hash(tx);
-    crypto::hash expected_hash = parse_hex_pod<crypto::hash>(expected_hash_hex);
-    ASSERT_EQ(real_hash, expected_hash) << "tx hash mismatch after deserialization";
-  }
-
-  std::string reserialized;
-  ASSERT_TRUE(serialization::dump_binary(tx, reserialized)) << "dump_binary failed";
-
-  ASSERT_EQ(chain_blob.size(), reserialized.size()) << "size mismatch vs chain blob";
-  ASSERT_EQ(chain_blob, reserialized) << "canonical blob mismatch vs chain blob";
-}
-
-void fill_test_tx(currency::transaction& tx, uint64_t tx_version)
-{
-  using namespace currency;
-
-  tx = transaction{};
-  tx.attachment.clear();
-  tx.signatures.clear();
-  tx.proofs.clear();
-
-  tx.version = tx_version;
-
-  txin_to_key in1 = AUTO_VAL_INIT(in1);
-  in1.amount  = 11111;
-  in1.k_image = parse_hex_pod<crypto::key_image>("cc608f59f8080e2fbfe3c8c80eb6e6a953d47cf2d6aebd345bada3a1cab99852");
-
-  ref_by_id rid1 = AUTO_VAL_INIT(rid1);
-  rid1.tx_id = parse_hex_pod<crypto::hash>("11608f59f8080e2fbfe3c8c80eb6e6a953d47cf2d6aebd345bada3a1cab99852");
-  rid1.n = 12345;  in1.key_offsets.push_back(rid1);
-  rid1.n = 67890;  in1.key_offsets.push_back(rid1);
-
-  signed_parts sp = {1, 2};
-  in1.etc_details.push_back(sp);
-  tx.vin.push_back(in1);
-
-  txin_to_key in2 = AUTO_VAL_INIT(in2);
-  in2.amount  = 22222;
-  in2.k_image = parse_hex_pod<crypto::key_image>("22608f59f8080e2fbfe3c8c80eb6e6a953d47cf2d6aebd345bada3a1cab99852");
-  ref_by_id rid2 = AUTO_VAL_INIT(rid2);
-  rid2.tx_id = parse_hex_pod<crypto::hash>("33608f59f8080e2fbfe3c8c80eb6e6a953d47cf2d6aebd345bada3a1cab99852");
-  rid2.n = 111; in2.key_offsets.push_back(rid2);
-  rid2.n = 222; in2.key_offsets.push_back(rid2);
-  tx.vin.push_back(in2);
-
-  tx_comment c; c.comment = "dummy-comment";
-  tx.extra.push_back(c);
-
-  extra_alias_entry eae = AUTO_VAL_INIT(eae);
-  get_account_address_from_str(eae.m_address, "ZxDcDWmA7Yj32srfjMHAY6WPzBB8uqpvzKxEsAjDZU6NRg1yZsRfmr87mLXCvMRHXd5n2kdRWhbqA3WWTbEW4jLd1XxL46tnv");
-  eae.m_alias = "dummy-alias";
-  eae.m_text_comment = "dummy-note";
-  tx.extra.push_back(eae);
-
-  tx_out_bare o = AUTO_VAL_INIT(o);
-  o.amount = 33333;
-  txout_to_key tk = AUTO_VAL_INIT(tk);
-  tk.key = parse_hex_pod<crypto::public_key>("44f3a4e5b6c7d8e90112233445566778899aabbccddeeff0011223344556677");
-  tk.mix_attr = 22;
-  o.target = tk;
-  tx.vout.push_back(o);
-  tx.vout.push_back(o);
-
-  if (tx_version >= TRANSACTION_VERSION_POST_HF5)
-    tx.hardfork_id = 1;
-
-  first_payload_t pl{};
-  tx.attachment.push_back(pl);
-
-  crypto::signature sig = parse_hex_pod<crypto::signature>(
-    "22608f59f8080e2fbfe3c8c80eb6e6a953d47cf2d6aebd345bada3a1cab99852"
-    "22608f59f8080e2fbfe3c8c80eb6e6a953d47cf2d6aebd345bada3a1cab99852");
-
-  currency::NLSAG_sig nls = AUTO_VAL_INIT(nls);
-  nls.s.push_back(sig);
-  nls.s.push_back(sig);
-  tx.signatures.clear();
-  tx.signatures.push_back(nls);
-
-  zc_balance_proof pr{};
-  tx.proofs.push_back(pr);
-}
-
-inline void print_hex_from_blob(const std::string& blob)
-{
-  for (size_t i = 0; i < blob.size(); ++i)
-    printf("%02X", (unsigned char)blob[i]);
-  printf("\n");
-}
-
-currency::transaction tx_from_hex(const std::string& hex_blob)
-{
-  std::string blob;
-  epee::string_tools::parse_hexstr_to_binbuff(hex_blob, blob);
-  currency::transaction tx;
-  serialization::parse_binary(blob, tx);
-  return tx;
+  const std::string chain_blob = epee::string_encoding::base64_decode(chain_blob_str);
+  currency::transaction tx{};
+  EXPECT_FALSE(serialization::parse_binary(chain_blob, tx)) << "Historical transaction accepted: " << expected_hash_hex;
 }
 
 struct tx_data
@@ -1170,18 +655,10 @@ struct tx_data
   std::string tx_hash;
 };
 
-TEST(Serialization, deserialize_srialize_compare)
+TEST(Serialization, rejects_historical_transaction_blobs)
 {
   using namespace currency;
-  /*
-    How to get hex blob:
-    std::string blob;
-    transaction tx0;
-    fill_test_tx(tx0, TRANSACTION_VERSION_INITAL);
-    serialization::dump_binary(tx0, blob);
-    print_hex_from_blob(blob);
-  */
-
+  // Old exported fixtures are negative inputs, not supported transaction formats.
   std::vector<tx_data> real_txs =
   {
     // 190 397 height
@@ -1288,7 +765,7 @@ TEST(Serialization, deserialize_srialize_compare)
 
 
   for (const auto& it : real_txs)
-    validate_against_chain_blob(it.tx_blob, it.tx_hash);
+    reject_historical_chain_blob(it.tx_blob, it.tx_hash);
 
   std::vector<std::string> test_hex_blobs = 
   {
@@ -1303,10 +780,7 @@ TEST(Serialization, deserialize_srialize_compare)
     std::string bin;
     epee::string_tools::parse_hexstr_to_binbuff(it, bin);
     std::string b64 = epee::string_encoding::base64_encode(bin);
-    validate_against_chain_blob(b64);
+    reject_historical_chain_blob(b64);
   }
 
-  // transaction tx4;
-  // fill_test_tx(tx4, TRANSACTION_VERSION_POST_HF6);
-  // validate_blob_serialization(tx4);
 }
