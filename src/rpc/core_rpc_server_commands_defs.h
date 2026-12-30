@@ -2227,7 +2227,7 @@ namespace currency
       std::string sig_format;
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(status)                     DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
-        KV_SERIALIZE(sig_format)                 DOC_DSCR("Format of the provided signature if validation was successful. Either 'v2' (newer version with domain separation), 'legacy', or '' if validation failed. This build can only produce v2 via 'sign_message'.") DOC_EXMP("v2") DOC_END
+        KV_SERIALIZE(sig_format)                 DOC_DSCR("Format of the provided signature if validation was successful. Either 'v2' (domain-separated signature) or '' if validation failed.") DOC_EXMP("v2") DOC_END
       END_KV_SERIALIZE_MAP()
     };
   };

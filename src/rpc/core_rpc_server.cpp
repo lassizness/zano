@@ -698,20 +698,13 @@ namespace currency
     crypto::hash data_hash = crypto::cn_fast_hash(req.buff.data(), req.buff.size());
     crypto::hash h = crypto::hash_helper_t::h(CRYPTO_HDS_WALLET_GENERIC_SIGN_WITH_SPK, data_hash);
 
-    res.sig_format = "v2";
-    bool sig_check_res = crypto::check_signature(h, pkey, req.sig);
-    if (!sig_check_res)
+    if (!crypto::check_signature(h, pkey, req.sig))
     {
-      // fallback to old-style validation without HDS
-      res.sig_format = "legacy";
-      sig_check_res = crypto::check_signature(data_hash, pkey, req.sig);
-      if (!sig_check_res)
-      {
-        res.sig_format = "";
-        res.status = API_RETURN_CODE_FAIL;
-        return true;
-      }
+      res.sig_format.clear();
+      res.status = API_RETURN_CODE_FAIL;
+      return true;
     }
+    res.sig_format = "v2";
     res.status = API_RETURN_CODE_OK;
     return true;
   }
@@ -1944,12 +1937,6 @@ namespace currency
       return true;
     }
 
-    if (addr_v.type() == typeid(gateway_address_id_type))
-    {
-      res.status = API_RETURN_CODE_NOT_FOUND;
-      return true;
-    }
-    
     const account_public_address& addr = boost::get<account_public_address>(addr_v);
     //res.alias = m_core.get_blockchain_storage().get_alias_by_address(addr);
     COMMAND_RPC_GET_ALIAS_DETAILS::request req2 = AUTO_VAL_INIT(req2);

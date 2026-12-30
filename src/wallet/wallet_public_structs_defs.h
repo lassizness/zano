@@ -1853,28 +1853,6 @@ namespace tools::wallet_public
     };
   };
 
-  struct COMMAND_DECRYPT_DATA_LEGACY
-  {
-    DOC_COMMAND("(deprecated) Trivially decrypt base64 encoded data message with chacha using wallet view secret key")
-    struct request
-    {
-      std::string buff; //base64 encoded encrypted data
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(buff) DOC_DSCR("base64 encoded data message to be decrypted")    DOC_EXMP("ZGNjc2Ztc2xrZm12O2xrZm12OydlbGtmdm0nbGtmbXY=")  DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-
-
-    struct response
-    {
-      std::string res_buff; //base64 encoded data
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(res_buff) DOC_DSCR("base64 encoded resulted data message")    DOC_EXMP("ZGNjc2Ztc2xrZm12O2xrZm12OydlbGtmdm0nbGtmbXY=")  DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-  };
 
   struct COMMAND_PROXY_TO_DAEMON
   {

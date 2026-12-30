@@ -193,7 +193,6 @@ namespace currency
     crypto::hash          tx_id;
     crypto::secret_key    one_time_key;
     finalize_tx_param     ftp;
-    std::string           htlc_origin;
     std::vector<serializable_pair<uint64_t, crypto::key_image>> outs_key_images; // pairs (out_index, key_image) for each change output
     crypto::key_derivation derivation;
     bool                  was_not_prepared = false; // true if tx was not prepared/created for some good reason (e.g. not enough outs for UTXO defragmentation tx). Because we decided not to throw exceptions for non-error cases. -- sowle
@@ -203,7 +202,6 @@ namespace currency
       FIELD(tx_id)
       FIELD(one_time_key)
       FIELD(ftp)
-      FIELD(htlc_origin)
       FIELD(outs_key_images)
       FIELD(derivation)
       FIELD(was_not_prepared)
@@ -525,7 +523,6 @@ namespace currency
   uint64_t get_base_block_reward(uint64_t height);
   bool is_payment_id_size_ok(const payment_id_t& payment_id, bool allow_legacy_payment_id_size = true);
   std::string get_account_address_as_str(const account_public_address& addr, const payment_id_t& payment_id = payment_id_t{});
-  std::string get_account_address_as_str(const gateway_address_id_type& addr, const payment_id_t& payment_id = payment_id_t{});
   std::string get_account_address_as_str(const address_v& addr, const payment_id_t& payment_id = payment_id_t{});
   bool get_account_address_from_str(account_public_address& addr, const std::string& str);
   bool get_account_address_from_str(address_v& addr, const std::string& str);
@@ -883,7 +880,6 @@ namespace currency
     uint64_t operator()(const t_input& i)             const { return i.amount; }
     uint64_t operator()(const txin_zc_input&)         const { return 0; }
     uint64_t operator()(const txin_gen& i)            const { return 0; }
-    uint64_t operator()(const txin_dummy&)            const { return 0; } // TODO@#@# replace with gateway -- sowle
   };
   inline uint64_t get_amount_from_variant(const txin_v& v) noexcept
   {

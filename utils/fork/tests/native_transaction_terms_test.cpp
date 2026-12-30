@@ -3,6 +3,7 @@
 #include "../../../src/currency_core/native_transaction_terms.h"
 #include "../../../src/currency_core/currency_format_utils_transactions.h"
 #include "../../../src/currency_core/currency_format_utils.h"
+#include "../../../src/common/base58.h"
 
 using namespace currency;
 using namespace currency::native_transaction_terms;
@@ -296,9 +297,16 @@ int main()
   if (validate_native_transaction_types(bare_output)) return 4;
 
   // Old gateway address prefixes must not be accepted as spend destinations.
-  const auto gateway_key = crypto::c_point_G.to_public_key();
-  const std::string gateway_address = get_account_address_as_str(gateway_key);
-  const std::string gateway_integrated_address = get_account_address_as_str(gateway_key, payment_id_t(8, 'a'));
+#ifdef FORK_DEVNET
+  constexpr uint64_t retired_gateway_prefix = 0x5d05, retired_integrated_gateway_prefix = 0x5d06;
+#else
+  constexpr uint64_t retired_gateway_prefix = 0x656e, retired_integrated_gateway_prefix = 0x14276e;
+#endif
+  const auto key = crypto::c_point_G.to_public_key();
+  const std::string valid_key_bytes(reinterpret_cast<const char*>(&key), sizeof(key));
+  const std::string valid_address_body = valid_key_bytes + valid_key_bytes;
+  const auto gateway_address = tools::base58::encode_addr(retired_gateway_prefix, valid_address_body);
+  const auto gateway_integrated_address = tools::base58::encode_addr(retired_integrated_gateway_prefix, valid_address_body + std::string(8, 'a'));
   address_v parsed_address{};
   payment_id_t payment_id{};
   if (gateway_address.empty() || gateway_integrated_address.empty() ||

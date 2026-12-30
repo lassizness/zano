@@ -3258,7 +3258,7 @@ bool check_if_file_looks_like_a_wallet(const std::wstring& wallet_)
     return false;
   }
 
-  if (wbh.m_signature != WALLET_FILE_SIGNATURE_OLD && wbh.m_signature != WALLET_FILE_SIGNATURE_V2)
+  if (wbh.m_signature != WALLET_FILE_SIGNATURE_V2 || wbh.m_ver != WALLET_FILE_BINARY_HEADER_VERSION_5)
   {
     return false;
   }

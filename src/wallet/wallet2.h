@@ -286,16 +286,6 @@ namespace tools
     };
     
 
-    struct keys_file_data_old
-    {
-      crypto::chacha_iv iv;
-      std::string account_data;
-
-      BEGIN_SERIALIZE_OBJECT()
-        FIELD(iv)
-        FIELD(account_data)
-      END_SERIALIZE()
-    };
 
     struct keys_file_data
     {
@@ -308,26 +298,17 @@ namespace tools
       std::string         kdf_salt;
       uint8_t             kdf_phase2_log2_reduction{0};
 
-      static keys_file_data from_old(const keys_file_data_old& v)
-      {
-        keys_file_data result = AUTO_VAL_INIT(result);
-        result.iv = v.iv;
-        result.account_data = v.account_data;
-        return result;
-      }
 
       DEFINE_SERIALIZATION_VERSION(4)
       BEGIN_SERIALIZE_OBJECT()
         VERSION_ENTRY(version)
         FIELD(iv)
         FIELD(account_data)
-        if (version >= 3)
-        {
-          FIELD(kdf_algo)
-          FIELD(kdf_N_log2)
-          FIELD(kdf_salt)
-          FIELD(kdf_phase2_log2_reduction)
-        }
+        if (version != 4) return false;
+        FIELD(kdf_algo)
+        FIELD(kdf_N_log2)
+        FIELD(kdf_salt)
+        FIELD(kdf_phase2_log2_reduction)
       END_SERIALIZE()
     };
 
@@ -792,7 +773,6 @@ namespace tools
     //bool validate_sign(const std::string& buff, const crypto::signature& sig, const crypto::public_key& pkey);
     bool encrypt_buffer(const std::string& buff, std::string& res_buff);
     bool decrypt_buffer(const std::string& buff, std::string& res_buff);
-    bool decrypt_buffer_legacy(const std::string& buff, std::string& res_buff); // don't use it, deprecated -- sowle
     //performance inefficient call, suitable only for rare ocasions or super lazy developers
     bool proxy_to_daemon(const std::string& uri, const std::string& body, int& response_code, std::string& response_body);
     void set_concise_mode(bool enabled) { m_concise_mode = enabled; }
@@ -825,7 +805,7 @@ private:
     // ------------------------------------------------------------------------------------
     void add_transfers_to_expiration_list(const std::vector<uint64_t>& selected_transfers, const std::vector<payment_details_subtransfer>& received, uint64_t expiration, const crypto::hash& related_tx_id);
     void remove_transfer_from_expiration_list(uint64_t transfer_index);
-    void load_keys(const std::string& keys_file_name, const std::string& password, uint64_t file_signature, keys_file_data& kf_data, std::string* out_body_password = nullptr);
+    void load_keys(const std::string& keys_file_name, const std::string& password, keys_file_data& kf_data, std::string* out_body_password = nullptr);
     void process_ado_in_new_transaction(const currency::asset_descriptor_operation& ado, process_transaction_context& ptc);
     void process_new_transaction(const currency::transaction& tx_from_block, uint64_t height, const currency::block& b, const std::vector<uint64_t>* pglobal_indexes);
     void fetch_tx_global_indixes(const currency::transaction& tx, std::vector<uint64_t>& goutputs_indexes);

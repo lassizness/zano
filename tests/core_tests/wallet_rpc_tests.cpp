@@ -3784,7 +3784,7 @@ bool wallet_rpc_sign_message_with_alias::c1(currency::core& c, size_t ev_index, 
     CHECK_AND_ASSERT_MES(rsp.sig_format.empty(), false, "wrong-signer sig_format=" << rsp.sig_format);
   }
 
-  // legacy signature format (pre-HDS) must validate via alias as well, reporting sig_format="legacy"
+  // Pre-domain-separation signatures must be rejected, including via alias.
   {
     crypto::signature legacy_sig{};
     crypto::hash h = crypto::cn_fast_hash(payload.data(), payload.size());
@@ -3797,8 +3797,8 @@ bool wallet_rpc_sign_message_with_alias::c1(currency::core& c, size_t ev_index, 
     req.alias = ALIAS_NAME;
     r = invoke_text_json_for_core(c, "validate_signature", req, rsp);
     CHECK_AND_ASSERT_MES(r, false, "validate_signature (legacy via alias) call failed");
-    CHECK_AND_ASSERT_MES(rsp.status == API_RETURN_CODE_OK, false, "legacy signature via alias rejected: " << rsp.status);
-    CHECK_AND_ASSERT_MES(rsp.sig_format == "legacy", false, "legacy sig_format=" << rsp.sig_format << ", expected 'legacy'");
+    CHECK_AND_ASSERT_MES(rsp.status != API_RETURN_CODE_OK, false, "legacy signature via alias was accepted");
+    CHECK_AND_ASSERT_MES(rsp.sig_format.empty(), false, "invalid signature has a nonempty format");
   }
 
   // both pkey and alias provided: per implementation, the explicit pkey wins and alias is not consulted

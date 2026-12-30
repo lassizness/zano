@@ -88,7 +88,6 @@ namespace tools
   const command_line::arg_descriptor<bool>        wallet_rpc_server::arg_deaf_mode            ("deaf",                "Put wallet into 'deaf' mode make it ignore any rpc commands(usable for safe PoS mining)");
   const command_line::arg_descriptor<std::string> wallet_rpc_server::arg_jwt_secret           ("jwt-secret",          "Enables JWT auth over secret string provided");
   const command_line::arg_descriptor<bool>        wallet_rpc_server::arg_unsecure_no_auth     ("unsecure-no-auth",    "Acknowledge running the RPC server without authentication. Use only use when you understand the risk.");
-  const command_line::arg_descriptor<bool>        wallet_rpc_server::arg_allow_legacy_decrypt ("allow-legacy-decrypt","Allows deprecated legacy decrypt RPC. Don't use it unless you know what you're doing.");
 
   void wallet_rpc_server::init_options(boost::program_options::options_description& desc)
   {
@@ -98,7 +97,6 @@ namespace tools
     command_line::add_arg(desc, arg_deaf_mode);
     command_line::add_arg(desc, arg_jwt_secret);
     command_line::add_arg(desc, arg_unsecure_no_auth);
-    command_line::add_arg(desc, arg_allow_legacy_decrypt);
     command_line::add_arg(desc, command_line::arg_allow_legacy_payment_id_size);
   }
   //------------------------------------------------------------------------------------------------------------------------------
@@ -109,7 +107,6 @@ namespace tools
     , m_deaf(false)
     , m_last_wallet_store_height(0)
     , m_allow_legacy_payment_id_size(false)
-    , m_allow_legacy_decrypt(false)
   {}
   //------------------------------------------------------------------------------------------------------------------------------
   wallet_rpc_server::wallet_rpc_server(i_wallet_provider* provider_ptr):
@@ -118,7 +115,7 @@ namespace tools
     , m_deaf(false)
     , m_last_wallet_store_height(0)
     , m_allow_legacy_payment_id_size(false)
-    , m_allow_legacy_decrypt(false)
+  {}
   //------------------------------------------------------------------------------------------------------------------------------
 //   std::shared_ptr<wallet2> wallet_rpc_server::get_wallet()
 //   {
@@ -212,7 +209,6 @@ namespace tools
 
     m_allow_legacy_payment_id_size = command_line::has_arg(vm, command_line::arg_allow_legacy_payment_id_size);
 
-    m_allow_legacy_decrypt = command_line::has_arg(vm, arg_allow_legacy_decrypt);
 
     return true;
   }
@@ -1753,22 +1749,6 @@ namespace tools
       currency::get_out_pub_key_from_tx_out_v(td.output(), res.affected_outputs.back().pk);
     }
 
-    return true;
-    WALLET_RPC_CATCH_TRY_ENTRY();
-  }
-  //------------------------------------------------------------------------------------------------------------------------------
-  bool wallet_rpc_server::on_decrypt_data_legacy(const wallet_public::COMMAND_DECRYPT_DATA_LEGACY::request& req, wallet_public::COMMAND_DECRYPT_DATA_LEGACY::response& res, epee::json_rpc::error& er, connection_context& cntx)
-  {
-    WALLET_RPC_BEGIN_TRY_ENTRY();
-    if (!m_allow_legacy_decrypt)
-    {
-      er.code = WALLET_RPC_ERROR_CODE_DEPRECATED;
-      er.message = "This RPC method is deprecated.";
-      return false;
-    }
-    std::string buff = epee::string_encoding::base64_decode(req.buff);
-    w.get_wallet()->decrypt_buffer_legacy(buff, res.res_buff);
-    res.res_buff = epee::string_encoding::base64_encode(res.res_buff);
     return true;
     WALLET_RPC_CATCH_TRY_ENTRY();
   }

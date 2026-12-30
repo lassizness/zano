@@ -182,29 +182,35 @@ TEST(wallet, encrypt_buffer_large_payload_round_trip)
   ASSERT_EQ(message, pt);
 }
 
-TEST(wallet, decrypt_buffer_legacy_round_trip_and_isolation_from_new_path)
+TEST(wallet, native_key_header_rejects_previous_versions)
+{
+  tools::wallet2::keys_file_data header{};
+  header.kdf_salt = "fixture";
+  std::string blob;
+  ASSERT_TRUE(::serialization::dump_binary(header, blob));
+  ASSERT_FALSE(blob.empty());
+  ASSERT_EQ(static_cast<uint8_t>(blob[0]), 4);
+  tools::wallet2::keys_file_data decoded{};
+  ASSERT_TRUE(::serialization::parse_binary(blob, decoded));
+  ASSERT_EQ(decoded.kdf_salt, header.kdf_salt);
+  for (uint8_t v : {0, 1, 2, 3, 5})
+  {
+    std::string invalid = blob;
+    invalid[0] = static_cast<char>(v);
+    ASSERT_FALSE(::serialization::parse_binary(invalid, decoded));
+  }
+}
+
+TEST(wallet, decrypt_buffer_rejects_unframed_ciphertext)
 {
   account_base acc;
   acc.generate();
   tools::wallet2 wallet;
   wallet.assign_account(acc);
-
-  std::string message = get_random_text(200);
-
-  // produce legacy-format ciphertext directly using the same primitive the old
-  // encrypt_buffer used.
-  std::string legacy_ct = message;
+  std::string legacy_ct = get_random_text(200);
   crypto::chacha_crypt_legacy(legacy_ct, acc.get_keys().view_secret_key);
-  ASSERT_NE(legacy_ct, message); // sanity: encryption actually changed the bytes
-
   std::string pt;
-  ASSERT_TRUE(wallet.decrypt_buffer_legacy(legacy_ct, pt));
-  ASSERT_EQ(message, pt);
-
-  // legacy ciphertext must not be silently accepted by the new decrypt path -
-  // it has no magic/version framing.
-  std::string pt_new;
-  ASSERT_FALSE(wallet.decrypt_buffer(legacy_ct, pt_new)) << "legacy ciphertext unexpectedly accepted by new decrypt_buffer";
+  ASSERT_FALSE(wallet.decrypt_buffer(legacy_ct, pt));
 }
 
 TEST(wallet, rpc_sign_message)
@@ -255,8 +261,8 @@ TEST(wallet, rpc_sign_message)
   crypto::generate_signature(h, acc.get_keys().account_address.spend_public_key, acc.get_keys().spend_secret_key, legacy_sig);
   val_req.sig = legacy_sig;
   ASSERT_TRUE(core_rpc.on_validate_signature(val_req, val_res, je, cntx));
-  ASSERT_EQ(val_res.status, API_RETURN_CODE_OK) << "legacy signature wasn't accepted";
-  ASSERT_EQ(val_res.sig_format, "legacy");
+  ASSERT_NE(val_res.status, API_RETURN_CODE_OK) << "legacy signature was accepted";
+  ASSERT_TRUE(val_res.sig_format.empty());
 
   // trivially invalid sig
   crypto::signature invalid_sig{};

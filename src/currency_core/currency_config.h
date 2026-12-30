@@ -37,8 +37,6 @@
 #define CURRENCY_PUBLIC_INTEG_ADDRESS_V2_BASE58_PREFIX 0x5d02
 #define CURRENCY_PUBLIC_AUDITABLE_ADDRESS_BASE58_PREFIX 0x5d03
 #define CURRENCY_PUBLIC_AUDITABLE_INTEG_ADDRESS_BASE58_PREFIX 0x5d04
-#define CURRENCY_PUBLIC_GATEWAY_BASE58_PREFIX 0x5d05
-#define CURRENCY_PUBLIC_INTEG_GATEWAY_BASE58_PREFIX 0x5d06
 #else
 #define CURRENCY_PUBLIC_ADDRESS_BASE58_PREFIX           0xc5          // addresses start with 'Zx'
 #define CURRENCY_PUBLIC_INTEG_ADDRESS_BASE58_PREFIX     0x3678        // integrated addresses start with 'iZ'
@@ -46,8 +44,6 @@
 #define CURRENCY_PUBLIC_AUDITABLE_ADDRESS_BASE58_PREFIX 0x98c8        // auditable addresses start with 'aZx'
 #define CURRENCY_PUBLIC_AUDITABLE_INTEG_ADDRESS_BASE58_PREFIX 0x8a49  // auditable integrated addresses start with 'aiZX'
 
-#define CURRENCY_PUBLIC_GATEWAY_BASE58_PREFIX           0x656e     // gateway addresses start with "gwZ"
-#define CURRENCY_PUBLIC_INTEG_GATEWAY_BASE58_PREFIX     0x14276e   // integrated gateway addresses start with "gwiZ"
 
 #endif
 
@@ -211,12 +207,7 @@ static_assert(CURRENCY_FORMATION_VERSION == 103);
 
 #define CORE_FEE_BLOCKS_LOOKUP_WINDOW                   60  //number of blocks used to check if transaction flow is big enought to rise default fee
 
-#define WALLET_FILE_SIGNATURE_OLD                       0x1111012101101011LL  // Bender's nightmare
 #define WALLET_FILE_SIGNATURE_V2                        0x1111011201101011LL  // another Bender's nightmare
-#define WALLET_FILE_BINARY_HEADER_VERSION_INITAL        1000
-#define WALLET_FILE_BINARY_HEADER_VERSION_2             1001
-#define WALLET_FILE_BINARY_HEADER_VERSION_3             1002
-#define WALLET_FILE_BINARY_HEADER_VERSION_4             1003
 #define WALLET_FILE_BINARY_HEADER_VERSION_5             1004
 
 #define WALLET_KDF_ALGO_NONE                            0

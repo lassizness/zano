@@ -2996,47 +2996,16 @@ bool wallet2::prepare_file_names(const std::wstring& file_path)
   return true;
 }
 //----------------------------------------------------------------------------------------------------
-void wallet2::load_keys(const std::string& buff, const std::string& password, uint64_t file_signature, keys_file_data& kf_data, std::string* out_body_password)
+void wallet2::load_keys(const std::string& buff, const std::string& password, keys_file_data& kf_data, std::string* out_body_password)
 {
-  bool r = false;
-  if (file_signature == WALLET_FILE_SIGNATURE_OLD)
-  {
-    wallet2::keys_file_data_old kf_data_old;
-    r = ::serialization::parse_binary(buff, kf_data_old);
-    kf_data = wallet2::keys_file_data::from_old(kf_data_old);
-  }
-  else if (file_signature == WALLET_FILE_SIGNATURE_V2)
-  {
-    r = ::serialization::parse_binary(buff, kf_data);
-  }
-  THROW_IF_TRUE_WALLET_EX(!r, error::wallet_internal_error, "internal error: failed to deserialize");
+  bool r = ::serialization::parse_binary(buff, kf_data);
+  THROW_IF_TRUE_WALLET_EX(!r || kf_data.version != 4, error::wallet_internal_error, "Unsupported wallet key format");
   std::string account_data;
-  std::string body_password = password;
-
-  if (kf_data.version <= 1)
-  {
-    crypto::chacha_key key;
-    crypto::generate_chacha_key_legacy(password, key);
-    account_data.resize(kf_data.account_data.size());
-    crypto::chacha8(kf_data.account_data.data(), kf_data.account_data.size(), key, kf_data.iv, &account_data[0]);
-  }
-  else if (kf_data.version == 2)
-  {
-    //legacy version 2
-    crypto::chacha_key key;
-    crypto::chacha_generate_key(CRYPTO_HDS_CHACHA_WALLET_HEADER, password.data(), password.size(), 0, key);
-    account_data.resize(kf_data.account_data.size());
-    crypto::chacha20(kf_data.account_data.data(), kf_data.account_data.size(), key, kf_data.iv, &account_data[0]);
-  }
-  else
-  {
-    // version 3: ROMix-like Keccak password stretching drives the existing chacha KDF
-    body_password = derive_wallet_password_stretched(password, kf_data);
-    crypto::chacha_key key;
-    crypto::chacha_generate_key(CRYPTO_HDS_CHACHA_WALLET_HEADER, body_password.data(), body_password.size(), 0, key);
-    account_data.resize(kf_data.account_data.size());
-    crypto::chacha20(kf_data.account_data.data(), kf_data.account_data.size(), key, kf_data.iv, &account_data[0]);
-  }
+  const std::string body_password = derive_wallet_password_stretched(password, kf_data);
+  crypto::chacha_key key;
+  crypto::chacha_generate_key(CRYPTO_HDS_CHACHA_WALLET_HEADER, body_password.data(), body_password.size(), 0, key);
+  account_data.resize(kf_data.account_data.size());
+  crypto::chacha20(kf_data.account_data.data(), kf_data.account_data.size(), key, kf_data.iv, &account_data[0]);
 
   const currency::account_keys& keys = m_account.get_keys();
   r = epee::serialization::load_t_from_binary(m_account, account_data);
@@ -3165,7 +3134,7 @@ void wallet2::load(const std::wstring& wallet_, const std::string& password, boo
   data_file.read((char*)&wbh, sizeof(wbh));
   THROW_IF_TRUE_WALLET_EX(data_file.fail(), error::file_read_error, epee::string_encoding::convert_to_ansii(m_wallet_file));
 
-  THROW_IF_TRUE_WALLET_EX(wbh.m_signature != WALLET_FILE_SIGNATURE_OLD && wbh.m_signature != WALLET_FILE_SIGNATURE_V2, error::file_read_error, epee::string_encoding::convert_to_ansii(m_wallet_file));
+  THROW_IF_TRUE_WALLET_EX(wbh.m_signature != WALLET_FILE_SIGNATURE_V2 || wbh.m_ver != WALLET_FILE_BINARY_HEADER_VERSION_5, error::file_read_error, epee::string_encoding::convert_to_ansii(m_wallet_file));
   THROW_IF_TRUE_WALLET_EX(
     wbh.m_cb_keys > WALLET_FILE_MAX_KEYS_SIZE, error::file_read_error, epee::string_encoding::convert_to_ansii(m_wallet_file));
 
@@ -3174,55 +3143,15 @@ void wallet2::load(const std::wstring& wallet_, const std::string& password, boo
   data_file.read((char*)keys_buff.data(), wbh.m_cb_keys);
   wallet2::keys_file_data kf_data = AUTO_VAL_INIT(kf_data);
   std::string body_password;
-  load_keys(keys_buff, password, wbh.m_signature, kf_data, &body_password);
+  load_keys(keys_buff, password, kf_data, &body_password);
 
   bool need_to_resync = false;
-  if (wbh.m_ver == WALLET_FILE_BINARY_HEADER_VERSION_INITAL)
-  {
-    // old WALLET_FILE_BINARY_HEADER_VERSION version means no encryption
-    need_to_resync = !tools::portable_unserialize_obj_from_stream(*this, data_file);
-    WLT_LOG_L1("Detected format: WALLET_FILE_BINARY_HEADER_VERSION_INITAL (need_to_resync=" << need_to_resync << ")");
-  }
-  else if (wbh.m_ver == WALLET_FILE_BINARY_HEADER_VERSION_2)
-  {
-    tools::encrypt_chacha8_in_filter decrypt_filter(password, kf_data.iv);
-    boost::iostreams::filtering_istream in;
-    in.push(decrypt_filter);
-    in.push(data_file);
-    need_to_resync = !tools::portable_unserialize_obj_from_stream(*this, in);
-    WLT_LOG_L1("Detected format: WALLET_FILE_BINARY_HEADER_VERSION_2 (need_to_resync=" << need_to_resync << ")");
-  }
-  else if (wbh.m_ver == WALLET_FILE_BINARY_HEADER_VERSION_3)
-  {
-    tools::encrypt_chacha20_in_filter decrypt_filter(password, kf_data.iv, CRYPTO_HDS_CHACHA_WALLET_BODY);
-    boost::iostreams::filtering_istream in;
-    in.push(decrypt_filter);
-    in.push(data_file);
-    need_to_resync = !tools::portable_unserialize_obj_from_stream(*this, in);
-    WLT_LOG_L1("Detected format: WALLET_FILE_BINARY_HEADER_VERSION_3 (need_to_resync=" << need_to_resync << ")");
-  }
-  else if (wbh.m_ver == WALLET_FILE_BINARY_HEADER_VERSION_4)
-  {
-    tools::encrypt_chacha20_in_filter decrypt_filter(body_password, kf_data.iv, CRYPTO_HDS_CHACHA_WALLET_BODY);
-    boost::iostreams::filtering_istream in;
-    in.push(decrypt_filter);
-    in.push(data_file);
-    need_to_resync = !tools::portable_unserialize_obj_from_stream(*this, in);
-    WLT_LOG_L1("Detected format: WALLET_FILE_BINARY_HEADER_VERSION_4 (need_to_resync=" << need_to_resync << ")");
-  }
-  else if (wbh.m_ver == WALLET_FILE_BINARY_HEADER_VERSION_5)
   {
     tools::encrypt_chacha20_v2_in_filter decrypt_filter(body_password, kf_data.iv, CRYPTO_HDS_CHACHA_WALLET_BODY);
     boost::iostreams::filtering_istream in;
     in.push(decrypt_filter);
     in.push(data_file);
     need_to_resync = !tools::portable_unserialize_obj_from_stream(*this, in);
-    WLT_LOG_L1("Detected format: WALLET_FILE_BINARY_HEADER_VERSION_5 (need_to_resync=" << need_to_resync << ")");
-  }
-  else
-  {
-    WLT_LOG_L0("Unknown wallet body version(" << wbh.m_ver << "), resync initiated.");
-    need_to_resync = true;
   }
 
 
@@ -6644,13 +6573,6 @@ bool wallet2::decrypt_buffer(const std::string& buff, std::string& res_buff)
   return true;
 }
 //----------------------------------------------------------------------------------------------------
-bool wallet2::decrypt_buffer_legacy(const std::string& buff, std::string& res_buff)
-{
-  res_buff = buff;
-  crypto::chacha_crypt_legacy(res_buff, m_account.get_keys().view_secret_key);
-  return true;
-}
-//----------------------------------------------------------------------------------------------------
 bool wallet2::prepare_tx_sources_for_defragmentation_tx(std::vector<currency::tx_source_entry>& sources, std::vector<uint64_t>& selected_indicies, uint64_t& found_money)
 {
   if (!m_defragmentation_tx_enabled)
@@ -7094,15 +7016,6 @@ void wallet2::add_sent_tx_detailed_info(const transaction& tx, const std::vector
       {
         account_public_address a = boost::get<account_public_address>(addr);
         need_to_add_address = (a != m_account.get_public_address());
-      }
-      else if (addr.type() == typeid(gateway_address_id_type))
-      {
-        if (payment_id.size() > CURRENCY_INTRINSIC_PAYMENT_ID_SIZE)
-        {
-          WLT_LOG_YELLOW("outgoing tx " << get_transaction_hash(tx) << " has gw destination " << boost::get<gateway_address_id_type>(addr) << " AND a legacy tx-wide PID > 8 bytes, won't be properly added to wti/recipients", LOG_LEVEL_0);
-          payment_id.clear(); // clearing payment id so the get_account_address_as_str() below doesn't fail, rather making plain gw addr
-        }
-        need_to_add_address = true;
       }
       else
       {

@@ -156,25 +156,10 @@ namespace currency
 #pragma pack(pop)
 
 
-  /************************************************************************/
-  /* gateway address                                                      */
-  /************************************************************************/
-  
-  typedef crypto::public_key gateway_address_id_type;
-  typedef boost::variant<account_public_address, gateway_address_id_type> address_v;
+  // Native destinations use account addresses only. Keep the existing wire tag.
+  typedef boost::variant<account_public_address> address_v;
   const static account_public_address null_pub_addr = {};
 
-  struct gateway_address_serialized_to_str
-  {
-    uint8_t version;
-    gateway_address_id_type gateway_addr;
-    boost::optional<uint64_t> o_payment_id;
-
-    BEGIN_VERSIONED_SERIALIZE(0, version)
-      FIELD(gateway_addr)
-      FIELD(o_payment_id)
-    END_SERIALIZE()
-  };
 
 
 
@@ -265,11 +250,6 @@ namespace currency
     END_SERIALIZE()
   };
 
-  struct txin_dummy // TODO: CZ, please replace it with gateway -- sowle
-  {
-    BEGIN_SERIALIZE()
-    END_SERIALIZE()
-  };
 
   struct txin_multisig
   {
@@ -1127,7 +1107,6 @@ namespace currency
   bool operator ==(const currency::txin_gen& a, const currency::txin_gen& b);
   bool operator ==(const currency::txin_to_key& a, const currency::txin_to_key& b);
   bool operator ==(const currency::txin_multisig& a, const currency::txin_multisig& b);
-  bool operator ==(const currency::txin_dummy&, const currency::txin_dummy&);
   bool operator ==(const currency::txin_zc_input& a, const currency::txin_zc_input& b);
 } // namespace currency
 
@@ -1186,7 +1165,6 @@ SET_VARIANT_TAGS(uint32_t, 28, "uint32_t");
 SET_VARIANT_TAGS(currency::extra_alias_entry, 33, "alias_entry2");
 
 //htlc
-SET_VARIANT_TAGS(currency::txin_dummy, 34, "none"); // <- CZ, can be reused for gateway -- sowle
 //SET_VARIANT_TAGS(currency::txout_htlc, 35, "txout_htlc");
 
 

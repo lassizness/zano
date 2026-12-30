@@ -55,10 +55,8 @@ namespace currency
     size_t ms_sigs_count = 0;                                 //if txin_multisig: must be equal to output's minimum_sigs
     size_t ms_keys_count = 0;                                 //if txin_multisig: must be equal to size of output's keys container
     bool separately_signed_tx_complete = false;               //for separately signed tx only: denotes the last source entry in complete tx to explicitly mark the final step of tx creation
-    std::string htlc_origin;                                  //for htlc, specify origin
     crypto::public_key asset_id = currency::native_coin_asset_id; //asset id (not blinded, not premultiplied by 1/8) TODO @#@# consider changing to crypto::point_t
     
-    currency::gateway_address_id_type gateway_origin = {}; // for gateway transfers, the source gateway address id
 
 
     bool is_multisig() const    { return ms_sigs_count > 0; }
@@ -68,7 +66,6 @@ namespace currency
     {
       return real_output < outputs.size() && outputs[real_output].concealing_point != null_pkey;
     }
-    bool is_gw() const          { return gateway_origin != currency::null_pkey; }
     bool is_native_coin() const { return asset_id == currency::native_coin_asset_id; }
     uint64_t amount_for_global_output_index() const { return is_zc() ? 0 : amount; } // amount value for global outputs index, it's zero for outputs with hidden amounts
 
@@ -85,24 +82,11 @@ namespace currency
       FIELD(ms_sigs_count)
       FIELD(ms_keys_count)
       FIELD(separately_signed_tx_complete)
-      FIELD(htlc_origin)
       FIELD(asset_id)
-      FIELD(gateway_origin)
     END_SERIALIZE()
   };
 
 
-  //if this struct is present, then creating htlc out, expiration -> number of blocks that htlc proposal is active
-  struct destination_option_htlc_out
-  {
-    uint64_t expiration = 0;
-    crypto::hash htlc_hash = currency::null_hash;
-
-    BEGIN_SERIALIZE_OBJECT()
-      FIELD(expiration)
-      FIELD(htlc_hash)
-    END_SERIALIZE()
-  };
 
 
   enum tx_destination_entry_flags
@@ -120,7 +104,6 @@ namespace currency
     size_t   minimum_sigs = 0;                          // if txout_multisig: minimum signatures that are required to spend this output (minimum_sigs <= addr.size())  IF txout_to_key - not used
     uint64_t amount_to_provide = 0;                     // amount money that provided by initial creator of tx, used with partially created transactions
     uint64_t unlock_time = 0;
-    destination_option_htlc_out htlc_options;           // htlc options    
     crypto::public_key asset_id = currency::native_coin_asset_id; // not blinded, not premultiplied
     uint64_t flags = 0;                                 // set of flags (see tx_destination_entry_flags)
     uint64_t payment_id = 0;                            // intrinsic payment id
@@ -147,7 +130,6 @@ namespace currency
       FIELD(minimum_sigs)
       FIELD(amount_to_provide)
       FIELD(unlock_time)
-      FIELD(htlc_options)
       FIELD(asset_id)
       FIELD(flags)
       FIELD(payment_id)

@@ -2250,7 +2250,7 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     bool all_inputs_are_obviously_native_coins = true;
     for (const tx_source_entry& src_entr : sources)
     {
-      CHECK_AND_ASSERT_MES(src_entr.is_zc() && !src_entr.is_multisig() && !src_entr.is_gw(),
+      CHECK_AND_ASSERT_MES(src_entr.is_zc() && !src_entr.is_multisig(),
         false, "Native transactions require confidential sources");
       inputs_mapping[current_index] = current_index;
       current_index++;
@@ -3805,29 +3805,11 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     return tools::base58::encode_addr(CURRENCY_PUBLIC_INTEG_ADDRESS_V2_BASE58_PREFIX, t_serializable_object_to_blob(addr) + payment_id); // new format integrated Zano address (normal)
   }
   //-----------------------------------------------------------------------
-  std::string get_account_address_as_str(const gateway_address_id_type& addr, const payment_id_t& payment_id /* = payment_id_t{} */)
-  {
-    gateway_address_serialized_to_str gwserialized{};
-
-    gwserialized.gateway_addr = addr;
-    if (payment_id.size())
-    {
-      uint64_t val = 0;
-      CHECK_AND_ASSERT_MES(convert_payment_id(payment_id, val), "", "invalid payment id / incorrect payment id size");
-      gwserialized.o_payment_id = val;
-    }
-
-    uint64_t tag = payment_id.size() ? CURRENCY_PUBLIC_INTEG_GATEWAY_BASE58_PREFIX : CURRENCY_PUBLIC_GATEWAY_BASE58_PREFIX;
-    return tools::base58::encode_addr(tag, t_serializable_object_to_blob(gwserialized));
-  }
-  //-----------------------------------------------------------------------
   std::string get_account_address_as_str(const address_v& v_addr, const payment_id_t& payment_id /* = payment_id_t{} */)
   {
     VARIANT_SWITCH_BEGIN(v_addr)
       VARIANT_CASE_CONST(account_public_address, addr)
         return get_account_address_as_str(addr, payment_id);
-      VARIANT_CASE_CONST(gateway_address_id_type, gw_addr)
-        return get_account_address_as_str(gw_addr, payment_id);
       VARIANT_CASE_THROW_ON_OTHER_MSG("Unknown type of address in get_account_address_as_str")
     VARIANT_SWITCH_END()
   }
@@ -3842,11 +3824,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     if (!tools::base58::decode_addr(str, prefix, blob))
     {
       LOG_PRINT_L1("Invalid address format: base58 decoding failed for \"" << str << "\"");
-      return false;
-    }
-    if (prefix == CURRENCY_PUBLIC_GATEWAY_BASE58_PREFIX || prefix == CURRENCY_PUBLIC_INTEG_GATEWAY_BASE58_PREFIX)
-    {
-      LOG_PRINT_L1("Gateway addresses are not supported by the native protocol");
       return false;
     }
     
@@ -4233,10 +4210,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
       a.etc_details     == b.etc_details &&
       a.multisig_out_id == b.multisig_out_id &&
       a.sigs_count      == b.sigs_count;
-  }
-  bool operator ==(const currency::txin_dummy&, const currency::txin_dummy&) // TODO@#@# replace this -- sowle
-  {
-    throw std::runtime_error("operator ==: txin_dummy not implemented");
   }
   bool operator ==(const currency::txin_zc_input& a, const currency::txin_zc_input& b)
   {
