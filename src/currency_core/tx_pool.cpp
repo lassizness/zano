@@ -145,7 +145,7 @@ namespace currency
     }
 
 
-    r = m_blockchain.validate_tx_for_hardfork_specific_terms(tx, id);
+    r = m_blockchain.validate_native_transaction(tx, id);
     CHECK_AND_ASSERT_MES(r, false, "Transaction " << id <<" doesn't fit current hardfork");
 
     TIME_MEASURE_START_PD(tx_processing_time);
@@ -1387,7 +1387,7 @@ namespace currency
 
     m_db_transactions.enumerate_items([&](uint64_t i, const crypto::hash& h, const tx_details &tx_entry)
     {
-      if (!m_blockchain.validate_tx_for_hardfork_specific_terms(tx_entry.tx, h))
+      if (!m_blockchain.validate_native_transaction(tx_entry.tx, h))
         invalid_tx_ids.push_back(h);
       return true;
     });

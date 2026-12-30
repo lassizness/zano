@@ -1,0 +1,231 @@
+// Copyright (c) 2018-2026 Zano Project
+// Distributed under the MIT/X11 software license, see the accompanying
+// file COPYING or http://www.opensource.org/licenses/mit-license.php.
+
+#pragma once
+
+
+#include <cstdint>
+#include <map>
+#include <string>
+#include <typeindex>
+#include "include_base_utils.h"
+#include "crypto/crypto.h"
+#include "currency_core/currency_basic.h"
+
+
+namespace currency
+{
+  namespace native_transaction_terms
+  {
+    template<typename T>
+    struct type_terms_traits;
+
+    enum allowance
+    {
+      no = 0,
+      one = 1,
+      many = 2
+    };
+
+    const uint8_t input   = 1 << 0;
+    const uint8_t output  = 1 << 1;
+    const uint8_t extra   = 1 << 2;
+    const uint8_t attach  = 1 << 3;
+    const uint8_t signtr  = 1 << 4;
+    const uint8_t proofs  = 1 << 5;
+    const uint8_t all_containers[] = { input, output, extra, attach, signtr, proofs };
+
+    inline const char* get_container_name(uint8_t container_id)
+    {
+      switch(container_id)
+      {
+      case input :  return "inputs";
+      case output:  return "outputs";
+      case extra:   return "extra";
+      case attach:  return "attachment";
+      case signtr:  return "signatures";
+      case proofs:  return "proofs";
+      default:      return "unknown";
+      }
+    }
+
+    inline std::string get_container_mask_name(uint8_t container_mask)
+    {
+      std::string result;
+      for(size_t i = 0; i < sizeof all_containers / sizeof all_containers[0]; ++i)
+        if (all_containers[i] & container_mask)
+          result = result + get_container_name(all_containers[i]) + ",";
+      return result.empty() ? result : result.substr(0, result.size() - 1);
+    }
+
+
+    // The native rules are independent of chain height and transaction-supplied identifiers.
+    // Keep an explicit deny entry for each legacy variant until the wire codec is replaced.
+    #define DEFINE_TERMS(allowed, containers, Type) \
+      template <> struct type_terms_traits<Type> { \
+        static constexpr allowance permitted = allowed; \
+        static constexpr uint8_t container_mask = containers; \
+      };
+
+    DEFINE_TERMS(many, extra|attach, tx_service_attachment);
+    DEFINE_TERMS(one, extra, tx_comment);
+    DEFINE_TERMS(no, extra|attach, tx_payer_old);
+    DEFINE_TERMS(no, extra|attach, tx_receiver_old);
+    DEFINE_TERMS(no, extra|attach, tx_payer);
+    DEFINE_TERMS(no, extra|attach, tx_receiver);
+    DEFINE_TERMS(many, extra, tx_derivation_hint);
+    DEFINE_TERMS(many, extra|attach, std::string);
+    DEFINE_TERMS(many, extra|attach, tx_crypto_checksum);
+    DEFINE_TERMS(one, extra, etc_tx_time);
+    DEFINE_TERMS(no, extra, etc_tx_details_unlock_time);
+    DEFINE_TERMS(no, extra, etc_tx_details_unlock_time2);
+    DEFINE_TERMS(one, extra, etc_tx_details_expiration_time);
+    DEFINE_TERMS(one, extra, etc_tx_details_flags);
+    DEFINE_TERMS(one, extra, crypto::public_key);
+    DEFINE_TERMS(one, extra, extra_attachment_info);
+    DEFINE_TERMS(no, extra, extra_alias_entry_old);
+    DEFINE_TERMS(one, extra, extra_user_data);
+    DEFINE_TERMS(one, extra, extra_padding);
+    DEFINE_TERMS(one, extra, etc_tx_flags16_t);
+    DEFINE_TERMS(one, extra, extra_alias_entry);
+    DEFINE_TERMS(one, extra, zarcanum_tx_data_v1);
+    DEFINE_TERMS(one, extra, asset_descriptor_operation);
+    DEFINE_TERMS(no, extra, gateway_address_descriptor_operation);
+    DEFINE_TERMS(one, extra, etc_coinbase_block_cumulative_size);
+    DEFINE_TERMS(one, input, txin_gen);
+    DEFINE_TERMS(many, input, txin_to_key);
+    DEFINE_TERMS(many, input, txin_multisig);
+    DEFINE_TERMS(many, input, txin_zc_input);
+    DEFINE_TERMS(no, input, txin_gateway);
+    DEFINE_TERMS(no, output, tx_out_bare);
+    DEFINE_TERMS(many, output, tx_out_zarcanum);
+    DEFINE_TERMS(no, output, tx_out_gateway);
+    DEFINE_TERMS(many, signtr, NLSAG_sig);
+    DEFINE_TERMS(many, signtr, void_sig);
+    DEFINE_TERMS(many, signtr, ZC_sig);
+    DEFINE_TERMS(many, signtr, zarcanum_sig);
+    DEFINE_TERMS(no, signtr, gateway_sig);
+    DEFINE_TERMS(many, proofs, zc_asset_surjection_proof);
+    DEFINE_TERMS(many, proofs, zc_outs_range_proof);
+    DEFINE_TERMS(one, proofs, zc_balance_proof);
+    DEFINE_TERMS(no, proofs, zc_gw_balance_proof);
+    DEFINE_TERMS(one, proofs, asset_operation_proof);
+    DEFINE_TERMS(one, proofs, asset_operation_ownership_proof);
+    DEFINE_TERMS(one, proofs, asset_operation_ownership_proof_eth);
+    DEFINE_TERMS(no, proofs, gateway_address_ownership_proof);
+
+    #undef DEFINE_TERMS
+
+    struct proxy_visitor : public boost::static_visitor<bool>
+    {
+      uint8_t m_container_type = 0;
+      std::map<std::type_index, size_t> m_type_occurence_count;
+
+      template<typename T>
+      bool operator()(const T&) 
+      {
+        using t_traits = type_terms_traits<T>;
+
+        //check container type
+        if (!(m_container_type & t_traits::container_mask))
+        {
+          LOG_ERROR("Transaction container '" << get_container_name(m_container_type) << "' contains type " << typeid(T).name() << ", while allowed container(s) for this type: '" << get_container_mask_name(t_traits::container_mask) << "'");
+          return false; //not allowed in this container
+        }
+
+        // Enforce cardinality across the transaction.
+        size_t type_count = ++m_type_occurence_count[std::type_index(typeid(T))];
+
+        switch (t_traits::permitted)
+        {
+        case no:
+          LOG_ERROR("Transaction container '" << get_container_name(m_container_type) << "' contains type '" << typeid(T).name() << "', which is not allowed by the protocol");
+          return false;
+        case one:
+          if (type_count > 1)
+          {
+            LOG_ERROR("Transaction container '" << get_container_name(m_container_type) << "' contains multiple entries of type '" << typeid(T).name() << "', which is not allowed by the protocol");
+            return false;
+          }
+          else
+            return true;
+        case many:
+          return true;
+        default:
+          LOG_ERROR("Transaction container '" << get_container_name(m_container_type) << "' contains type '" << typeid(T).name() << "', which has unknown allowance");
+          return false; //unknown type on terms map
+        }
+
+        return false;
+      }
+    };
+  } // namespace native_transaction_terms
+
+
+  inline bool validate_native_transaction_types(const transaction& tx)
+  {
+
+    // Verify every container against the single protocol rule set.
+
+    native_transaction_terms::proxy_visitor vstr;
+
+    vstr.m_container_type = native_transaction_terms::extra;
+    for (const auto& el : tx.extra) 
+    {    
+      if (!boost::apply_visitor(vstr, el))
+      {
+        return false;
+      }
+    }
+
+    vstr.m_container_type = native_transaction_terms::attach;
+    for (const auto& el : tx.attachment)
+    {
+      if (!boost::apply_visitor(vstr, el))
+      {
+        return false;
+      }
+    }
+
+    vstr.m_container_type = native_transaction_terms::input;
+    for (const auto& el : tx.vin)
+    {
+      if (!boost::apply_visitor(vstr, el))
+      {
+        return false;
+      }
+    }
+
+    vstr.m_container_type = native_transaction_terms::output;
+    for (const auto& el : tx.vout)
+    {
+      if (!boost::apply_visitor(vstr, el))
+      {
+        return false;
+      }
+    }
+
+
+    vstr.m_container_type = native_transaction_terms::proofs;
+    for (const auto& el : tx.proofs)
+    {
+      if (!boost::apply_visitor(vstr, el))
+      {
+        return false;
+      }
+    }
+
+    vstr.m_container_type = native_transaction_terms::signtr;
+    for (const auto& el : tx.signatures)
+    {
+      if (!boost::apply_visitor(vstr, el))
+      {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+} // namespace currency

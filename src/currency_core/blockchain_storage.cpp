@@ -40,7 +40,7 @@
 #include "crypto/RIPEMD160_helper.h"
 #include "crypto/bitcoin/sha256_helper.h"
 #include "crypto_config.h"
-#include "hardfork_specific_terms.h"
+#include "native_transaction_terms.h"
 
 
 #undef LOG_DEFAULT_CHANNEL 
@@ -6036,7 +6036,7 @@ bool blockchain_storage::add_transaction_from_block(const transaction& tx, const
   CHECK_AND_ASSERT_MES(!is_tx_expired(tx), false, "Transaction can't be added to the blockchain since it's already expired. tx expiration time: " << get_tx_expiration_time(tx) << ", blockchain median time: " << get_tx_expiration_median());
   TIME_MEASURE_FINISH_PD_COND(need_to_profile, tx_append_is_expired);
 
-  CHECK_AND_ASSERT_MES(validate_tx_for_hardfork_specific_terms(tx, tx_id, bl_height), false, "tx " << tx_id << ": hardfork-specific validation failed");
+  CHECK_AND_ASSERT_MES(validate_native_transaction(tx, tx_id, bl_height), false, "tx " << tx_id << ": fixed protocol validation failed");
   
   TIME_MEASURE_START_PD(tx_process_extra);
   bool r = process_blockchain_tx_extra(tx, tx_id, bl_height);
@@ -7411,7 +7411,7 @@ void blockchain_storage::get_pos_mining_estimate(uint64_t amount_coins,
   estimate_result = current_amount;
 }
 //------------------------------------------------------------------
-bool blockchain_storage::validate_tx_for_hardfork_specific_terms(const transaction& tx, const crypto::hash& tx_id) const
+bool blockchain_storage::validate_native_transaction(const transaction& tx, const crypto::hash& tx_id) const
 {
   if (m_db_major_failure)
   {
@@ -7420,7 +7420,7 @@ bool blockchain_storage::validate_tx_for_hardfork_specific_terms(const transacti
   }
 
   uint64_t block_height = m_db_blocks.size();
-  return validate_tx_for_hardfork_specific_terms(tx, tx_id, block_height);
+  return validate_native_transaction(tx, tx_id, block_height);
 }
 //------------------------------------------------------------------
 size_t blockchain_storage::get_current_hardfork_id() const
@@ -7428,249 +7428,44 @@ size_t blockchain_storage::get_current_hardfork_id() const
   return m_core_runtime_config.hard_forks.get_the_most_recent_hardfork_id_for_height(this->get_current_blockchain_size());
 }
 //------------------------------------------------------------------
-bool blockchain_storage::validate_tx_for_hardfork_specific_terms_types_HF6(const transaction& tx, const crypto::hash& tx_id, uint64_t block_height) const
+bool blockchain_storage::validate_native_transaction(const transaction& tx, const crypto::hash& tx_id, uint64_t block_height) const
 {
-  size_t current_hard_fork_id = m_core_runtime_config.hard_forks.get_the_most_recent_hardfork_id_for_height(block_height);
-  return currency::validate_tx_for_hardfork_specific_terms_types_HF6(tx, tx_id, current_hard_fork_id);
-}
-
-//TODO: this function might be removed after HF6 is activated on mainnet
-bool blockchain_storage::validate_tx_for_hardfork_specific_terms_types_HF4(const transaction& tx, const crypto::hash& tx_id, uint64_t block_height) const
-{
-  bool var_is_after_hardfork_1_zone = m_core_runtime_config.is_hardfork_active_for_height(1, block_height);
-  bool var_is_after_hardfork_2_zone = m_core_runtime_config.is_hardfork_active_for_height(2, block_height);
-  bool var_is_after_hardfork_3_zone = m_core_runtime_config.is_hardfork_active_for_height(3, block_height);
-  bool var_is_after_hardfork_4_zone = m_core_runtime_config.is_hardfork_active_for_height(4, block_height);
-  bool var_is_after_hardfork_5_zone = m_core_runtime_config.is_hardfork_active_for_height(5, block_height);
-  bool var_is_after_hardfork_6_zone = m_core_runtime_config.is_hardfork_active_for_height(6, block_height);
-
-  auto is_allowed_before_hardfork1 = [&](const auto& el) -> bool
-    {
-      CHECK_AND_ASSERT_MES(el.type() != typeid(etc_tx_details_unlock_time2), false, "tx " << tx_id << " contains etc_tx_details_unlock_time2 which is not allowed on height " << block_height);
-      return true;
-    };
-
-  auto is_allowed_before_hardfork2 = [&](const auto& el) -> bool
-    {
-      CHECK_AND_ASSERT_MES(el.type() != typeid(tx_payer), false, "tx " << tx_id << " contains tx_payer which is not allowed on height " << block_height);
-      CHECK_AND_ASSERT_MES(el.type() != typeid(tx_receiver), false, "tx " << tx_id << " contains tx_receiver which is not allowed on height " << block_height);
-      CHECK_AND_ASSERT_MES(el.type() != typeid(extra_alias_entry), false, "tx " << tx_id << " contains extra_alias_entry which is not allowed on height " << block_height);
-      return true;
-    };
-
-  auto is_allowed_before_hardfork3 = [&](const auto& el) -> bool
-    {
-      return true;
-    };
-
-  auto is_allowed_before_hardfork4 = [&](const auto& el) -> bool
-    {
-      CHECK_AND_ASSERT_MES(el.type() != typeid(zarcanum_tx_data_v1), false, "tx " << tx_id << " contains zarcanum_tx_data_v1 which is not allowed on height " << block_height);
-      CHECK_AND_ASSERT_MES(el.type() != typeid(txin_zc_input), false, "tx " << tx_id << " contains txin_zc_input which is not allowed on height " << block_height);
-      CHECK_AND_ASSERT_MES(el.type() != typeid(tx_out_zarcanum), false, "tx " << tx_id << " contains tx_out_zarcanum which is not allowed on height " << block_height);
-      return true;
-    };
-
-  auto is_allowed_after_hardfork4 = [&](const auto& el) -> bool
-    {
-      CHECK_AND_ASSERT_MES(el.type() != typeid(tx_out_bare), false, "tx " << tx_id << " contains tx_out_bare which is not allowed on height " << block_height);
-      return true;
-    };
-
-  auto is_allowed_after_hardfork6 = [&](const auto& el) -> bool
-    {
-      CHECK_AND_ASSERT_MES(el.type() != typeid(tx_payer), false, "tx contains tx_payer which is not allowed after HF6");
-      CHECK_AND_ASSERT_MES(el.type() != typeid(tx_payer_old), false, "tx contains tx_payer_old which is not allowed after HF6");
-      CHECK_AND_ASSERT_MES(el.type() != typeid(tx_receiver), false, "tx contains tx_receiver which is not allowed after HF6");
-      CHECK_AND_ASSERT_MES(el.type() != typeid(tx_receiver_old), false, "tx contains tx_receiver_old which is not allowed after HF6");
-      return true;
-    };
-
-  auto is_allowed_atfer_hardfork6_attachment = [&](const auto& el) -> bool
-    {
-      CHECK_AND_ASSERT_MES(el.type() != typeid(tx_comment), false, "tx contains tx_comment in attachment which is not allowed after HF6");
-      return is_allowed_after_hardfork6(el);
-    };
-
-  //inputs
-  for (const auto& in : tx.vin)
+  // The preparation branch still has the old compiled genesis coinbase.
+  // Never apply its exception to any other height or transaction.
+  // Remove this exception when the native genesis codec is introduced.
+  if (block_height == 0)
   {
-    if (!var_is_after_hardfork_1_zone && !is_allowed_before_hardfork1(in))
-      return false;
-    if (!var_is_after_hardfork_2_zone && !is_allowed_before_hardfork2(in))
-      return false;
-    if (!var_is_after_hardfork_3_zone && !is_allowed_before_hardfork3(in))
-      return false;
-    if (!var_is_after_hardfork_4_zone && !is_allowed_before_hardfork4(in))
-      return false;
-    if (var_is_after_hardfork_4_zone && !is_allowed_after_hardfork4(in))
-      return false;
-  }
-  //outputs
-  for (const auto& out : tx.vout)
-  {
-    if (!var_is_after_hardfork_1_zone && !is_allowed_before_hardfork1(out))
-      return false;
-    if (!var_is_after_hardfork_2_zone && !is_allowed_before_hardfork2(out))
-      return false;
-    if (!var_is_after_hardfork_3_zone && !is_allowed_before_hardfork3(out))
-      return false;
-    if (!var_is_after_hardfork_4_zone && !is_allowed_before_hardfork4(out))
-      return false;
-    if (var_is_after_hardfork_4_zone && !is_allowed_after_hardfork4(out))
-      return false;
+    block genesis{};
+    CHECK_AND_ASSERT_MES(generate_genesis_block(genesis), false, "Cannot load configured genesis");
+    blobdata actual_blob, expected_blob;
+    CHECK_AND_ASSERT_MES(is_coinbase(tx) && tx_to_blob(tx, actual_blob) &&
+      tx_to_blob(genesis.miner_tx, expected_blob) && actual_blob == expected_blob,
+      false, "Only the configured genesis coinbase is allowed at height zero");
+    return true;
   }
 
-  size_t count_ado = 0;
-  //extra
-  for (const auto& el : tx.extra)
-  {
-    if (el.type() == typeid(asset_descriptor_operation))
-      count_ado++;
-    if (!var_is_after_hardfork_1_zone && !is_allowed_before_hardfork1(el))
-      return false;
-    if (!var_is_after_hardfork_2_zone && !is_allowed_before_hardfork2(el))
-      return false;
-    if (!var_is_after_hardfork_4_zone && !is_allowed_before_hardfork4(el))
-      return false;
-    if (var_is_after_hardfork_4_zone && !is_allowed_after_hardfork4(el))
-      return false;
-    if (var_is_after_hardfork_6_zone && !is_allowed_after_hardfork6(el))
-      return false;
-  }
+  CHECK_AND_ASSERT_MES(tx.version == CURRENT_TRANSACTION_VERSION, false, "Unsupported transaction version");
+  // Temporary wire compatibility with the modern devnet. Not a rule selector.
+  CHECK_AND_ASSERT_MES(tx.hardfork_id == ZANO_HARDFORK_07, false, "Invalid compatibility marker");
+  CHECK_AND_ASSERT_MES(validate_native_transaction_types(tx), false, "Transaction contains a disallowed type: " << tx_id);
+  CHECK_AND_ASSERT_MES(tx.vin.size() <= CURRENCY_TX_MAX_ALLOWED_INPUTS, false, "Too many inputs");
+  CHECK_AND_ASSERT_MES(tx.vout.size() <= CURRENCY_TX_MAX_ALLOWED_OUTS, false, "Too many outputs");
 
-  //attachments
-  for (const auto& el : tx.attachment)
-  {
-    if (!var_is_after_hardfork_2_zone && !is_allowed_before_hardfork2(el))
-      return false;
-
-    if (!var_is_after_hardfork_4_zone && !is_allowed_before_hardfork4(el))
-      return false;
-    if (var_is_after_hardfork_4_zone && !is_allowed_after_hardfork4(el))
-      return false;
-    if (var_is_after_hardfork_6_zone && !is_allowed_atfer_hardfork6_attachment(el))
-      return false;
-  }
-
-  return true;
-}
-
-
-bool blockchain_storage::validate_tx_for_hardfork_specific_terms(const transaction& tx, const crypto::hash& tx_id, uint64_t block_height) const
-{
-  bool r = false;
-  if (m_core_runtime_config.is_hardfork_active_for_height(6, block_height))
-  {
-     r = validate_tx_for_hardfork_specific_terms_types_HF6(tx, tx_id, block_height);
-  }
+  if (is_pos_miner_tx(tx))
+    CHECK_AND_ASSERT_MES(tx.vout.size() == 1 || tx.vout.size() >= CURRENCY_TX_MIN_ALLOWED_OUTS,
+      false, "Invalid PoS coinbase output count");
   else
-  {
-     r = validate_tx_for_hardfork_specific_terms_types_HF4(tx, tx_id, block_height);
-  }
-  CHECK_AND_ASSERT_MES(r, false, "Transaction validation failed for hardfork specific terms");
+    CHECK_AND_ASSERT_MES(tx.vout.size() >= CURRENCY_TX_MIN_ALLOWED_OUTS, false, "Too few outputs");
 
-  
-  // TODO @#@# consider: 1) tx.proofs, 2) new proof data structures
+  CHECK_AND_ASSERT_MES(validate_inputs_sorting(tx), false, "Invalid input order");
+  const bool mode_separate = (get_tx_flags(tx) & TX_FLAG_SIGNATURE_MODE_SEPARATE) != 0;
+  CHECK_AND_ASSERT_MES(!is_coinbase(tx) || !mode_separate, false, "Separate signatures are disallowed in coinbase");
 
-  bool mode_separate = (get_tx_flags(tx) & TX_FLAG_SIGNATURE_MODE_SEPARATE) != 0;
-
-  bool var_is_after_hardfork_4_zone = m_core_runtime_config.is_hardfork_active_for_height(4, block_height);
-  if (var_is_after_hardfork_4_zone)
-  {    
-    CHECK_AND_ASSERT_MES(tx.version > TRANSACTION_VERSION_PRE_HF4, false, "HF4: tx with version " << tx.version << " is not allowed");
-    bool gw_outs_only = std::all_of(tx.vout.begin(), tx.vout.end(), [](const tx_out_v& o) { return o.type() == typeid(tx_out_gateway);});
-
-    if (is_pos_miner_tx(tx)) // exception 1: for PoS miner txs allow 1 output
-      CHECK_AND_ASSERT_MES(tx.vout.size() == 1 || tx.vout.size() >= CURRENCY_TX_MIN_ALLOWED_OUTS, false, "HF4: tx.vout has " << tx.vout.size() << " element(s), while 1 or >= " << CURRENCY_TX_MIN_ALLOWED_OUTS << " is expected for a PoS miner tx");
-    else if (gw_outs_only)   // exception 2: do not enforce minimum outs count for txs with only gateway outputs
-      ; // nothing here
-    else                     // default case: enforce minimum outs count
-      CHECK_AND_ASSERT_MES(tx.vout.size() >= CURRENCY_TX_MIN_ALLOWED_OUTS, false, "HF4: tx.vout has " << tx.vout.size() << " element(s), while required minimum is " << CURRENCY_TX_MIN_ALLOWED_OUTS);
-
-    if(!validate_inputs_sorting(tx))
-    {
-      return false;
-    }
-    if (is_coinbase(tx) && mode_separate)
-    {
-      LOG_ERROR("TX_FLAG_SIGNATURE_MODE_SEPARATE not allowed for coinbase tx");
-      return false;
-    }
-
-    size_t count_ado = 0;
-    size_t count_etc_coinbase_block_cumulative_size = 0;
-    //extra
-    for (const auto& el : tx.extra)
-    {
-      if (el.type() == typeid(asset_descriptor_operation))
-        count_ado++;
-      else if (el.type() == typeid(etc_coinbase_block_cumulative_size))
-        count_etc_coinbase_block_cumulative_size++;
-    }
-    if (count_ado > 1)
-    {
-      LOG_ERROR("More then 1 asset_descriptor_operation not allowed in tx");
-      return false;
-    }
-    if (mode_separate && count_ado > 0)
-    {
-      LOG_ERROR("asset_descriptor_operation not allowed in tx with TX_FLAG_SIGNATURE_MODE_SEPARATE");
-      return false;
-    }
-    if (count_etc_coinbase_block_cumulative_size > 0 && !is_coinbase(tx))
-    {
-      LOG_ERROR("etc_coinbase_block_cumulative_size is allowed only for PoS coinbase transactions");
-      return false;
-    }
-
-  }
-  bool var_is_after_hardfork_5_zone = m_core_runtime_config.is_hardfork_active_for_height(5, block_height);
-  if (var_is_after_hardfork_5_zone)
-  {
-    CHECK_AND_ASSERT_MES(tx.version >= TRANSACTION_VERSION_POST_HF5, false, "HF5: tx with version " << tx.version << " is not allowed");
-    // starting from HF5 each tx must have hardfork_id corresponding to the current active hardfork
-    size_t most_recent_hardfork_id_for_height = m_core_runtime_config.hard_forks.get_the_most_recent_hardfork_id_for_height(block_height);
-    CHECK_AND_ASSERT_MES(tx.hardfork_id == most_recent_hardfork_id_for_height, false, "tx's hardfork_id is " << (int)tx.hardfork_id << ", but the current hardfork is " << most_recent_hardfork_id_for_height << ", rejected");
-  }
-  else
-  {
-    if (count_type_in_variant_container<asset_operation_ownership_proof_eth>(tx.proofs) != 0)
-    {
-      LOG_ERROR("asset_operation_ownership_proof_eth is not allowed prior to HF5");
-      return false;
-    }
-  }
-  bool var_is_after_hardfork_6_zone = m_core_runtime_config.is_hardfork_active_for_height(6, block_height);
-  if (var_is_after_hardfork_6_zone)
-  {
-    CHECK_AND_ASSERT_MES(tx.version >= TRANSACTION_VERSION_POST_HF6, false, "HF6: tx with version " << tx.version << " is not allowed");
-    // enforce explicitly existing soft limits (s.a. tx_memory_pool::add_tx) and implicit hard limits (verify_BGE_proof etc.)
-    CHECK_AND_ASSERT_MES(tx.vin.size() <= CURRENCY_TX_MAX_ALLOWED_INPUTS, false, "transaction has too many inputs = " << tx.vin.size());
-    CHECK_AND_ASSERT_MES(tx.vout.size() <= CURRENCY_TX_MAX_ALLOWED_OUTS,  false, "transaction has too many outputs = " << tx.vout.size());
-
-    bool has_gw_outs = std::any_of(tx.vout.begin(), tx.vout.end(), [](const tx_out_v& o) { return o.type() == typeid(tx_out_gateway); });
-
-    if (mode_separate)
-    {
-      bool has_gw_ins  = std::any_of(tx.vin.begin(),  tx.vin.end(),  [](const txin_v& o)   { return o.type() == typeid(txin_gateway); });
-      CHECK_AND_ASSERT_MES(!has_gw_ins && !has_gw_outs, false, "TX_FLAG_SIGNATURE_MODE_SEPARATE is incompatible with gw ins/outs");
-    }
-
-    if (has_gw_outs)
-    {
-      bool has_legacy_pid = has_tx_wide_payment_id(tx);
-      CHECK_AND_ASSERT_MES(!has_legacy_pid, false, "legacy tx-wide payment ID is incompatible with gateway outputs");
-    }
-
-    gateway_address_descriptor_operation gado{};
-    if (get_type_in_variant_container<gateway_address_descriptor_operation>(tx.extra, gado))
-      CHECK_AND_ASSERT_MES(validate_gateway_descriptor_operation_limits(gado), false, "transaction has invalid gateway descriptor");
-  }
-
-
-
-
+  const size_t count_ado = count_type_in_variant_container<asset_descriptor_operation>(tx.extra);
+  CHECK_AND_ASSERT_MES(count_ado <= 1 && (!mode_separate || count_ado == 0), false,
+    "Invalid asset descriptor operation count or signature mode");
+  CHECK_AND_ASSERT_MES(is_coinbase(tx) || count_type_in_variant_container<etc_coinbase_block_cumulative_size>(tx.extra) == 0,
+    false, "Block cumulative size is only allowed in coinbase");
   return true;
 }
 //------------------------------------------------------------------
@@ -9759,7 +9554,7 @@ bool blockchain_storage::validate_alt_block_txs(const block& b, const crypto::ha
   }
   update_alt_out_indexes_for_tx_in_block(b.miner_tx, abei);
 
-  CHECK_AND_ASSERT_MES(validate_tx_for_hardfork_specific_terms(b.miner_tx, null_hash, height), false, "miner tx hardfork-specific validation failed");
+  CHECK_AND_ASSERT_MES(validate_native_transaction(b.miner_tx, null_hash, height), false, "miner tx fixed protocol validation failed");
 
   std::vector<uint64_t> fees;
   for (auto tx_id : b.tx_hashes)
@@ -9806,7 +9601,7 @@ bool blockchain_storage::validate_alt_block_txs(const block& b, const crypto::ha
       }
     }
 
-    CHECK_AND_ASSERT_MES(validate_tx_for_hardfork_specific_terms(tx, tx_id, height), false, "tx " << tx_id << ": hardfork-specific validation failed");
+    CHECK_AND_ASSERT_MES(validate_native_transaction(tx, tx_id, height), false, "tx " << tx_id << ": fixed protocol validation failed");
     
     // Updating abei (and not updating alt_chain) during this cycle is safe because txs in the same block can't reference one another,
     // so only valid references are either to previous alt blocks (accessed via alt_chain) or to main chain blocks.

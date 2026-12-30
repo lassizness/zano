@@ -189,7 +189,7 @@ namespace currency
 
     bool prevalidate_transaction(const transaction& tx, const blobdata& tx_blob, const crypto::hash& tx_id, const blockchain_storage& blockchain, std::string& error)
     {
-      if (!blockchain.validate_tx_for_hardfork_specific_terms(tx, tx_id))
+      if (!blockchain.validate_native_transaction(tx, tx_id))
       {
         error = "Transaction does not satisfy current hardfork rules";
         return false;
