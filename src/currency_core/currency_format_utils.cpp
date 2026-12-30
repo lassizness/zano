@@ -19,6 +19,11 @@ using namespace epee;
 #include "serialization/binary_utils.h"
 #include "serialization/stl_containers.h"
 #include "currency_core/currency_config.h"
+#ifdef FORK_DEVNET
+#include "currency_core/fork_emission.h"
+static_assert(fork_emission::atomic_units_per_coin == COIN);
+static_assert(fork_emission::premine == PREMINE_AMOUNT);
+#endif
 #include "miner.h"
 #include "crypto/crypto.h"
 #include "crypto/hash.h"
@@ -4306,7 +4311,12 @@ namespace currency
     //for future forks 
 
     std::cout << "Currency name: \t\t" << CURRENCY_NAME << "(" << CURRENCY_NAME_SHORT << ")" << std::endl;
+#ifdef FORK_DEVNET
+    std::cout << "Genesis allocation: " << currency::print_money(PREMINE_AMOUNT) << " coins" << std::endl;
+    std::cout << "Gross first epoch issuance: " << currency::print_money(fork_emission::initial_reward * fork_emission::blocks_per_epoch) << " coins" << std::endl;
+#else
     std::cout << "Money supply: \t\t " << CURRENCY_BLOCK_REWARD * CURRENCY_BLOCKS_PER_DAY * 365 << " coins per year" << std::endl;
+#endif
     std::cout << "PoS block interval: \t" << DIFFICULTY_POS_TARGET << " seconds" << std::endl;
     std::cout << "PoW block interval: \t" << DIFFICULTY_POW_TARGET << " seconds" << std::endl;
     std::cout << "Total blocks per day: \t" << CURRENCY_BLOCKS_PER_DAY << " seconds" << std::endl;
@@ -4730,10 +4740,14 @@ namespace currency
   //-----------------------------------------------------------------------------------------------
   uint64_t get_base_block_reward(uint64_t height)
   {
+#ifdef FORK_DEVNET
+    return fork_emission::scheduled_base_reward(height);
+#else
     if (!height)
       return PREMINE_AMOUNT;
-  
+
     return CURRENCY_BLOCK_REWARD;
+#endif
   }
   //-----------------------------------------------------------------------------------------------
   // Modern version, requires only necessary arguments. Returns 0 if block is too big (current_block_size > 2 * median_block_size)

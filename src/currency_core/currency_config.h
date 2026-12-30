@@ -9,7 +9,7 @@
 
 #ifdef FORK_DEVNET
 #include "fork_devnet_build_config.h"
-#define CURRENCY_FORMATION_VERSION                      110 // 2 * formation version + 20 must fit Boost's 8-bit class version
+#define CURRENCY_FORMATION_VERSION                      111 // 2 * formation version + 20 must fit Boost's 8-bit class version
 #elif !defined(TESTNET)
 #define CURRENCY_FORMATION_VERSION                      84
 #else
@@ -17,7 +17,7 @@
 #endif
 
 #ifdef FORK_DEVNET
-#define CURRENCY_GENESIS_NONCE                          0x43504445564e4554ULL
+#define CURRENCY_GENESIS_NONCE                          0x43504445564e5432ULL
 #else
 #define CURRENCY_GENESIS_NONCE                          (CURRENCY_FORMATION_VERSION + 101011010121) //bender's nightmare
 #endif
@@ -33,13 +33,13 @@
 #define CURRENCY_TX_PRACTICAL_MAX_INPUTS                80            // limited by current tx size limit and typical input size; used in wallet to limit number of inputs in a single tx
 
 #ifdef FORK_DEVNET
-#define CURRENCY_PUBLIC_ADDRESS_BASE58_PREFIX 0x5d00
-#define CURRENCY_PUBLIC_INTEG_ADDRESS_BASE58_PREFIX 0x5d01
-#define CURRENCY_PUBLIC_INTEG_ADDRESS_V2_BASE58_PREFIX 0x5d02
-#define CURRENCY_PUBLIC_AUDITABLE_ADDRESS_BASE58_PREFIX 0x5d03
-#define CURRENCY_PUBLIC_AUDITABLE_INTEG_ADDRESS_BASE58_PREFIX 0x5d04
-#define CURRENCY_PUBLIC_GATEWAY_BASE58_PREFIX 0x5d05
-#define CURRENCY_PUBLIC_INTEG_GATEWAY_BASE58_PREFIX 0x5d06
+#define CURRENCY_PUBLIC_ADDRESS_BASE58_PREFIX 0x5e00
+#define CURRENCY_PUBLIC_INTEG_ADDRESS_BASE58_PREFIX 0x5e01
+#define CURRENCY_PUBLIC_INTEG_ADDRESS_V2_BASE58_PREFIX 0x5e02
+#define CURRENCY_PUBLIC_AUDITABLE_ADDRESS_BASE58_PREFIX 0x5e03
+#define CURRENCY_PUBLIC_AUDITABLE_INTEG_ADDRESS_BASE58_PREFIX 0x5e04
+#define CURRENCY_PUBLIC_GATEWAY_BASE58_PREFIX 0x5e05
+#define CURRENCY_PUBLIC_INTEG_GATEWAY_BASE58_PREFIX 0x5e06
 #else
 #define CURRENCY_PUBLIC_ADDRESS_BASE58_PREFIX           0xc5          // addresses start with 'Zx'
 #define CURRENCY_PUBLIC_INTEG_ADDRESS_BASE58_PREFIX     0x3678        // integrated addresses start with 'iZ'
@@ -84,6 +84,16 @@
 #define CURRENCY_COINBASE_BLOB_RESERVED_SIZE_HF6        8000
 #define CURRENCY_MAX_TRANSACTION_BLOB_SIZE              (CURRENCY_BLOCK_GRANTED_FULL_REWARD_ZONE - CURRENCY_COINBASE_BLOB_RESERVED_SIZE*2) 
 #define CURRENCY_FREE_TX_MAX_BLOB_SIZE                  1024 // soft txpool-based limit for free-of-charge txs (such as BC_OFFERS_SERVICE_INSTRUCTION_DEL)
+#ifdef FORK_DEVNET
+#define CURRENCY_DISPLAY_DECIMAL_POINT                  8
+#define COIN                                            ((uint64_t)100000000)
+#define BASE_REWARD_DUST_THRESHOLD                      ((uint64_t)100) // 0.000001 coin
+#define DEFAULT_DUST_THRESHOLD                          ((uint64_t)0)
+#define TX_DEFAULT_FEE                                  ((uint64_t)1000000) // .01
+#define TX_MINIMUM_FEE                                  ((uint64_t)1000000) // .01
+// Legacy wallet defragmentation threshold; consensus uses fork_emission.h.
+#define CURRENCY_BLOCK_REWARD                           COIN
+#else
 #define CURRENCY_DISPLAY_DECIMAL_POINT                  12
 
 // COIN - number of smallest units in one coin
@@ -95,6 +105,7 @@
 #define TX_MINIMUM_FEE                                  ((uint64_t)10000000000) // .01
 
 #define CURRENCY_BLOCK_REWARD                           1000000000000 // 1.0 coin == pow(10, CURRENCY_DISPLAY_DECIMAL_POINT)
+#endif
 
 
 #define WALLET_MAX_ALLOWED_OUTPUT_AMOUNT                ((uint64_t)0xffffffffffffffffLL)
@@ -144,9 +155,9 @@
 
 
 #ifdef FORK_DEVNET
-#define P2P_DEFAULT_PORT                                25121
-#define RPC_DEFAULT_PORT                                25122
-#define STRATUM_DEFAULT_PORT                            25123
+#define P2P_DEFAULT_PORT                                25221
+#define RPC_DEFAULT_PORT                                25222
+#define STRATUM_DEFAULT_PORT                            25223
 #define P2P_NETWORK_ID_TESTNET_FLAG                     0
 #define P2P_MAINTAINERS_PUB_KEY                         "0000000000000000000000000000000000000000000000000000000000000000"
 #define DIFFICULTY_POS_STARTER                          1
@@ -252,19 +263,23 @@ static_assert(CURRENCY_FORMATION_VERSION == 103);
 #define GUI_BLOCKS_DISPLAY_COUNT                        40
 #define GUI_DISPATCH_QUE_MAXSIZE                        100
 
+#ifdef FORK_DEVNET
+#define CURRENCY_GATEWAY_ADDRESS_REGISTRATION_FEE       (100 * COIN)
+#else
 #define CURRENCY_GATEWAY_ADDRESS_REGISTRATION_FEE       ((uint64_t)100000000000000) // 100 Zano
+#endif
 
 #define ALLOW_DEBUG_COMMANDS
 
 
 
 #ifdef FORK_DEVNET
-#define CURRENCY_NAME_ABR                               "CPDEV"
-#define CURRENCY_NAME_BASE                              "CryptoPlatform-devnet"
+#define CURRENCY_NAME_ABR                               "CPDEV2"
+#define CURRENCY_NAME_BASE                              "CryptoPlatform-devnet-v2"
 #define CURRENCY_NAME_SHORT_BASE                        CURRENCY_NAME_BASE
 #define CURRENCY_NAME                                   CURRENCY_NAME_BASE
 #define CURRENCY_NAME_SHORT                             CURRENCY_NAME_BASE
-#define PREMINE_AMOUNT                                  10000000000000000000ULL
+#define PREMINE_AMOUNT                                  500000000000000ULL
 #else
 #define CURRENCY_NAME_ABR                               "ZANO"
 #define CURRENCY_NAME_BASE                              "Zano"
@@ -302,25 +317,25 @@ static_assert(CURRENCY_FORMATION_VERSION == 103);
 
 
 #ifdef FORK_DEVNET
-#define CURRENCY_POOLDATA_FOLDERNAME_OLD                "forkdev-poolstate"
+#define CURRENCY_POOLDATA_FOLDERNAME_OLD                "forkdev2-poolstate"
 #else
 #define CURRENCY_POOLDATA_FOLDERNAME_OLD                "poolstate"
 #endif
 #ifdef FORK_DEVNET
-#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_OLD          "forkdev-blockchain"
+#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_OLD          "forkdev2-blockchain"
 #else
 #define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_OLD          "blockchain"
 #endif
 
 
 #ifdef FORK_DEVNET
-#define CURRENCY_POOLDATA_FOLDERNAME_PREFIX             "forkdev-poolstate_"
+#define CURRENCY_POOLDATA_FOLDERNAME_PREFIX             "forkdev2-poolstate_"
 #else
 #define CURRENCY_POOLDATA_FOLDERNAME_PREFIX             "poolstate_"
 #endif
 #define CURRENCY_POOLDATA_FOLDERNAME_SUFFIX             "_v1"
 #ifdef FORK_DEVNET
-#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_PREFIX       "forkdev-blockchain_" 
+#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_PREFIX       "forkdev2-blockchain_" 
 #else
 #define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_PREFIX       "blockchain_" 
 #endif
@@ -332,7 +347,7 @@ static_assert(CURRENCY_FORMATION_VERSION == 103);
 
 
 #ifdef FORK_DEVNET
-#define P2P_NET_DATA_FILENAME                           "forkdev-p2pstate-" FORK_DEVNET_GENESIS_HASH ".bin"
+#define P2P_NET_DATA_FILENAME                           "forkdev2-p2pstate-" FORK_DEVNET_GENESIS_HASH ".bin"
 #else
 #define P2P_NET_DATA_FILENAME                           "p2pstate.bin"
 #endif

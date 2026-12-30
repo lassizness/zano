@@ -3757,6 +3757,13 @@ bool wallet2::balance(std::unordered_map<crypto::public_key, wallet_public::asse
         e.unlocked += td.amount();
       if (td.m_flags & WALLET_TRANSFER_DETAIL_FLAG_MINED_TRANSFER)
       {
+#ifdef FORK_DEVNET
+        // Actual unspent genesis/PoW outputs, rather than a fixed reward per
+        // output. PoS attribution (reward vs returned stake) is a separate task.
+        if (td.m_ptx_wallet_info->m_block_height == 0 ||
+            !currency::is_pos_miner_tx(td.m_ptx_wallet_info->m_tx))
+          mined += td.amount();
+#else
         if (td.m_ptx_wallet_info->m_block_height == 0)
         {
           //for genesis block we add actual amounts
@@ -3765,6 +3772,7 @@ bool wallet2::balance(std::unordered_map<crypto::public_key, wallet_public::asse
         else {
           mined += CURRENCY_BLOCK_REWARD; //this code would work only for cases where block reward is full. For reduced block rewards might need more flexible code (TODO)
         }
+#endif
       }
 
       if (!td.is_zc())
@@ -5061,6 +5069,11 @@ void wallet2::append_bare_decoy_candidates(COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AM
 void wallet2::plan_decoy_batches_for_sources( size_t fake_outputs_count_, const std::vector<uint64_t>& selected_indices, uint64_t hf4_height,
   bool bare_candidates_enabled, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request& req4, std::vector<mix_input_plan>& plans)
 {
+#ifdef FORK_DEVNET
+  // The upstream snapshot describes Zano's real historical output distribution,
+  // not this chain or this atomic-unit scale.
+  bare_candidates_enabled = false;
+#endif
   req4.height_upper_limit = m_last_pow_block_h;
   req4.look_up_strategy = LOOK_UP_STRATEGY_REGULAR_TX;
 
