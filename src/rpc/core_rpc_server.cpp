@@ -1586,6 +1586,28 @@ namespace currency
     return true;
   }
   //------------------------------------------------------------------------------------------------------------------------------
+  bool core_rpc_server::on_get_proof_anchor(const COMMAND_RPC_GET_PROOF_ANCHOR::request& req, COMMAND_RPC_GET_PROOF_ANCHOR::response& res, epee::json_rpc::error& error_resp, connection_context& cntx)
+  {
+    CHECK_CORE_READY();
+    crypto::hash id{}, block_id{}, genesis_id{};
+    if (req.tx_hash.size() != 2 * sizeof(id) || !epee::string_tools::hex_to_pod(req.tx_hash, id))
+    {
+      error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
+      error_resp.message = "Invalid transaction hash";
+      return false;
+    }
+    if (!m_core.get_blockchain_storage().get_proof_anchor(id, res.root, res.height,
+        block_id, res.confirmations, genesis_id))
+    {
+      res.status = API_RETURN_CODE_NOT_FOUND;
+      return true;
+    }
+    res.block_hash = epee::string_tools::pod_to_hex(block_id);
+    res.genesis_hash = epee::string_tools::pod_to_hex(genesis_id);
+    res.status = API_RETURN_CODE_OK;
+    return true;
+  }
+  //------------------------------------------------------------------------------------------------------------------------------
   bool core_rpc_server::on_search_by_id(const COMMAND_RPC_SERARCH_BY_ID::request& req, COMMAND_RPC_SERARCH_BY_ID::response& res, connection_context& cntx)
   {
     crypto::hash id = null_hash;

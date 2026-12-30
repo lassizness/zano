@@ -238,6 +238,8 @@ namespace currency
     bool get_alt_block_rpc_details(const block_extended_info& bei_core, const crypto::hash& id, block_rpc_extended_info& bei) const;
     bool get_alt_blocks_rpc_details(uint64_t start_offset, uint64_t count, std::vector<block_rpc_extended_info>& blocks) const;
     bool get_tx_rpc_details(const crypto::hash&, tx_rpc_extended_info& tei, uint64_t timestamp, bool is_short) const;
+    bool get_proof_anchor(const crypto::hash& tx_id, std::string& root, uint64_t& height,
+      crypto::hash& block_id, uint64_t& confirmations, crypto::hash& genesis_id) const;
     bool search_by_id(const crypto::hash& id, std::list<std::string>& res) const;
     bool get_global_index_details(const COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES_BY_AMOUNT::request& req, COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES_BY_AMOUNT::response & resp) const;
     bool get_multisig_id_details(const COMMAND_RPC_GET_MULTISIG_INFO::request& req, COMMAND_RPC_GET_MULTISIG_INFO::response & resp) const;
@@ -521,7 +523,6 @@ namespace currency
     void print_blockchain_index() const;
     void print_blockchain_outs(const std::string& file) const;
     void print_blockchain_outs_stats() const;
-    bool export_bare_outputs(const std::string& file) const;
     void print_db_cache_perfeormance_data() const;
     void measure_db_performance() const;
     void print_last_n_difficulty_numbers(uint64_t n) const;
@@ -707,7 +708,6 @@ namespace currency
     bool build_random_out_entry(uint64_t amount, size_t g_index, uint64_t mix_count, bool use_only_forced_to_mix, uint64_t height_upper_limit, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry& oen) const;
     bool build_random_out_entry_from_tx_entry(const transaction_chain_entry& tx_entry, uint64_t out_no, uint64_t amount, uint64_t g_index, uint64_t mix_count, bool use_only_forced_to_mix, uint64_t height_upper_limit, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry& oen) const;
     bool add_out_to_get_random_outs(COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount& result_outs, uint64_t amount, size_t i, uint64_t mix_count, bool use_only_forced_to_mix = false, uint64_t height_upper_limit = 0) const;
-    bool get_bare_outs_by_indices(const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request_batch& batch, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::blocks_batch& response_batch, uint64_t chain_size) const;
     bool get_target_outs_for_amount_prezarcanum(const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3::request& req, const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3::offsets_distribution& details, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount& result_outs, std::map<uint64_t, uint64_t>& amounts_to_up_index_limit_cache) const;
     bool get_target_outs_for_postzarcanum(const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3::request& req, const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3::offsets_distribution& details, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount& result_outs, std::map<uint64_t, uint64_t>& amounts_to_up_index_limit_cache) const;
     bool add_block_as_invalid(const block& bl, const crypto::hash& h);
@@ -825,8 +825,8 @@ namespace currency
   template<class visitor_t>
   bool blockchain_storage::scan_outputkeys_for_indexes(const transaction &validated_tx, const txin_v& verified_input, visitor_t& vis, uint64_t& max_related_block_height, scan_for_keys_context& scan_context) const
   {
-    bool hf4 = true;
-    uint64_t amount = get_amount_from_variant(verified_input);
+    CHECK_AND_ASSERT_MES(verified_input.type() == typeid(txin_zc_input), false, "Native ring inputs must be confidential");
+    const uint64_t amount = 0;
     const std::vector<txout_ref_v>& key_offsets = get_key_offsets_from_txin_v(verified_input);
 
     CRITICAL_REGION_LOCAL(m_read_lock);
@@ -876,41 +876,6 @@ namespace currency
       CHECK_AND_ASSERT_MES(key_offsets.size() >= 1, false, "internal error: tx input has empty key_offsets"); // should never happen as input correctness must be handled by the caller
 
       VARIANT_SWITCH_BEGIN(tx_ptr->tx.vout[n]);
-      VARIANT_CASE_CONST(tx_out_bare, o)
-      {
-        bool r = is_output_allowed_for_input(o.target, verified_input, get_current_blockchain_size() - tx_ptr->m_keeper_block_height);
-        CHECK_AND_ASSERT_MES(r, false, "Input and output incompatible type");
-
-        if (o.target.type() == typeid(txout_to_key))
-        {
-          CHECKED_GET_SPECIFIC_VARIANT(o.target, const txout_to_key, outtk, false);
-          //fix for burned money
-          patch_out_if_needed(const_cast<txout_to_key&>(outtk), tx_id, n);
-
-          bool mixattr_ok = is_mixattr_applicable_for_fake_outs_counter(tx_ptr->tx.version, outtk.mix_attr, key_offsets.size() - 1, this->get_core_runtime_config());
-          CHECK_AND_ASSERT_MES(mixattr_ok, false, "tx input ref #" << output_index << " violates mixin restrictions: tx.version = " << tx_ptr->tx.version << ", mix_attr = " << static_cast<uint32_t>(outtk.mix_attr) << ", key_offsets.size = " << key_offsets.size());
-          if (hf4)
-          {
-            bool legit_output_key = validate_output_key_legit(outtk.key);
-            CHECK_AND_ASSERT_MES(legit_output_key, false, "tx input ref #" << output_index << " violates public key restrictions: tx.version = " << tx_ptr->tx.version << ", outtk.key = " << outtk.key);
-          }
-        }
-        else
-        {
-          LOG_ERROR("[scan_outputkeys_for_indexes]: Wrong output type in : " << o.target.type().name());
-          return false;
-        }
-
-        TIME_MEASURE_START_PD(tx_check_inputs_loop_scan_outputkeys_loop_handle_output);
-
-        if (!vis.handle_output(tx_ptr, validated_tx, o, n))
-        {
-          size_t verified_input_index = std::find(validated_tx.vin.begin(), validated_tx.vin.end(), verified_input) - validated_tx.vin.begin();
-          LOG_PRINT_RED_L0("handle_output failed for output #" << n << " in " << tx_id << " referenced by input #" << verified_input_index << " in tx " << get_transaction_hash(validated_tx));
-          return false;
-        }
-        TIME_MEASURE_FINISH_PD(tx_check_inputs_loop_scan_outputkeys_loop_handle_output);
-      }
       VARIANT_CASE_CONST(tx_out_zarcanum, out_zc)
       {
         bool r = is_output_allowed_for_input(out_zc, verified_input);

@@ -677,7 +677,7 @@ namespace currency
   #define LOOK_UP_STRATEGY_ANY                  "LOOK_UP_STRATEGY_ANY"
   struct COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4
   {
-    DOC_COMMAND("Version 4 of the command to retrieve random decoy outputs for specified amounts, focusing on either pre-zarcanum or post-zarcanum zones based on the amount value.");
+    DOC_COMMAND("Retrieve native confidential decoy outputs by block heights.");
     struct request_batch
     {
       uint64_t input_amount;
@@ -685,10 +685,10 @@ namespace currency
       std::vector<uint64_t> global_offsets{};
       uint64_t ring_size = 0;
       BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(input_amount)            DOC_DSCR("Amount to be processed in the batch.") DOC_EXMP_AUTO(1000000) DOC_END
+        KV_SERIALIZE(input_amount)            DOC_DSCR("Must be zero: native outputs have hidden amounts.") DOC_EXMP_AUTO(1000000) DOC_END
         KV_SERIALIZE(heights)                 DOC_DSCR("Array of heights to be processed in the batch.") DOC_EXMP_AUTO(1) DOC_END
-        KV_SERIALIZE(global_offsets)          DOC_DSCR("Candidate output indices for a nonzero amount, mutually exclusive with heights. Their number is the requested pool size. Out-of-range indices are reduced modulo the current amount count, duplicates and unsuitable outputs are replaced.") DOC_EXMP_AUTO(0) DOC_END
-        KV_SERIALIZE(ring_size)               DOC_DSCR("Requested individual ring size, including the real input, at least 2 and no greater than the candidate count, or 0 for heights.") DOC_EXMP_AUTO(0) DOC_END
+        KV_SERIALIZE(global_offsets)          DOC_DSCR("Removed legacy selector; must be empty.") DOC_EXMP_AUTO(0) DOC_END
+        KV_SERIALIZE(ring_size)               DOC_DSCR("Removed legacy selector; must be zero.") DOC_EXMP_AUTO(0) DOC_END
       END_KV_SERIALIZE_MAP()
     };
 
@@ -700,7 +700,7 @@ namespace currency
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(batches)                 DOC_DSCR("List of request batches, each containing an amount and corresponding heights to be processed.") DOC_EXMP_AUTO(1) DOC_END
-        KV_SERIALIZE(height_upper_limit)      DOC_DSCR("Maximum blockchain height for height-based batches. If nonzero, decoys must be at this height or older. Ignored for bare index batches.") DOC_EXMP(2555000) DOC_END
+        KV_SERIALIZE(height_upper_limit)      DOC_DSCR("Maximum blockchain height. If nonzero, decoys must be at this height or older.") DOC_EXMP(2555000) DOC_END
         KV_SERIALIZE(look_up_strategy)        DOC_DSCR("LOOK_UP_STRATEGY_REGULAR_TX or LOOK_UP_STRATEGY_POS_COINBASE") DOC_EXMP("LOOK_UP_STRATEGY_REGULAR_TX") DOC_END
 
       END_KV_SERIALIZE_MAP()
@@ -2094,6 +2094,37 @@ namespace currency
   };
 
   //-----------------------------------------------
+
+  struct COMMAND_RPC_GET_PROOF_ANCHOR
+  {
+    DOC_COMMAND("Read a confirmed CryptoPlatform proof anchor by transaction hash.");
+
+    struct request
+    {
+      std::string tx_hash;
+      BEGIN_KV_SERIALIZE_MAP()
+        KV_SERIALIZE(tx_hash)
+      END_KV_SERIALIZE_MAP()
+    };
+
+    struct response
+    {
+      std::string status;
+      std::string root;
+      std::string block_hash;
+      std::string genesis_hash;
+      uint64_t height = 0;
+      uint64_t confirmations = 0;
+      BEGIN_KV_SERIALIZE_MAP()
+        KV_SERIALIZE(status)
+        KV_SERIALIZE(root)
+        KV_SERIALIZE(block_hash)
+        KV_SERIALIZE(genesis_hash)
+        KV_SERIALIZE(height)
+        KV_SERIALIZE(confirmations)
+      END_KV_SERIALIZE_MAP()
+    };
+  };
 
   struct search_entry
   {

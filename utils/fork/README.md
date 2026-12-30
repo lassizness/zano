@@ -135,3 +135,48 @@ FORK_DEVNET=1 FORK_DEVNET_GENESIS_REPORT="$HOME/cp-devnet-native/allocations.tsv
 ### Статус
 
 Для нативного профиля предусмотрены Python tests формата/отказа прежних отчётов, compile-time проверка версии 1 и bash syntax. Полная C++ сборка, сериализация с реальной криптографией и запуск сети на core-build остаются обязательным gate. Награда блока в RPC вычисляется по истории размеров блоков, а не по открытым суммам выходов или разнице эмиссии. `reward_known` / `last_block_reward_known` отличают неподтверждённое значение от известной награды; `amount_known` / `total_amount_known` обозначают скрытые суммы транзакций. Старый PoS-алгоритм и конструирование открытых, multisig и gateway входов удалены. Старые типы, не разрешённые нативными правилами, ещё присутствуют во внутренних структурах; их удаление из реестра вариантов и API — отдельный этап.
+
+
+## Proof Anchor v1 (native devnet)
+
+A permanent application commitment, independent of mining/staking. The
+existing signed transaction prefix carries one `extra_user_data` envelope:
+ASCII `CPPA`, byte `01`, 32 nonzero root bytes (37 payload bytes total; no
+new transaction variant). This reserved prefix is validated even for raw
+transactions; coinbase, separate signature mode and zero-fee anchors are
+rejected. Other user data does not become an anchor.
+
+Use `utils/fork/proof_anchor.py` to build a batch of salted SHA-256 commitments.
+Scopes and canonical source bytes are application-defined. Keep bytes, nonce
+and inclusion path off-chain. Use the root's 64-character hex representation
+as optional `proof_anchor_root` in wallet JSON-RPC `transfer` with ordinary
+destinations (a self-transfer is sufficient), normal fees and maturity/mixins.
+This is not a new fee-free transaction class. A watch-only wallet must still
+have its unsigned transaction signed and broadcast.
+
+Daemon JSON-RPC method `get_proof_anchor` takes `tx_hash` and returns
+`status`, `root`, `block_hash`, `genesis_hash`, `height`, `confirmations`.
+Only an inclusion in the current main-chain block is reported as OK.
+Missing/pooled/rolled-back/non-anchor transactions return NOT_FOUND. A verifier
+must check the expected genesis, root, confirmations and current inclusion
+using a trusted or independently validated daemon. The Python Merkle verifier
+does not authenticate a remote daemon or verify external events. The protocol
+does not guarantee an exact timestamp, identity, delivery, ownership, or
+quality of a service. Do not store raw documents or personal data in extra.
+
+Offline test commands:
+```bash
+g++ -std=c++17 -Wall -Wextra -Werror utils/fork/tests/proof_anchor_codec_test.cpp -o "$check_dir/anchor-test"
+"$check_dir/anchor-test"
+python3 utils/fork/tests/proof_anchor_test.py
+```
+
+Integration gate after full build: use fresh isolated native devnet, mature
+confidential outputs, use wallet transfer to anchor a batch, mine/confirm,
+retrieve its root and verify all proof paths; negative cases (bad envelope,
+unsupported version, coinbase, separate signature, zero fee), restart/reorg
+and expiry policy. The native decoy route no longer selects bare amounts, and
+legacy bare export and sweep RPC/CLI were removed. The old selector fields in
+the decoy RPC are retained solely for explicit rejection. The remaining
+historical variant definitions/compatibility APIs still need a full-tree
+inventory and clean build.

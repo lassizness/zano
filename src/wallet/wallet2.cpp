@@ -2190,155 +2190,20 @@ bool wallet2::has_bare_unspent_outputs() const
 }
 //----------------------------------------------------------------------------------------------------
 #define MAX_INPUTS_FOR_SIMPLE_TX_EURISTIC 20
-bool wallet2::get_bare_unspent_outputs_stats(std::vector<batch_of_bare_unspent_outs>& tids_grouped_by_txs) const
+bool wallet2::get_bare_unspent_outputs_stats(std::vector<batch_of_bare_unspent_outs>& groups) const
 {
-  tids_grouped_by_txs.clear();
-
-  // 1/3. Populate a list of bare unspent outputs
-  std::unordered_map<crypto::hash, std::vector<size_t>> buo_ids; // tx hash -> Bare Unspent Outs list
-  for (const auto& tr : m_transfers)
-  {
-    uint64_t tid = tr.first;
-    const auto& td = m_transfers.at(tid);
-    if (!td.is_zc() && td.is_spendable())
-    {
-      buo_ids[td.tx_hash()].push_back(tid);
-    }
-  }
-
-  if (buo_ids.empty())
-    return true;
-
-  // 2/3. Split them into groups
-  tids_grouped_by_txs.emplace_back();
-  for (auto& buo_el : buo_ids)
-  {
-    if (tids_grouped_by_txs.back().tids.size() + buo_el.second.size() > MAX_INPUTS_FOR_SIMPLE_TX_EURISTIC)
-      tids_grouped_by_txs.emplace_back();
-
-    for (auto& tid : buo_el.second)
-    {
-      if (tids_grouped_by_txs.back().tids.size() >= MAX_INPUTS_FOR_SIMPLE_TX_EURISTIC)
-        tids_grouped_by_txs.emplace_back();
-      tids_grouped_by_txs.back().tids.push_back((uint64_t)tid);
-      tids_grouped_by_txs.back().total_amount += m_transfers.at(tid).m_amount;
-    }
-  }
-
-
-  // 3/3. Iterate through groups and check whether total amount is big enough to cover min fee.
-  // Add additional zc output if not.
-  std::multimap<uint64_t, size_t> usable_zc_outs_tids; // grouped by amount
-  bool usable_zc_outs_tids_precalculated = false;
-  auto precalculate_usable_zc_outs_if_needed = [&]() {
-    if (usable_zc_outs_tids_precalculated)
-      return;
-    size_t decoys = is_auditable() ? 0 : m_core_runtime_config.hf4_minimum_mixins;
-    for (const auto& tr : m_transfers)
-    {
-      uint64_t tid = tr.first;
-      auto& td = m_transfers.at(tid);
-      if (td.is_zc() && td.is_native_coin() && is_transfer_ready_to_go(td, decoys))
-        usable_zc_outs_tids.insert(std::make_pair(td.m_amount, tid));
-    }
-    usable_zc_outs_tids_precalculated = true;
-    };
-
-  std::unordered_set<size_t> used_zc_outs;
-  for (auto it = tids_grouped_by_txs.begin(); it != tids_grouped_by_txs.end(); )
-  {
-    auto& group = *it;
-    if (group.total_amount < TX_MINIMUM_FEE)
-    {
-      precalculate_usable_zc_outs_if_needed();
-
-      uint64_t min_required_amount = TX_MINIMUM_FEE - group.total_amount;
-      auto jt = usable_zc_outs_tids.lower_bound(min_required_amount);
-      bool found = false;
-      while (jt != usable_zc_outs_tids.end())
-      {
-        WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(jt->first >= min_required_amount, "jt->first=" << jt->first << ", min_required_amount=" << min_required_amount);
-        if (used_zc_outs.count(jt->second) == 0)
-        {
-          group.tids.push_back((uint64_t)jt->second);
-          used_zc_outs.insert(jt->second);
-          group.additional_tid = true;
-          group.additional_tid_amount = jt->first;
-          found = true;
-          break;
-        }
-        ++jt;
-      }
-
-      if (!found)
-      {
-        // no usable outs for required amount, remove this group and go to the next
-        it = tids_grouped_by_txs.erase(it);
-        continue;
-      }
-    }
-
-    ++it;
-  }
-
-  return true;
+  groups.clear();
+  return false; // Native wallets cannot migrate a previous chain's outputs.
 }
 //----------------------------------------------------------------------------------------------------
 bool wallet2::sweep_bare_unspent_outputs(const currency::account_public_address& target_address, const std::vector<batch_of_bare_unspent_outs>& tids_grouped_by_txs,
   std::function<void(size_t batch_index, const currency::transaction& tx, uint64_t amount, uint64_t fee, bool sent_ok, const std::string& err)> on_tx_sent)
 {
-  if (m_watch_only)
-    return false;
-
-  size_t decoys_count = is_auditable() ? 0 : CURRENCY_DEFAULT_DECOY_SET_SIZE;
-
-  bool send_to_network = true;
-
-  size_t batch_index = 0;
-  for (const batch_of_bare_unspent_outs& group : tids_grouped_by_txs)
-  {
-    currency::finalized_tx ftx{};
-    currency::finalize_tx_param ftp{};
-    ftp.pevents_dispatcher = &m_debug_events_dispatcher;
-    ftp.tx_version = CURRENT_TRANSACTION_VERSION;
-
-    if (!prepare_tx_sources(decoys_count, /*use_all_decoys_if_found_less_than_required*/ true, ftp.sources, group.tids))
-    {
-      on_tx_sent(batch_index, transaction{}, 0, 0, false, "sources for tx couldn't be prepared");
-      LOG_PRINT_L0("prepare_tx_sources failed, batch_index = " << batch_index);
-      return false;
-    }
-    uint64_t fee = TX_DEFAULT_FEE;
-    std::vector<tx_destination_entry> destinations{ tx_destination_entry(group.total_amount + group.additional_tid_amount - fee, target_address) };
-    assets_selection_context needed_money_map{ std::make_pair(native_coin_asset_id, selection_for_amount{group.total_amount + group.additional_tid_amount, group.total_amount + group.additional_tid_amount, group.total_amount + group.additional_tid_amount}) };
-    try
-    {
-      prepare_tx_destinations(needed_money_map, get_current_split_strategy(), tx_dust_policy{}, CURRENCY_TX_MIN_ALLOWED_OUTS, destinations, 0 /* tx_flags */, ftp.prepared_destinations);
-    }
-    catch (...)
-    {
-      on_tx_sent(batch_index, transaction{}, 0, 0, false, "destinations for tx couldn't be prepared");
-      LOG_PRINT_L0("prepare_tx_destinations failed, batch_index = " << batch_index);
-      return false;
-    }
-
-    mark_transfers_as_spent(ftp.selected_transfers, std::string("sweep bare UTXO, tx: ") + epee::string_tools::pod_to_hex(get_transaction_hash(ftx.tx)));
-    try
-    {
-      finalize_transaction(ftp, ftx, send_to_network);
-      on_tx_sent(batch_index, ftx.tx, group.total_amount + group.additional_tid_amount, fee, true, std::string());
-    }
-    catch (std::exception& e)
-    {
-      clear_transfers_from_flag(ftp.selected_transfers, WALLET_TRANSFER_DETAIL_FLAG_SPENT, std::string("exception on sweep bare UTXO, tx: ") + epee::string_tools::pod_to_hex(get_transaction_hash(ftx.tx)));
-      on_tx_sent(batch_index, transaction{}, 0, 0, false, e.what());
-      return false;
-    }
-
-    ++batch_index;
-  }
-
-  return true;
+  // Retain the callable API for now, but do not attempt a legacy migration.
+  (void)target_address;
+  (void)tids_grouped_by_txs;
+  (void)on_tx_sent;
+  return false;
 }
 //----------------------------------------------------------------------------------------------------
 bool wallet2::sweep_bare_unspent_outputs(const currency::account_public_address& target_address, const std::vector<batch_of_bare_unspent_outs>& tids_grouped_by_txs,
@@ -4949,38 +4814,24 @@ void build_pools_from_outs_for_amount(const std::list<out_entry>& resp_outs, uin
   }
 }
 
-template<typename is_post_hf4_fn, typename block_filter_fn, typename entry_filter_fn>
 void build_pools_from_blocks(const std::vector<currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::outputs_in_block>& blocks,
-  uint64_t real_gindex, is_post_hf4_fn&& is_post_hf4, block_filter_fn&& block_allowed, entry_filter_fn&& entry_allowed,
-  std::vector<out_entry>& coinbase_candidates, std::vector<out_entry>& noncb_candidates)
+  uint64_t real_gindex, std::vector<out_entry>& coinbase_candidates, std::vector<out_entry>& noncb_candidates)
 {
   coinbase_candidates.clear();
   noncb_candidates.clear();
 
   for (const auto& blk : blocks)
-  {
-    if (blk.outs.empty())
-      continue;
-
-    bool blk_is_post_hf4 = is_post_hf4(blk.block_height);
-
-    if (!block_allowed(blk.block_height, blk_is_post_hf4))
-      continue;
-
     for (const auto& oe : blk.outs)
     {
-      if (!entry_allowed(oe))
+      if (oe.global_amount_index == real_gindex ||
+          (oe.flags & RANDOM_OUTPUTS_FOR_AMOUNTS_FLAGS_NOT_ALLOWED) ||
+          oe.concealing_point == currency::null_pkey)
         continue;
-
-      if (oe.global_amount_index == real_gindex)
-        continue;
-
       if (oe.flags & RANDOM_OUTPUTS_FOR_AMOUNTS_FLAGS_COINBASE)
         coinbase_candidates.push_back(oe);
       else
         noncb_candidates.push_back(oe);
     }
-  }
 }
 
 void wallet2::append_heights_with_distribution(std::vector<uint64_t>& heights, size_t oversample, uint64_t preincluded_height, uint64_t min_height, decoy_selection_generator::dist_kind kind) const
@@ -4993,34 +4844,11 @@ void wallet2::append_heights_with_distribution(std::vector<uint64_t>& heights, s
   heights.insert(heights.end(), tmp.begin(), tmp.end());
 }
 
-void wallet2::append_bare_decoy_candidates(COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request_batch& batch, size_t decoy_count, uint64_t real_gindex, const std::unordered_map<uint64_t, uint64_t>& bare_output_count_by_amount) const
-{
-  const size_t max_bare_pool_size = CURRENCY_TX_MAX_ALLOWED_INPUTS * (CURRENCY_HF4_MANDATORY_DECOY_SET_SIZE + 1) * 2;
-  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(decoy_count < max_bare_pool_size, "Requested bare ring exceeds the daemon output limit");
-  uint64_t upper_index = std::numeric_limits<uint64_t>::max();
-  const auto count_it = bare_output_count_by_amount.find(batch.input_amount);
-  if (count_it != bare_output_count_by_amount.end() && count_it->second != 0)
-    upper_index = count_it->second - 1;
-  
-  crypto::uniform_random_bit_generator random;
-  std::uniform_int_distribution<uint64_t> position(0, upper_index);
-  const size_t ring_size = decoy_count + 1;
-  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(batch.global_offsets.size() <= max_bare_pool_size - ring_size, "Requested bare pool exceeds the daemon output limit");
-  batch.ring_size = std::max(batch.ring_size, uint64_t(ring_size));
-
-  // include the real
-  batch.global_offsets.push_back(real_gindex);
-  // the daemon resolves collisions and a tiny bucket must not stall sampling
-  for (size_t j = 0; j < decoy_count; ++j)
-    batch.global_offsets.push_back(position(random));
-}
-
-void wallet2::plan_decoy_batches_for_sources( size_t fake_outputs_count_, const std::vector<uint64_t>& selected_indices, uint64_t hf4_height,
-  bool bare_candidates_enabled, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request& req4, std::vector<mix_input_plan>& plans)
+void wallet2::plan_decoy_batches_for_sources(const std::vector<uint64_t>& selected_indices,
+  COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request& req4, std::vector<mix_input_plan>& plans)
 {
   req4.height_upper_limit = m_last_pow_block_h;
   req4.look_up_strategy = LOOK_UP_STRATEGY_REGULAR_TX;
-
   plans.clear();
   plans.reserve(selected_indices.size());
 
@@ -5030,95 +4858,27 @@ void wallet2::plan_decoy_batches_for_sources( size_t fake_outputs_count_, const 
     auto it = m_transfers.find(tr_idx);
     WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(it != m_transfers.end(), "internal error: idx " << tr_idx << " not found in m_transfers");
     const transfer_details& td = it->second;
-
-    const size_t target_outputs = this->is_auditable()
-      ? 0
-      : (td.is_zc() ? m_core_runtime_config.hf4_minimum_mixins : fake_outputs_count_);
-
+    WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(td.is_zc(), "Native wallet cannot spend a legacy output");
+    const size_t target_outputs = this->is_auditable() ? 0 : m_core_runtime_config.hf4_minimum_mixins;
     const bool needs_decoys = target_outputs > 0;
     size_t batch_idx = SIZE_MAX;
-    const bool use_bare_candidates = needs_decoys && !td.is_zc() && bare_candidates_enabled;
-
     if (needs_decoys)
     {
       batch_idx = req4.batches.size();
       req4.batches.emplace_back();
-      auto& batch = req4.batches[batch_idx];
-      batch.input_amount = td.amount_for_global_output_index();
-
-      if (use_bare_candidates)
-      {
-        append_bare_decoy_candidates(batch, target_outputs, td.m_global_output_index, bare_outputs_snapshot::bare_output_count_by_amount);
-      }
-      else
-      {
-        const size_t overs = (target_outputs + 1);
-        const uint64_t preincluded_height = (td.is_zc() || td.m_ptx_wallet_info->m_block_height < hf4_height)
-          ? td.m_ptx_wallet_info->m_block_height
-          : hf4_height;
-        const uint64_t min_height = 0;
-
-        append_heights_with_distribution(batch.heights, overs, preincluded_height, min_height, decoy_selection_generator::dist_kind::regular);
-      }
+      auto& batch = req4.batches.back();
+      batch.input_amount = 0;
+      append_heights_with_distribution(batch.heights, target_outputs + 1,
+        td.m_ptx_wallet_info->m_block_height, 0, decoy_selection_generator::dist_kind::regular);
     }
-
-    const bool real_is_post = true;
-
-    plans.push_back(mix_input_plan
-    {
-      /*selection_pos*/            pos,
-      /*transfer_index*/           tr_idx,
-      /*td*/                       &td,
-      /*target_decoy_count*/       target_outputs,
-      /*needs_decoys*/             needs_decoys,
-      /*is_real_output_post_hf4*/  real_is_post,
-      /*batch_idx*/                batch_idx,
-      /*use_bare_candidates*/      use_bare_candidates
-    });
-  }
-  for (auto& batch : req4.batches)
-  {
-    if (batch.global_offsets.empty())
-      continue;
-    // shuffle for hiding the real position
-    std::shuffle(batch.global_offsets.begin(), batch.global_offsets.end(), crypto::uniform_random_bit_generator());
-    WLT_LOG_L1("[BARE DECOYS] amount=" << batch.input_amount << ", candidates=" << batch.global_offsets.size() << ", ring size=" << batch.ring_size);
+    plans.push_back(mix_input_plan{pos, tr_idx, &td, target_outputs, needs_decoys, batch_idx});
   }
 }
 //----------------------------------------------------------------------------------------------------
-void wallet2::distribute_decoys_and_build_sources(const currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request& req4,
+void wallet2::distribute_decoys_and_build_sources(
   const currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::response& resp4, const std::vector<mix_input_plan>& plans,
-  bool use_all_decoys_if_found_less_than_required, std::vector<currency::tx_source_entry>& sources) const
+  std::vector<currency::tx_source_entry>& sources) const
 {
-  struct indexed_output
-  {
-    const out_entry* output;
-    uint64_t block_height;
-  };
-  std::vector<std::unordered_map<uint64_t, indexed_output>> indexed_outputs(req4.batches.size());
-  const uint64_t hf4_height = 0;
-  for (size_t i = 0; i < req4.batches.size(); ++i)
-  {
-    const auto& requested = req4.batches[i];
-    if (requested.global_offsets.empty())
-      continue;
-    WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(i < resp4.blocks_batches.size(), "Daemon omitted a bare candidate batch");
-    const auto& response_batch = resp4.blocks_batches[i];
-    const auto& blocks = response_batch.blocks;
-    auto& outputs = indexed_outputs[i];
-    for (const auto& block : blocks)
-    {
-      WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(block.block_height <= hf4_height, "Daemon returned an invalid height for a bare output");
-      for (const auto& output : block.outs)
-      {
-        WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(!(output.flags & RANDOM_OUTPUTS_FOR_AMOUNTS_FLAGS_NOT_ALLOWED), "Daemon returned an unavailable bare candidate");
-        WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(outputs.emplace(output.global_amount_index, indexed_output{&output, block.block_height}).second, "Daemon returned a duplicate bare output");
-      }
-    }
-    WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(outputs.size() <= requested.global_offsets.size(), "Daemon returned too many bare candidates");
-    WLT_LOG_L1("[BARE DECOYS] amount=" << requested.input_amount << ", requested=" << requested.global_offsets.size() << ", returned=" << outputs.size());
-  }
-
   for (const mix_input_plan& plan : plans)
   {
     const transfer_details& td = *plan.td;
@@ -5137,35 +4897,10 @@ void wallet2::distribute_decoys_and_build_sources(const currency::COMMAND_RPC_GE
       WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(plan.batch_idx < resp4.blocks_batches.size(), "blocks_batches index OOB");
       const auto& blocks = resp4.blocks_batches[plan.batch_idx].blocks;
 
-      if (plan.use_bare_candidates)
-      {
-        const auto& outputs = indexed_outputs[plan.batch_idx];
-        const auto real_it = outputs.find(td.m_global_output_index);
-        WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(real_it != outputs.end(), "Daemon omitted the real bare output from the candidate pool");
-        WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(real_it->second.block_height == td.m_ptx_wallet_info->m_block_height, "Daemon returned a wrong height for the real bare output");
-        crypto::public_key own_key{};
-        WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(get_out_pub_key_from_tx_out_v(td.m_ptx_wallet_info->m_tx.vout[td.m_internal_output_index], own_key), "Cannot obtain the real bare output key");
-        WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(real_it->second.output->stealth_address == own_key, "Daemon returned a wrong key for the real bare output");
-        for (const auto& item : outputs)
-          if (item.first != td.m_global_output_index)
-            local_decoys.push_back(*item.second.output);
-
-        std::shuffle(local_decoys.begin(), local_decoys.end(), crypto::uniform_random_bit_generator());
-        if (local_decoys.size() > plan.target_decoy_count)
-          local_decoys.resize(plan.target_decoy_count);
-      }
-      else
-      {
-        std::vector<out_entry> coinbase_candidates, noncb_candidates;
-        build_pools_from_blocks(
-          blocks, td.m_global_output_index,
-          /* is_post_hf4 */   [&](uint64_t h)                               { return true; },
-          /* block_allowed */ [&](uint64_t /*blk_h*/, bool blk_is_post_hf4) { return (plan.is_real_output_post_hf4 == blk_is_post_hf4); },
-          /* entry_allowed */ [&](const out_entry& /*oe*/)                  { return true; },
-          coinbase_candidates, noncb_candidates);
-
-        pick_decoys_from_pools(coinbase_candidates, noncb_candidates, plan.target_decoy_count, td.m_global_output_index, decoy_selection_generator::dist_kind::regular, local_decoys);
-      }
+      std::vector<out_entry> coinbase_candidates, noncb_candidates;
+      build_pools_from_blocks(blocks, td.m_global_output_index, coinbase_candidates, noncb_candidates);
+      pick_decoys_from_pools(coinbase_candidates, noncb_candidates, plan.target_decoy_count,
+        td.m_global_output_index, decoy_selection_generator::dist_kind::regular, local_decoys);
     }
 
     std::sort(local_decoys.begin(), local_decoys.end(),
@@ -5187,7 +4922,7 @@ void wallet2::distribute_decoys_and_build_sources(const currency::COMMAND_RPC_GE
         break;
     }
 
-    if (!use_all_decoys_if_found_less_than_required && src.outputs.size() < plan.target_decoy_count)
+    if (src.outputs.size() < plan.target_decoy_count)
     {
       std::vector<COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount> scanty_outs;
       COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount ofa;
@@ -5210,17 +4945,6 @@ void wallet2::distribute_decoys_and_build_sources(const currency::COMMAND_RPC_GE
     real_oe.out_reference = td.m_global_output_index; // TODO: use ref_by_id when neccessary
 
     VARIANT_SWITCH_BEGIN(td.m_ptx_wallet_info->m_tx.vout[td.m_internal_output_index]);
-    VARIANT_CASE_CONST(tx_out_bare, o)
-    {
-      VARIANT_SWITCH_BEGIN(o.target);
-      VARIANT_CASE_CONST(txout_to_key, o)
-        real_oe.stealth_address = o.key;
-      VARIANT_CASE_OTHER()
-      {
-        WLT_THROW_IF_FALSE_WITH_CODE(false, "Internal error: unexpected type of target: " << o.target.type().name(), API_RETURN_CODE_INTERNAL_ERROR);
-      }
-      VARIANT_SWITCH_END();
-    }
     VARIANT_CASE_CONST(tx_out_zarcanum, o)
       real_oe.amount_commitment           = o.amount_commitment;
       real_oe.concealing_point            = o.concealing_point;
@@ -5289,12 +5013,8 @@ bool wallet2::prepare_pos_zc_input_and_ring(const transfer_details& td, const cu
     std::vector<out_entry> coinbase_candidates;
     std::vector<out_entry> noncb_candidates;
 
-    build_pools_from_blocks(decoys_resp.blocks_batches.at(0).blocks, td.m_global_output_index,
-      /* is_post_hf4 block = */ [&](uint64_t h) -> bool                             { return true; },
-      /* block_allowed = */ [&](uint64_t blk_height, bool blk_is_post_hf4) -> bool  { return blk_is_post_hf4; }, // PoS stacke only zcarcanum-era outputs
-      /* entry_allowed = */ [&](const out_entry& oe) -> bool                        { (void)oe; return true; },
-      coinbase_candidates, noncb_candidates
-    );
+    build_pools_from_blocks(decoys_resp.blocks_batches.at(0).blocks,
+      td.m_global_output_index, coinbase_candidates, noncb_candidates);
 
     pick_decoys_from_pools(coinbase_candidates, noncb_candidates, required_decoys_count, td.m_global_output_index, decoy_selection_generator::dist_kind::coinbase, decoy_storage);
 
@@ -7199,17 +6919,15 @@ bool wallet2::prepare_tx_sources(size_t fake_outputs_count, std::vector<currency
   return prepare_tx_sources(fake_outputs_count, false, sources, selected_indicies);
 }
 //----------------------------------------------------------------------------------------------------
-bool wallet2::prepare_tx_sources(size_t fake_outputs_count_, bool use_all_decoys_if_found_less_than_required, std::vector<currency::tx_source_entry>& sources, const std::vector<uint64_t>& selected_indices)
+bool wallet2::prepare_tx_sources(size_t /*fake_outputs_count*/, bool /*legacy_allow_insufficient_decoys*/, std::vector<currency::tx_source_entry>& sources, const std::vector<uint64_t>& selected_indices)
 {
   prefetch_global_indicies_if_needed(selected_indices);
-
-  const uint64_t hf4_height = 0;
 
   COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request  req4  = AUTO_VAL_INIT(req4);
   COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::response resp4 = AUTO_VAL_INIT(resp4);
 
   std::vector<mix_input_plan> plans;
-  plan_decoy_batches_for_sources(fake_outputs_count_, selected_indices, hf4_height, !use_all_decoys_if_found_less_than_required, req4, plans);
+  plan_decoy_batches_for_sources(selected_indices, req4, plans);
 
 
   // if atleast one input wanted decoys - we make a single request
@@ -7229,7 +6947,7 @@ bool wallet2::prepare_tx_sources(size_t fake_outputs_count_, bool use_all_decoys
     resp4.blocks_batches.clear();
   }
 
-  distribute_decoys_and_build_sources(req4, resp4, plans, use_all_decoys_if_found_less_than_required, sources);
+  distribute_decoys_and_build_sources(resp4, plans, sources);
   return true;
 }
 //----------------------------------------------------------------------------------------------------------------

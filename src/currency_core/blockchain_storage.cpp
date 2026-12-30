@@ -23,6 +23,7 @@
 
 #include "blockchain_storage.h"
 #include "native_reward_accounting.h"
+#include "native_proof_anchor.h"
 #include "currency_format_utils.h"
 #include "currency_boost_serialization.h"
 #include "currency_core/currency_config.h"
@@ -2507,6 +2508,33 @@ bool blockchain_storage::get_tx_rpc_details(const crypto::hash& h, tx_rpc_extend
   return true;
 }
 //------------------------------------------------------------------
+bool blockchain_storage::get_proof_anchor(const crypto::hash& tx_id, std::string& root, uint64_t& height,
+  crypto::hash& block_id, uint64_t& confirmations, crypto::hash& genesis_id) const
+{
+  CRITICAL_REGION_LOCAL(m_read_lock);
+  auto tx_ptr = m_db_transactions.get(tx_id);
+  if (!tx_ptr || tx_ptr->m_keeper_block_height >= m_db_blocks.size())
+    return false;
+
+  native_proof_anchor::root_type decoded{};
+  if (native_proof_anchor::read(tx_ptr->tx, decoded) != native_proof_anchor::status::present ||
+      !native_proof_anchor::validate(tx_ptr->tx))
+    return false;
+
+  // A single locked main-chain snapshot. Never report a mempool or alt-chain
+  // transaction as anchored; recheck after any reorganization.
+  height = tx_ptr->m_keeper_block_height;
+  const auto block_entry = m_db_blocks[height];
+  const auto& block = block_entry->bl;
+  if (std::find(block.tx_hashes.begin(), block.tx_hashes.end(), tx_id) == block.tx_hashes.end())
+    return false;
+  block_id = get_block_hash(block);
+  genesis_id = get_block_hash(m_db_blocks[0]->bl);
+  confirmations = m_db_blocks.size() - height;
+  root = proof_anchor_codec::to_hex(decoded);
+  return true;
+}
+//------------------------------------------------------------------
 bool blockchain_storage::search_by_id(const crypto::hash& id, std::list<std::string>& res) const
 {
   auto block_ptr = m_db_blocks_index.get(id);
@@ -3147,90 +3175,6 @@ bool blockchain_storage::get_random_outs_for_amounts3(const COMMAND_RPC_GET_RAND
   return true;
 }
 //------------------------------------------------------------------
-bool blockchain_storage::get_bare_outs_by_indices(const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request_batch& batch, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::blocks_batch& response_batch, uint64_t chain_size) const
-{
-  CHECK_AND_ASSERT_MES(batch.input_amount != 0 && batch.heights.empty() && batch.ring_size >= 2 && batch.global_offsets.size() >= batch.ring_size, false, "invalid bare output candidate request");
-  const uint64_t outputs_count = m_db_outputs.get_item_size(batch.input_amount);
-  auto& out_blocks = response_batch.blocks;
-  const size_t pool_target = batch.global_offsets.size();
-  std::unordered_set<uint64_t> checked_indices;
-  checked_indices.reserve(pool_target);
-  std::vector<std::pair<uint64_t, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry>> pool;
-  pool.reserve(pool_target);
-
-  auto load_output = [&](uint64_t global_index, uint64_t ring_size, uint64_t& block_height, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry& entry, bool& eligible) -> bool
-  {
-    auto output_ptr = m_db_outputs.get_subitem(batch.input_amount, global_index);
-    CHECK_AND_ASSERT_MES(output_ptr, false, "bare output index is missing");
-    auto tx_ptr = m_db_transactions.find(output_ptr->tx_id);
-    CHECK_AND_ASSERT_MES(tx_ptr, false, "bare output transaction is missing");
-    const uint64_t output_index = output_ptr->out_no;
-    CHECK_AND_ASSERT_MES(output_index < tx_ptr->tx.vout.size() && tx_ptr->m_global_output_indexes.size() == tx_ptr->tx.vout.size() && tx_ptr->m_spent_flags.size() == tx_ptr->tx.vout.size(), false, "inconsistent bare output metadata");
-    CHECK_AND_ASSERT_MES(tx_ptr->m_global_output_indexes[output_index] == global_index, false, "inconsistent bare output index");
-    block_height = tx_ptr->m_keeper_block_height;
-    CHECK_AND_ASSERT_MES(block_height < chain_size, false, "bare output block is out of range");
-    const auto& output = tx_ptr->tx.vout[output_index];
-    CHECK_AND_ASSERT_MES(output.type() == typeid(tx_out_bare), false, "bare output has an unexpected type");
-    const auto& bare_output = boost::get<tx_out_bare>(output);
-    CHECK_AND_ASSERT_MES(bare_output.amount == batch.input_amount && bare_output.target.type() == typeid(txout_to_key), false, "inconsistent bare output amount or target");
-    eligible = chain_size - block_height >= CURRENCY_MINED_MONEY_UNLOCK_WINDOW && build_random_out_entry_from_tx_entry(*tx_ptr, output_index, batch.input_amount, global_index, ring_size, false, /*height_upper_limit=*/0, entry);
-    return true;
-  };
-
-  auto try_index = [&](uint64_t global_index) -> bool
-  {
-    if (!checked_indices.insert(global_index).second)
-      return true;
-    uint64_t block_height = 0;
-    COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry entry{};
-    bool eligible = false;
-    if (!load_output(global_index, batch.ring_size, block_height, entry, eligible))
-      return false;
-    if (eligible)
-      pool.emplace_back(block_height, entry);
-    return true;
-  };
-
-  if (outputs_count != 0)
-  {
-    for (uint64_t global_index : batch.global_offsets)
-    {
-      if (checked_indices.size() == outputs_count)
-        break;
-      if (global_index >= outputs_count)
-        global_index %= outputs_count;
-      const size_t previous_pool_size = pool.size();
-      // collisions and ineligible outputs by walking forward from this candidate
-      while (pool.size() == previous_pool_size && checked_indices.size() < outputs_count)
-      {
-        if (!try_index(global_index))
-          return false;
-        global_index = global_index == outputs_count - 1 ? 0 : global_index + 1;
-      }
-    }
-  }
-
-  std::unordered_map<uint64_t, size_t> block_indices;
-  block_indices.reserve(pool.size());
-  out_blocks.reserve(pool.size());
-  for (const auto& output : pool)
-  {
-    const uint64_t block_height = output.first;
-    auto block_it = block_indices.find(block_height);
-    if (block_it == block_indices.end())
-    {
-      const size_t block_index = out_blocks.size();
-      out_blocks.emplace_back();
-      out_blocks.back().block_height = block_height;
-      block_it = block_indices.emplace(block_height, block_index).first;
-    }
-    out_blocks[block_it->second].outs.emplace_back(output.second);
-  }
-  LOG_PRINT_L1("[GET_RANDOM_OUTS4_BARE]: amount: " << batch.input_amount << ", indexed: " << outputs_count
-    << ", requested pool: " << pool_target << ", ring size: " << batch.ring_size << ", checked: " << checked_indices.size() << ", returned: " << pool.size());
-  return true;
-}
-//------------------------------------------------------------------
 bool blockchain_storage::get_random_outs_for_amounts4(const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request& req, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::response& res) const
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
@@ -3241,6 +3185,12 @@ bool blockchain_storage::get_random_outs_for_amounts4(const COMMAND_RPC_GET_RAND
   }
 
   TIME_MEASURE_START_MS(total_time_ms);
+
+  // No historical amount buckets exist in native v1. Reject legacy requests
+  // rather than silently using their fields as height-based candidates.
+  for (const auto& batch : req.batches)
+    if (batch.input_amount != 0 || !batch.global_offsets.empty() || batch.ring_size != 0)
+      return false;
 
   const uint64_t chain_size = get_current_blockchain_size();
   if (chain_size < CURRENCY_MINED_MONEY_UNLOCK_WINDOW)
@@ -3263,17 +3213,6 @@ bool blockchain_storage::get_random_outs_for_amounts4(const COMMAND_RPC_GET_RAND
     res.blocks_batches.emplace_back();
     auto& out_blocks = res.blocks_batches.back().blocks;
     out_blocks.reserve(req.batches[i].heights.size());
-
-    // bare variant of selection
-    const auto& batch = req.batches[i];
-    if (!batch.global_offsets.empty() || batch.ring_size != 0)
-    {
-      if (!get_bare_outs_by_indices(batch, res.blocks_batches.back(), chain_size))
-        return false;
-
-      total_blocks_found += out_blocks.size();
-      continue;
-    }
 
     auto search_pass = [&](const std::string& strategy)
     {
@@ -3886,92 +3825,6 @@ void blockchain_storage::print_blockchain_outs_stats() const
     ss << std::setw(15) << print_money_brief(it->first) << std::setw(10) << it->second.total << std::setw(10) << it->second.unspent << std::setw(10) << it->second.mixable << ENDL;
 
   LOG_PRINT_L0("OUTS: " << ENDL << ss.str());
-}
-//------------------------------------------------------------------
-bool blockchain_storage::export_bare_outputs(const std::string& file) const
-{
-  struct bucket_t
-  {
-    uint64_t indexed_count = 0;
-    uint64_t visited_count = 0;
-  };
-  std::map<uint64_t, bucket_t> buckets;
-  const uint64_t hf4_height = 0;
-  uint64_t snapshot_height = 0;
-  uint64_t snapshot_time = 0;
-  crypto::hash genesis_id{}, hf4_id{}, snapshot_id{};
-
-  try
-  {
-    {
-      CRITICAL_REGION_LOCAL(m_read_lock);
-      CHECK_AND_ASSERT_MES(m_db_blocks.size() != 0, false, "Cannot export bare outputs from an empty blockchain");
-      snapshot_height = m_db_blocks.size() - 1;
-      CHECK_AND_ASSERT_MES(snapshot_height > hf4_height, false, "Synchronize past HF4 before exporting bare outputs");
-      snapshot_time = m_core_runtime_config.get_core_time();
-      genesis_id = get_block_hash(m_db_blocks[0]->bl);
-      hf4_id = get_block_hash(m_db_blocks[hf4_height]->bl);
-      snapshot_id = get_block_hash(m_db_blocks[snapshot_height]->bl);
-      LOG_PRINT_L0("Exporting bare output counts at height " << snapshot_height);
-
-      bool valid = true;
-      uint64_t progress = 0;
-      const uint64_t entries_count = m_db_outputs.size();
-      m_db_outputs.enumerate_subitems([&](uint64_t i, uint64_t amount, uint64_t index, const global_output_entry& /*entry*/) -> bool
-      {
-        const uint64_t current_progress = 20 * i / entries_count;
-        if (current_progress != progress)
-        {
-          progress = current_progress;
-          LOG_PRINT_L0(progress * 5 << "%");
-        }
-        if (amount == 0)
-          return true;
-
-        valid = false; // any failed invariant aborts the export instead of producing incomplete data
-        auto& bucket = buckets[amount];
-        if (bucket.visited_count == 0)
-          bucket.indexed_count = m_db_outputs.get_item_size(amount);
-        CHECK_AND_ASSERT_MES(index < bucket.indexed_count, false, "Bare output index out of range: amount " << amount << ", index " << index);
-        ++bucket.visited_count;
-        valid = true;
-        return true;
-      });
-      CHECK_AND_ASSERT_MES(valid, false, "Bare output export aborted due to an invalid database entry");
-      CHECK_AND_ASSERT_MES(!buckets.empty(), false, "No bare output buckets found");
-      for (const auto& item : buckets)
-        CHECK_AND_ASSERT_MES(item.second.visited_count == item.second.indexed_count, false, "Incomplete bare output bucket for amount " << item.first);
-    }
-
-    boost::filesystem::ofstream stream;
-    stream.exceptions(std::ios::failbit | std::ios::badbit);
-    stream.open(file_io_utils::convert_utf8_to_wstring_if_needed(file), std::ios::binary | std::ios::out | std::ios::trunc);
-    stream << "// Generated by Zano " << PROJECT_VERSION_LONG << " (formation " << CURRENCY_FORMATION_VERSION << ").\n"
-      << "// Genesis: " << genesis_id << "\n"
-      << "// Final bare block: " << hf4_height << ", " << hf4_id << "\n"
-      << "// Snapshot block: " << snapshot_height << ", " << snapshot_id << ", scan start core time: " << snapshot_time << "\n"
-      << "// Amounts are atomic units. Counts include ALL indexed bare outputs, regardless of eligibility.\n"
-      << "// For each amount, valid global indices are [0, count); count is not the maximum index.\n"
-      << "#include <cstdint>\n#include <unordered_map>\n\n"
-      << "namespace currency { namespace bare_outputs_snapshot {\n"
-      << "extern const std::unordered_map<std::uint64_t, std::uint64_t> bare_output_count_by_amount = {\n";
-
-    uint64_t indexed_count = 0;
-    for (const auto& item : buckets)
-    {
-      indexed_count += item.second.indexed_count;
-      stream << "  {" << item.first << "ULL, " << item.second.indexed_count << "ULL},\n";
-    }
-    stream << "};\n}} // namespace currency::bare_outputs_snapshot\n";
-    stream.close();
-    LOG_PRINT_L0("Exported counts for " << buckets.size() << " bare amounts, " << indexed_count << " indexed outputs to " << file);
-    return true;
-  }
-  catch (const std::exception& e)
-  {
-    LOG_ERROR("Failed to export bare outputs to " << file << ": " << e.what());
-    return false;
-  }
 }
 //------------------------------------------------------------------
 void blockchain_storage::print_blockchain_outs(const std::string& file) const
@@ -9127,6 +8980,8 @@ bool blockchain_storage::collect_all_outs_in_block(uint64_t input_amount, const 
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
 
+  if (input_amount != 0)
+    return false;
   const uint64_t height = bei.height;
   const uint64_t mix_count = this->get_core_runtime_config().hf4_minimum_mixins;
 
@@ -9151,34 +9006,11 @@ bool blockchain_storage::collect_all_outs_in_block(uint64_t input_amount, const 
 
     for (size_t i = 0; i < tx.vout.size(); ++i)
     {
-      uint64_t amount = 0;
-
-      bool out_is_decoy_eligible = false;
-      VARIANT_SWITCH_BEGIN(tx.vout[i]);
-      VARIANT_CASE_CONST(tx_out_bare, o)
-      {
-        if (o.target.type() == typeid(txout_to_key))
-        {
-          amount = o.amount;
-          out_is_decoy_eligible = true;
-        }
-      }
-      VARIANT_CASE_CONST(tx_out_zarcanum, dummy_zc)
-      {
-        amount = 0;
-        out_is_decoy_eligible = true;
-      }
-      VARIANT_SWITCH_END();
-
-      // skip for multisig gateway and other, cuz they have no out in m_global_output_indexes
-      if (!out_is_decoy_eligible)
-        continue;
-
-      if (amount != input_amount)
+      if (tx.vout[i].type() != typeid(tx_out_zarcanum))
         continue;
 
       COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry oen{};
-      if (this->build_random_out_entry_from_tx_entry(tx_entry, i, amount, gidx[i], mix_count, /*use_only_forced_to_mix=*/false, /*height_upper_limit=*/0, oen))
+      if (this->build_random_out_entry_from_tx_entry(tx_entry, i, 0, gidx[i], mix_count, /*use_only_forced_to_mix=*/false, /*height_upper_limit=*/0, oen))
       {
         outs.emplace_back(oen);
       }

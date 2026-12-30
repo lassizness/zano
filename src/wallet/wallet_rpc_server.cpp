@@ -11,6 +11,7 @@ using namespace epee;
 #include "wallet_rpc_server.h"
 #include "common/command_line.h"
 #include "currency_core/currency_format_utils.h"
+#include "currency_core/native_proof_anchor.h"
 #include "currency_core/account.h"
 #include "misc_language.h"
 #include "crypto/hash.h"
@@ -668,6 +669,17 @@ namespace tools
     std::string legacy_tx_wide_payment_id;
 
     construct_tx_param ctp = w.get_wallet()->get_default_construct_tx_param_inital();
+    if (!req.proof_anchor_root.empty())
+    {
+      currency::extra_user_data data{};
+      if (req.fee == 0 || !currency::native_proof_anchor::make_userdata(req.proof_anchor_root, data))
+      {
+        er.code = WALLET_RPC_ERROR_CODE_WRONG_ARGUMENT;
+        er.message = "Proof anchor requires a nonzero 32-byte root in hex and a nonzero transaction fee";
+        return false;
+      }
+      ctp.extra.emplace_back(std::move(data));
+    }
     if (req.service_entries_permanent)
     {
       //put it to extra
@@ -1020,37 +1032,6 @@ namespace tools
       res.total_bare_outs += g.tids.size();
       res.expected_total_fee += TX_DEFAULT_FEE;
     }
-
-    return true;
-    WALLET_RPC_CATCH_TRY_ENTRY();
-  }
-  //------------------------------------------------------------------------------------------------------------------------------
-  bool wallet_rpc_server::on_sweep_bare_outs(const wallet_public::COMMAND_RPC_SWEEP_BARE_OUTS::request& req, wallet_public::COMMAND_RPC_SWEEP_BARE_OUTS::response& res, epee::json_rpc::error& er, connection_context& cntx)
-  {
-    WALLET_RPC_BEGIN_TRY_ENTRY();
-
-    if (w.get_wallet()->is_watch_only())
-    {
-      er.code = WALLET_RPC_ERROR_CODE_UNKNOWN_ERROR;
-      er.message = "operation cannot be performed in watch-only wallet";
-      return false;
-    }
-
-    std::vector<tools::wallet2::batch_of_bare_unspent_outs> groups;
-    if (!w.get_wallet()->get_bare_unspent_outputs_stats(groups))
-    {
-      er.code = WALLET_RPC_ERROR_CODE_UNKNOWN_ERROR;
-      er.message = "get_bare_unspent_outputs_stats failed";
-      return false;
-    }
-
-    res.amount_swept = 0;
-    res.bare_outs_swept = 0;
-    res.fee_spent = 0;
-
-    size_t txs_sent = 0;
-    w.get_wallet()->sweep_bare_unspent_outputs(w.get_wallet()->get_account().get_public_address(), groups, txs_sent, res.amount_swept, res.fee_spent, res.bare_outs_swept);
-    res.txs_sent = txs_sent;
 
     return true;
     WALLET_RPC_CATCH_TRY_ENTRY();

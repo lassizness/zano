@@ -12,6 +12,7 @@
 #include "include_base_utils.h"
 #include "crypto/crypto.h"
 #include "currency_core/currency_basic.h"
+#include "native_proof_anchor.h"
 
 
 namespace currency
@@ -225,7 +226,7 @@ namespace currency
       }
     }
 
-    return true;
+    return native_proof_anchor::validate(tx);
   }
 
 } // namespace currency

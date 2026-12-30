@@ -89,5 +89,42 @@ int main()
   source.real_output = 0;
   source.outputs.back().concealing_point = native_coin_asset_id;
   if (!source.is_zc()) return 15;
+  // Anchors are ordinary, fee-paying confidential transactions. Verify that
+  // the root is included in the serialized/hash-committed transaction prefix.
+  const std::string root_hex(64, 'a');
+  extra_user_data data{};
+  if (!native_proof_anchor::make_userdata(root_hex, data)) return 16;
+  transaction anchored = tx;
+  anchored.extra.emplace_back(data);
+  if (validate_native_transaction_types(anchored)) return 17; // missing fee
+  zarcanum_tx_data_v1 fee{};
+  fee.fee = 1;
+  anchored.extra.emplace_back(fee);
+  if (!validate_native_transaction_types(anchored)) return 18;
+  native_proof_anchor::root_type decoded_root{};
+  if (native_proof_anchor::read(anchored, decoded_root) != native_proof_anchor::status::present ||
+      proof_anchor_codec::to_hex(decoded_root) != root_hex) return 19;
+  auto anchored_blob = tx_to_blob(anchored);
+  if (!parse_and_validate_tx_from_blob(anchored_blob, decoded) ||
+      native_proof_anchor::read(decoded, decoded_root) != native_proof_anchor::status::present ||
+      proof_anchor_codec::to_hex(decoded_root) != root_hex) return 20;
+  transaction altered = anchored;
+  boost::get<extra_user_data>(altered.extra[1]).buff.back() ^= 1;
+  if (get_transaction_hash(altered) == get_transaction_hash(anchored)) return 21;
+  transaction malformed = anchored;
+  boost::get<extra_user_data>(malformed.extra[1]).buff.pop_back();
+  if (validate_native_transaction_types(malformed)) return 22;
+  transaction coinbase_anchor = modern_pos;
+  coinbase_anchor.extra.emplace_back(data);
+  coinbase_anchor.extra.emplace_back(fee);
+  if (validate_native_transaction_types(coinbase_anchor)) return 23;
+  transaction separate = anchored;
+  etc_tx_details_flags flags{};
+  flags.v = TX_FLAG_SIGNATURE_MODE_SEPARATE;
+  separate.extra.emplace_back(flags);
+  if (validate_native_transaction_types(separate)) return 24;
+  transaction double_anchor = anchored;
+  double_anchor.extra.emplace_back(data);
+  if (validate_native_transaction_types(double_anchor)) return 25;
   return 0;
 }
