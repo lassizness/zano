@@ -944,112 +944,14 @@ bool blockchain_storage::reset_and_set_genesis_block(const block& b)
 bool blockchain_storage::purge_transaction_keyimages_from_blockchain(const transaction& tx, bool strict_check)
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
-
-  struct purge_transaction_visitor: public boost::static_visitor<bool>
+  for (const txin_v& in : tx.vin)
   {
-    blockchain_storage& m_bcs;
-    key_images_container& m_spent_keys;
-    bool m_strict_check;
-    purge_transaction_visitor(blockchain_storage& bcs, key_images_container& spent_keys, bool strict_check):
-      m_bcs(bcs),
-      m_spent_keys(spent_keys), 
-      m_strict_check(strict_check)
-    {}
-    bool process_input(const crypto::key_image& k_image, const std::vector<txout_ref_v>& key_offsets, uint64_t amount) const
-    {
-      bool r = m_spent_keys.erase_validate(k_image);
-      CHECK_AND_ASSERT_MES(r || !m_strict_check, false, "purge_transaction_keyimages_from_blockchain: key image " << k_image << " was not found");
-
-      if(key_offsets.size() == 1)
-      {
-        //direct spend detected
-        if(!m_bcs.update_spent_tx_flags_for_input(amount, key_offsets[0], false))
-        {
-          //internal error
-          LOG_ERROR("update_spent_tx_flags_for_input failed");
-          return false;
-        }
-      }
-
-      return true;
-    }
-    bool operator()(const txin_to_key& inp) const
-    {
-      return process_input(inp.k_image, inp.key_offsets, inp.amount);
-    }
-    bool operator()(const txin_gen& inp) const
-    {
-      return true;
-    }
-    bool operator()(const txin_multisig& inp) const
-    {
-      if (!m_bcs.update_spent_tx_flags_for_input(inp.multisig_out_id, 0))
-      {
-        LOG_ERROR("update_spent_tx_flags_for_input failed for multisig id " << inp.multisig_out_id << " amount: " << inp.amount);
-        return false;
-      }
-      return true;
-    }
-    bool operator()(const txin_gateway& in_gw) const
-    {
-      return m_bcs.unprocess_gateway_input(in_gw);
-    }
-    bool operator()(const txin_zc_input& inp) const
-    {
-      return process_input(inp.k_image, inp.key_offsets, 0 /* amount */);
-    }
-  };
-
-  for(const txin_v& in : tx.vin)
-  {
-    bool r = boost::apply_visitor(purge_transaction_visitor(*this, m_db_spent_keys, strict_check), in);
-    CHECK_AND_ASSERT_MES(!strict_check || r, false, "failed to process purge_transaction_visitor");
-  }
-  return true;
-}
-//------------------------------------------------------------------
-void get_gateway_addresses_involved_in_tx(std::set<currency::gateway_address_id_type>& gw, const currency::transaction& tx)
-{
-  for(const auto& in : tx.vin)
-  {
-    if (in.type() == typeid(txin_gateway))
-    {
-      gw.insert(boost::get<txin_gateway>(in).gateway_addr);
-    }
-  }
-  for (const auto& out : tx.vout)
-  {
-    if(out.type() == typeid(tx_out_gateway))
-    {
-      gw.insert(boost::get<tx_out_gateway>(out).gateway_addr);
-    }
-  }
-}
-//------------------------------------------------------------------
-bool blockchain_storage::process_tx_gateway_history(const crypto::hash& tx_id, const transaction& tx_)
-{
-  //associate transaction id with every gateway address mentioned in this tx to maintain the history of transactions related to gateway addresses
-  std::set<currency::gateway_address_id_type> gw;
-  get_gateway_addresses_involved_in_tx(gw, tx_);
-  for(const auto& gw_addr : gw)
-  {
-    m_db_gateway_transactions.push_back_item(gw_addr, tx_id);
-  }
-  return true;
-}
-//------------------------------------------------------------------
-bool blockchain_storage::unprocess_tx_gateway_history(const crypto::hash& tx_id, const transaction& tx_)
-{
-  //remove association of transaction id with every gateway address mentioned in this tx
-  std::set<currency::gateway_address_id_type> gw;
-  get_gateway_addresses_involved_in_tx(gw, tx_);
-  for (const auto& gw_addr : gw)
-  {
-    auto ptr = m_db_gateway_transactions.get_subitem(gw_addr, m_db_gateway_transactions.get_item_size(gw_addr) - 1);
-    if (ptr && *ptr == tx_id)
-    {
-      m_db_gateway_transactions.pop_back_item(gw_addr);
-    }
+    if (in.type() == typeid(txin_gen))
+      continue;
+    const auto* zc = boost::get<txin_zc_input>(&in);
+    CHECK_AND_ASSERT_MES(zc, false, "Unexpected input type during rollback");
+    bool r = m_db_spent_keys.erase_validate(zc->k_image);
+    CHECK_AND_ASSERT_MES(r || !strict_check, false, "Key image " << zc->k_image << " was not found");
   }
   return true;
 }
@@ -1072,7 +974,6 @@ bool blockchain_storage::purge_transaction_from_blockchain(const crypto::hash& t
 
   bool r = unprocess_blockchain_tx_attachments(tx, get_current_blockchain_size(), 0/*TODO: add valid timestamp here in future if need*/);
 
-  unprocess_tx_gateway_history(tx_id, tx_);
   
   r = unprocess_blockchain_tx_extra(tx, tx_res_ptr->m_keeper_block_height, tx_id);
   CHECK_AND_ASSERT_MES(r, false, "failed to unprocess_blockchain_tx_extra for tx " << tx_id);
@@ -1628,8 +1529,8 @@ CHECK_AND_ASSERT_MES(b.miner_tx.vin[1].type() == typeid(txin_zc_input), false, "
     CHECK_AND_ASSERT_MES(rp_count == 1, false, "unexpected number of range proofs:" << rp_count);
     size_t bp_count = count_type_in_variant_container<zc_balance_proof>(b.miner_tx.proofs);
     CHECK_AND_ASSERT_MES(bp_count == 1, false, "unexpected number of balance proofs:" << bp_count);
-    size_t gw_outs = count_type_in_variant_container<tx_out_gateway>(b.miner_tx.vout);
-    CHECK_AND_ASSERT_MES(gw_outs == 0, false, "coinbase transaction has gateway outputs; gateway outputs are not allowed for coinbase transactions.");
+    for (const auto& out : b.miner_tx.vout)
+      CHECK_AND_ASSERT_MES(out.type() == typeid(tx_out_zarcanum), false, "Non-native coinbase output");
   }
 
   return true;
@@ -2940,18 +2841,9 @@ bool blockchain_storage::build_random_out_entry_from_tx_entry(const transaction_
   else if (mix_attr != CURRENCY_TO_KEY_OUT_RELAXED && mix_attr > mix_count)
     return false; //mix_attr set to specific minimum, and mix_count is less then desired count
 
-  VARIANT_SWITCH_BEGIN(out_v);
-  VARIANT_CASE_CONST(tx_out_bare, o)
-  {
-    CHECK_AND_ASSERT_MES(amount != 0, false, "unexpected amount == 0 for tx_out_bare");
-    CHECK_AND_ASSERT_MES(o.target.type() == typeid(txout_to_key), false, "unexpected out target type: " << o.target.type().name());
-    const txout_to_key& otk = boost::get<txout_to_key>(o.target);
-
-    oen = COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry{};
-    oen.global_amount_index = g_index;
-    oen.stealth_address = otk.key;
-  }
-  VARIANT_CASE_CONST(tx_out_zarcanum, toz)
+  const auto* native_out = boost::get<tx_out_zarcanum>(&out_v);
+  CHECK_AND_ASSERT_MES(native_out, false, "Non-native decoy output");
+  const auto& toz = *native_out;
   {
     CHECK_AND_ASSERT_MES(amount == 0, false, "unexpected amount != 0 for tx_out_zarcanum");
     oen = COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry{};
@@ -2969,7 +2861,7 @@ bool blockchain_storage::build_random_out_entry_from_tx_entry(const transaction_
       }
     }
   }
-  VARIANT_SWITCH_END();
+
 
   return true;
 }
@@ -3334,63 +3226,6 @@ boost::multiprecision::uint128_t blockchain_storage::total_coins() const
 bool blockchain_storage::is_pos_allowed() const
 {
   return get_top_block_height() >= m_core_runtime_config.pos_minimum_heigh;
-}
-//------------------------------------------------------------------
-bool blockchain_storage::update_spent_tx_flags_for_input(uint64_t amount, const txout_ref_v& o, bool spent)
-{
-  if (o.type() == typeid(ref_by_id))
-    return update_spent_tx_flags_for_input(boost::get<ref_by_id>(o).tx_id, boost::get<ref_by_id>(o).n, spent);
-  else if (o.type() == typeid(uint64_t))
-    return update_spent_tx_flags_for_input(amount, boost::get<uint64_t>(o), spent);
-
-  LOG_ERROR("Unknown txout_v type");
-  return false;
-}
-//------------------------------------------------------------------
-bool blockchain_storage::update_spent_tx_flags_for_input(uint64_t amount, uint64_t global_index, bool spent)
-{
-  if (amount == 0)
-    return true; // fallback for hidden amounts
-
-  CRITICAL_REGION_LOCAL(m_read_lock);
-  uint64_t outs_count = m_db_outputs.get_item_size(amount);
-  CHECK_AND_ASSERT_MES(outs_count, false, "Amount " << amount << " have not found during update_spent_tx_flags_for_input()");
-  CHECK_AND_ASSERT_MES(global_index < outs_count, false, "Global index" << global_index << " for amount " << amount << " bigger value than amount's vector size()=" << outs_count);
-  auto out_ptr = m_db_outputs.get_subitem(amount, global_index);
-  return update_spent_tx_flags_for_input(out_ptr->tx_id, out_ptr->out_no, spent);
-}
-//------------------------------------------------------------------
-bool blockchain_storage::update_spent_tx_flags_for_input(const crypto::hash& tx_id, size_t n, bool spent)
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-  auto tx_ptr = m_db_transactions.find(tx_id);
-  CHECK_AND_ASSERT_MES(tx_ptr, false, "Can't find transaction id: " << tx_id);
-  transaction_chain_entry tce_local = *tx_ptr;
-
-  CHECK_AND_ASSERT_MES(n < tce_local.m_spent_flags.size(), false, "Wrong input offset: " << n << " in transaction id: " << tx_id);
-
-  tce_local.m_spent_flags[n] = spent;
-  m_db_transactions.set(tx_id, tce_local);
-
-  return true;
-}
-//------------------------------------------------------------------
-bool blockchain_storage::update_spent_tx_flags_for_input(const crypto::hash& multisig_id, uint64_t spent_height)
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-  auto ms_ptr = m_db_multisig_outs.find(multisig_id);
-  CHECK_AND_ASSERT_MES(ms_ptr, false, "unable to find multisig_id " << multisig_id);
-
-  // update spent height at ms container
-  ms_output_entry msoe_local = *ms_ptr;
-  if (msoe_local.spent_height != 0 && spent_height != 0)
-  {
-    LOG_PRINT_YELLOW(LOCATION_SS << ": WARNING: ms out " << multisig_id << " was already marked as SPENT at height " << msoe_local.spent_height << ", new spent_height: " << spent_height , LOG_LEVEL_0);
-  }
-  msoe_local.spent_height = spent_height;
-  m_db_multisig_outs.set(multisig_id, msoe_local);
-
-  return update_spent_tx_flags_for_input(ms_ptr->tx_id, ms_ptr->out_no, spent_height != 0);
 }
 //------------------------------------------------------------------
 bool blockchain_storage::has_multisig_output(const crypto::hash& multisig_id) const
@@ -4143,38 +3978,15 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, block_verif
   return handle_block_to_main_chain(bl, id, bvc);
 }
 //------------------------------------------------------------------
-bool blockchain_storage::push_transaction_to_global_outs_index(const transaction& tx, const crypto::hash& tx_id, std::vector<uint64_t>& global_indexes, const crypto::hash& bl_id, const uint64_t bl_height)
+bool blockchain_storage::push_transaction_to_global_outs_index(const transaction& tx, const crypto::hash& tx_id, std::vector<uint64_t>& global_indexes)
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
-  size_t output_index = 0;
-  for(const auto& otv : tx.vout)
+  for (const auto& out : tx.vout)
+    CHECK_AND_ASSERT_MES(out.type() == typeid(tx_out_zarcanum), false, "Non-native output in global index");
+  for (size_t i = 0; i < tx.vout.size(); ++i)
   {
-    VARIANT_SWITCH_BEGIN(otv);
-    VARIANT_CASE_CONST(tx_out_bare, ot)
-      if (ot.target.type() == typeid(txout_to_key))
-      {
-        m_db_outputs.push_back_item(ot.amount, global_output_entry::construct(tx_id, output_index));
-        global_indexes.push_back(m_db_outputs.get_item_size(ot.amount) - 1);
-      }
-      else if (ot.target.type() == typeid(txout_multisig))
-      {
-        crypto::hash multisig_out_id = get_multisig_out_id(tx, output_index);
-        CHECK_AND_ASSERT_MES(multisig_out_id != null_hash, false, "internal error during handling get_multisig_out_id() with tx id " << tx_id);
-        CHECK_AND_ASSERT_MES(!m_db_multisig_outs.find(multisig_out_id), false, "Internal error: already have multisig_out_id " << multisig_out_id << "in multisig outs index");
-        m_db_multisig_outs.set(multisig_out_id, ms_output_entry::construct(tx_id, output_index));
-        global_indexes.push_back(0); // just stub to make other code easier
-      }
-    VARIANT_CASE_CONST(tx_out_zarcanum, toz)
-      // TODO: CZ, consider using separate table for hidden amounts
-      m_db_outputs.push_back_item(0, global_output_entry::construct(tx_id, output_index));
-      global_indexes.push_back(m_db_outputs.get_item_size(0) - 1);
-    VARIANT_CASE_CONST(tx_out_gateway, togw)      
-      bool r = process_gateway_ouput(tx_id, bl_id, bl_height, togw);
-      CHECK_AND_ASSERT_MES(r, false, "Failed to process gateway output");
-      global_indexes.push_back(0); // just stub to make other code easier
-    VARIANT_CASE_THROW_ON_OTHER();
-    VARIANT_SWITCH_END();
-    ++output_index;
+    m_db_outputs.push_back_item(0, global_output_entry::construct(tx_id, i));
+    global_indexes.push_back(m_db_outputs.get_item_size(0) - 1);
   }
   return true;
 }
@@ -4219,43 +4031,16 @@ bool blockchain_storage::get_outs(uint64_t amount, std::list<crypto::public_key>
 bool blockchain_storage::pop_transaction_from_global_index(const transaction& tx, const crypto::hash& tx_id)
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
-
-  auto do_pop_output = [&](size_t i, uint64_t amount) -> bool {
-    uint64_t sz = m_db_outputs.get_item_size(amount);
-    CHECK_AND_ASSERT_MES(sz, false, "transactions outs global index: empty index for amount: " << amount);
-    auto back_item = m_db_outputs.get_subitem(amount, sz - 1);
-    CHECK_AND_ASSERT_MES(back_item->tx_id == tx_id, false, "transactions outs global index consistency broken: tx id missmatch");
-    CHECK_AND_ASSERT_MES(back_item->out_no == i, false, "transactions outs global index consistency broken: in transaction index missmatch");
-    m_db_outputs.pop_back_item(amount);
-    return true;
-  };
-
-  size_t i = tx.vout.size() - 1;
-  BOOST_REVERSE_FOREACH(const auto& otv, tx.vout)
+  for (const auto& out : tx.vout)
+    CHECK_AND_ASSERT_MES(out.type() == typeid(tx_out_zarcanum), false, "Non-native output in global index");
+  for (size_t i = tx.vout.size(); i > 0; --i)
   {
-    VARIANT_SWITCH_BEGIN(otv);
-    VARIANT_CASE_CONST(tx_out_bare, ot)
-      if (ot.target.type() == typeid(txout_to_key))
-      {
-        if (!do_pop_output(i, ot.amount))
-          return false;
-      }
-      else if (ot.target.type() == typeid(txout_multisig))
-      {
-        crypto::hash multisig_out_id = get_multisig_out_id(tx, i);
-        CHECK_AND_ASSERT_MES(multisig_out_id != null_hash, false, "internal error during handling get_multisig_out_id() with tx id " << tx_id);
-        bool res = m_db_multisig_outs.erase_validate(multisig_out_id);
-        CHECK_AND_ASSERT_MES(res, false, "Internal error: multisig out not found, multisig_out_id " << multisig_out_id << "in multisig outs index");
-      }
-    VARIANT_CASE_CONST(tx_out_zarcanum, toz)
-      if (!do_pop_output(i, 0))
-        return false;
-    VARIANT_CASE_CONST(tx_out_gateway, togw)
-      bool r = unprocess_gateway_output(togw);
-      CHECK_AND_ASSERT_MES(r, false, "Failed to unprocess gateway output");
-    VARIANT_CASE_THROW_ON_OTHER();
-    VARIANT_SWITCH_END();
-    --i;
+    uint64_t sz = m_db_outputs.get_item_size(0);
+    CHECK_AND_ASSERT_MES(sz, false, "Empty native output index");
+    auto back_item = m_db_outputs.get_subitem(0, sz - 1);
+    CHECK_AND_ASSERT_MES(back_item && back_item->tx_id == tx_id && back_item->out_no == i - 1, false,
+      "Native output index consistency broken");
+    m_db_outputs.pop_back_item(0);
   }
   return true;
 }
@@ -5383,123 +5168,6 @@ bool blockchain_storage::change_gateway_balance(const crypto::hash& tx_id, const
 }
 
 //------------------------------------------------------------------
-bool blockchain_storage::process_gateway_input(const crypto::hash& tx_id, const crypto::hash& bl_id, const uint64_t bl_height, const txin_gateway& in_gw)
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-
-  crypto::public_key asset_id{};
-  CHECK_AND_ASSERT_MES(crypto::pub_key_mul8(in_gw.asset_id, asset_id), false, "invalid in_gw.asset_id, tx: " << tx_id);
-
-  bool r = change_gateway_balance(tx_id, in_gw.gateway_addr, asset_id, in_gw.amount, false /* false = decrease */);
-  return r;
-}
-//------------------------------------------------------------------
-bool blockchain_storage::unprocess_gateway_input(const txin_gateway& in_gw)
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-
-  crypto::public_key asset_id{};
-  CHECK_AND_ASSERT_MES(crypto::pub_key_mul8(in_gw.asset_id, asset_id), false, "invalid in_gw.asset_id, tx: " /* TODO << tx_id */);
-
-  bool r = change_gateway_balance(crypto::hash{}, in_gw.gateway_addr, asset_id, in_gw.amount, true /* true = increase */);
-  return r;
-}
-//------------------------------------------------------------------
-bool blockchain_storage::process_gateway_ouput(const crypto::hash& tx_id, const crypto::hash& bl_id, const uint64_t bl_height, const tx_out_gateway& out_gw)
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-
-  crypto::public_key asset_id{};
-  CHECK_AND_ASSERT_MES(crypto::pub_key_mul8(out_gw.asset_id, asset_id), false, "invalid out_gw.asset_id, tx: " << tx_id);
-
-  bool r = change_gateway_balance(tx_id, out_gw.gateway_addr, asset_id, out_gw.amount, true /* true = increase */);
-  return r;
-}
-//------------------------------------------------------------------
-bool blockchain_storage::unprocess_gateway_output(const tx_out_gateway& out_gw)
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-
-  crypto::public_key asset_id{};
-  CHECK_AND_ASSERT_MES(crypto::pub_key_mul8(out_gw.asset_id, asset_id), false, "invalid out_gw.asset_id, tx: " /* TODO << tx_id */);
-
-  bool r = change_gateway_balance(crypto::hash{}, out_gw.gateway_addr, asset_id, out_gw.amount, false /* false = decrease */);
-  return r;
-}
-
-//------------------------------------------------------------------
-namespace currency
-{
-  struct add_transaction_input_visitor : public boost::static_visitor<bool>
-  {
-    blockchain_storage& m_bcs;
-    blockchain_storage::key_images_container& m_db_spent_keys;
-    const crypto::hash& m_tx_id;
-    const crypto::hash& m_bl_id;
-    const uint64_t m_bl_height;
-    uint64_t &m_max_mixins_count;
-    add_transaction_input_visitor(blockchain_storage& bcs, blockchain_storage::key_images_container& m_db_spent_keys, const crypto::hash& tx_id, const crypto::hash& bl_id, const uint64_t bl_height, uint64_t& max_mixins_count) :
-      m_bcs(bcs),
-      m_db_spent_keys(m_db_spent_keys),
-      m_tx_id(tx_id),
-      m_bl_id(bl_id),
-      m_bl_height(bl_height), 
-      m_max_mixins_count(max_mixins_count)
-    {}
-
-    bool visit(uint64_t amount, const crypto::key_image& ki, const std::vector<txout_ref_v>& key_offsets) const
-    {
-      auto ki_ptr = m_db_spent_keys.get(ki);
-      if (ki_ptr)
-      {
-        //double spend detected
-        LOG_PRINT_RED_L0("tx with id: " << m_tx_id << " in block id: " << m_bl_id << " have input marked as spent with key image: " << ki << ", block declined");
-        return false;
-      }
-      m_db_spent_keys.set(ki, m_bl_height);
-
-      if (key_offsets.size() == 1)
-      {
-        //direct spend detected
-        if (!m_bcs.update_spent_tx_flags_for_input(amount, key_offsets[0], true))
-        {
-          //internal error
-          LOG_PRINT_RED_L0("Failed to  update_spent_tx_flags_for_input");
-          return false;
-        }
-      }
-      if (m_max_mixins_count < key_offsets.size())
-        m_max_mixins_count = key_offsets.size();
-      return true;
-    }
-
-    bool operator()(const txin_to_key& in) const
-    {
-      return visit(in.amount, in.k_image, in.key_offsets);
-    }
-    bool operator()(const txin_gateway& in_gw) const 
-    {
-      return m_bcs.process_gateway_input(m_tx_id, m_bl_id, m_bl_height, in_gw);//  
-    }
-    bool operator()(const txin_gen& in) const { return true; }
-    bool operator()(const txin_multisig& in) const
-    {
-      //mark out as spent
-      if (!m_bcs.update_spent_tx_flags_for_input(in.multisig_out_id, m_bl_height))
-      {
-        //internal error
-        LOG_PRINT_RED_L0("Failed to  update_spent_tx_flags_for_input");
-        return false;
-      }
-      return true;
-    }
-    bool operator()(const txin_zc_input& in) const
-    {
-      return visit(0, in.k_image, in.key_offsets);
-    }
-  };
-}
-
 bool blockchain_storage::gateway_get_address_history(const currency::gateway_address_id_type& addr_id, const COMMAND_RPC_GATEWAY_GET_ADDRESS_HISTORY::request& req, COMMAND_RPC_GATEWAY_GET_ADDRESS_HISTORY::response& res)
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
@@ -5564,13 +5232,25 @@ bool blockchain_storage::add_transaction_from_block(const transaction& tx, const
 
   CHECK_AND_ASSERT_MES(validate_native_transaction(tx, tx_id, bl_height), false, "tx " << tx_id << ": fixed protocol validation failed");
   
+  // Check all key images before modifying any metadata or the spent-key index.
+  // A rejected transaction must not erase a key image belonging to an earlier transaction.
+  std::unordered_set<crypto::key_image> new_key_images;
+  for (const txin_v& in : tx.vin)
+  {
+    if (in.type() == typeid(txin_gen))
+      continue;
+    const auto* zc = boost::get<txin_zc_input>(&in);
+    CHECK_AND_ASSERT_MES(zc && new_key_images.insert(zc->k_image).second && !m_db_spent_keys.get(zc->k_image),
+      false, "Unexpected input or spent/duplicate key image in tx " << tx_id);
+  }
+  TIME_MEASURE_START_PD(tx_check_exist);
+  CHECK_AND_ASSERT_MES(!m_db_transactions.get(tx_id), false, "Transaction already exists: " << tx_id);
+  TIME_MEASURE_FINISH_PD_COND(need_to_profile, tx_check_exist);
+
   TIME_MEASURE_START_PD(tx_process_extra);
   bool r = process_blockchain_tx_extra(tx, tx_id, bl_height);
   CHECK_AND_ASSERT_MES(r, false, "failed to process_blockchain_tx_extra");
   TIME_MEASURE_FINISH_PD_COND(need_to_profile, tx_process_extra);
-
-  r = process_tx_gateway_history(tx_id, tx);
-  CHECK_AND_ASSERT_MES(r, false, "failed to process_tx_gateway_history");
 
   TIME_MEASURE_START_PD(tx_process_attachment);
   process_blockchain_tx_attachments(tx, bl_height, bl_id, timestamp);
@@ -5578,40 +5258,20 @@ bool blockchain_storage::add_transaction_from_block(const transaction& tx, const
 
   uint64_t max_mixins_count = 0;
   TIME_MEASURE_START_PD(tx_process_inputs);
-  for(const txin_v& in : tx.vin)
+  for (const txin_v& in : tx.vin)
   {
-    if(!boost::apply_visitor(add_transaction_input_visitor(*this, m_db_spent_keys, tx_id, bl_id, bl_height, max_mixins_count), in))
-    {
-      LOG_ERROR("critical internal error: add_transaction_input_visitor failed. but key_images should be already checked");
-      purge_transaction_keyimages_from_blockchain(tx, false);
-      bool r = unprocess_blockchain_tx_extra(tx, bl_height, tx_id);
-      CHECK_AND_ASSERT_MES(r, false, "failed to unprocess_blockchain_tx_extra");
-      
-      unprocess_blockchain_tx_attachments(tx, bl_height, timestamp);
-
-      return false;
-    }
+    if (in.type() == typeid(txin_gen))
+      continue;
+    const auto* zc = boost::get<txin_zc_input>(&in);
+    m_db_spent_keys.set(zc->k_image, bl_height);
+    if (max_mixins_count < zc->key_offsets.size())
+      max_mixins_count = zc->key_offsets.size();
   }
   TIME_MEASURE_FINISH_PD_COND(need_to_profile, tx_process_inputs);
   if (need_to_profile && max_mixins_count > 0)
   {
     m_performance_data.tx_mixin_count.push(max_mixins_count);
   }
-
-  //check if there is already transaction with this hash
-  TIME_MEASURE_START_PD(tx_check_exist);
-  auto tx_entry_ptr = m_db_transactions.get(tx_id);
-  if (tx_entry_ptr)
-  {
-    LOG_ERROR("critical internal error: tx with id: " << tx_id << " in block id: " << bl_id << " already in blockchain");
-    purge_transaction_keyimages_from_blockchain(tx, true);
-    bool r = unprocess_blockchain_tx_extra(tx, bl_height, tx_id);
-    CHECK_AND_ASSERT_MES(r, false, "failed to unprocess_blockchain_tx_extra");
-
-    unprocess_blockchain_tx_attachments(tx, bl_height, timestamp);
-    return false;
-  }
-  TIME_MEASURE_FINISH_PD_COND(need_to_profile, tx_check_exist);
 
   // all check are ok, add tx to the database
 
@@ -5620,7 +5280,7 @@ bool blockchain_storage::add_transaction_from_block(const transaction& tx, const
   ch_e.m_keeper_block_height = bl_height;
   ch_e.m_spent_flags.resize(tx.vout.size(), false);
   ch_e.tx = tx;
-  r = push_transaction_to_global_outs_index(tx, tx_id, ch_e.m_global_output_indexes, bl_id, bl_height);
+  r = push_transaction_to_global_outs_index(tx, tx_id, ch_e.m_global_output_indexes);
   CHECK_AND_ASSERT_MES(r, false, "failed to return push_transaction_to_global_outs_index tx id " << tx_id);
   TIME_MEASURE_FINISH_PD_COND(need_to_profile, tx_push_global_index);
   
@@ -5929,34 +5589,13 @@ bool check_tx_explicit_asset_id_rules(const transaction& tx, bool all_tx_ins_hav
 //------------------------------------------------------------------
 bool blockchain_storage::have_tx_keyimges_as_spent(const transaction &tx) const
 {
-  // check all tx's inputs for being already spent
   for (const txin_v& in : tx.vin)
   {
-    crypto::key_image ki = AUTO_VAL_INIT(ki);
-    if (get_key_image_from_txin_v(in, ki))
-    {
-      if (have_tx_keyimg_as_spent(ki))
-      {
-        return true;
-      }        
-    }
-    else if (in.type() == typeid(txin_multisig))
-    {
-      if (is_multisig_output_spent(boost::get<const txin_multisig>(in).multisig_out_id))
-        return true;
-    }
-    else if (in.type() == typeid(txin_gen))
-    {
-      // skip txin_gen
-    }
-    else if (in.type() == typeid(txin_gateway))
-    {
-      // skip txin_gateway
-    }
-    else
-    {
-      LOG_ERROR("Unexpected input type: " << in.type().name());
-    }
+    if (in.type() == typeid(txin_gen))
+      continue;
+    const auto* zc = boost::get<txin_zc_input>(&in);
+    if (!zc || have_tx_keyimg_as_spent(zc->k_image))
+      return true;
   }
   return false;
 }
@@ -5989,49 +5628,15 @@ bool blockchain_storage::check_tx_inputs(const transaction& tx, const crypto::ha
   TIME_MEASURE_START_PD(tx_check_inputs_loop);
   for(const auto& txin : tx.vin)
   {
-    VARIANT_SWITCH_BEGIN(txin);
-    VARIANT_CASE_CONST(txin_to_key, in_to_key)
+    const auto* in_zc = boost::get<txin_zc_input>(&txin);
+    CHECK_AND_ASSERT_MES(in_zc, false, "Unexpected input type in tx " << tx_prefix_hash);
+    if (!local_check_key_image(in_zc->k_image))
+      return false;
+    if (!check_tx_input(tx, sig_index, *in_zc, tx_prefix_hash, ctic))
     {
-      CHECK_AND_ASSERT_MES(in_to_key.key_offsets.size(), false, "Empty in_to_key.key_offsets for input #" << sig_index << " tx: " << tx_prefix_hash);
-      if (!local_check_key_image(in_to_key.k_image))
-        return false;
-
-      uint64_t max_unlock_time = 0;
-      if (!check_tx_input(tx, sig_index, in_to_key, tx_prefix_hash, ctic.max_used_block_height, max_unlock_time))
-      {
-        LOG_ERROR("Failed to validate input #" << sig_index << " tx: " << tx_prefix_hash);
-        return false;
-      }
+      LOG_ERROR("Failed to validate zc input #" << sig_index << " in tx: " << tx_prefix_hash);
+      return false;
     }
-    VARIANT_CASE_CONST(txin_multisig, in_ms)
-    {
-      if (!check_tx_input(tx, sig_index, in_ms, tx_prefix_hash, ctic.max_used_block_height))
-      {
-        LOG_ERROR("Failed to validate multisig input #" << sig_index << " (ms out id: " << in_ms.multisig_out_id << ") in tx: " << tx_prefix_hash);
-        return false;
-      }
-    }
-    VARIANT_CASE_CONST(txin_zc_input, in_zc)
-    {
-      if (!local_check_key_image(in_zc.k_image))
-        return false;
-
-      if (!check_tx_input(tx, sig_index, in_zc, tx_prefix_hash, ctic))
-      {
-        LOG_ERROR("Failed to validate zc input #" << sig_index << " in tx: " << tx_prefix_hash);
-        return false;
-      }
-    }
-    VARIANT_CASE_CONST(txin_gateway, in_gw)
-    {
-      if (!check_tx_input(tx, sig_index, in_gw, tx_prefix_hash, ctic))
-      {
-        LOG_ERROR("Failed to validate gw input #" << sig_index << " in tx: " << tx_prefix_hash);
-        return false;
-      }
-    }
-    VARIANT_CASE_THROW_ON_OTHER();
-    VARIANT_SWITCH_END();
 
     sig_index++;
   }
@@ -6102,29 +5707,6 @@ void blockchain_storage::do_full_db_warm_up() const
 }
 //------------------------------------------------------------------
 //------------------------------------------------------------------
-bool blockchain_storage::check_tx_input(const transaction& tx, size_t in_index, const txin_to_key& txin, const crypto::hash& tx_prefix_hash, uint64_t& max_related_block_height, uint64_t& source_max_unlock_time_for_pos_coinbase) const
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-
-  //TIME_MEASURE_START_PD(tx_check_inputs_loop_ch_in_get_keys_loop);
-
-  std::vector<crypto::public_key> output_keys;
-  scan_for_keys_context scan_context = AUTO_VAL_INIT(scan_context);
-  if(!get_output_keys_for_input_with_checks(tx, txin, output_keys, max_related_block_height, source_max_unlock_time_for_pos_coinbase))
-  {
-    LOG_PRINT_L0("Failed to get output keys for input #" << in_index << " (amount = " << print_money_brief(txin.amount) << ", key_offset.size = " << txin.key_offsets.size() << "), tx: " << tx_prefix_hash);
-    return false;
-  }
-  //TIME_MEASURE_FINISH_PD(tx_check_inputs_loop_ch_in_get_keys_loop);
-
-  std::vector<const crypto::public_key *> output_keys_ptrs;
-  output_keys_ptrs.reserve(output_keys.size());
-  for (auto& ptr : output_keys)
-    output_keys_ptrs.push_back(&ptr);
-
-  return check_input_signature(tx, in_index, txin, tx_prefix_hash, output_keys_ptrs);
-}
-//----------------------------------------------------------------
 struct outputs_visitor
 {
   std::vector<crypto::public_key >&  m_results_collector;
@@ -6182,18 +5764,9 @@ struct outputs_visitor
       }
     }
 
-    VARIANT_SWITCH_BEGIN(out_v)
-      VARIANT_CASE_CONST(tx_out_bare, out)
-        VARIANT_SWITCH_BEGIN(out.target)
-          VARIANT_CASE_CONST(txout_to_key, out_tk)
-            m_results_collector.push_back(out_tk.key);
-          VARIANT_CASE_OTHER()
-            LOG_PRINT_L0("Output has wrong target type id: " << out.target.which());
-            return false;
-        VARIANT_SWITCH_END()
-      VARIANT_CASE_CONST(tx_out_zarcanum, out_zc)
-        m_scan_context.zc_outs.push_back(out_zc);
-    VARIANT_SWITCH_END()
+    const auto* out_zc = boost::get<tx_out_zarcanum>(&out_v);
+    CHECK_AND_ASSERT_MES(out_zc, false, "Unexpected referenced output type");
+    m_scan_context.zc_outs.push_back(*out_zc);
 
     return true;
   }
@@ -6218,230 +5791,6 @@ bool blockchain_storage::get_output_keys_for_input_with_checks(const transaction
   return get_output_keys_for_input_with_checks(tx, verifying_input, output_keys, max_related_block_height, source_max_unlock_time_for_pos_coinbase, scan_context_dummy);
 }
 
-//------------------------------------------------------------------
-// Note: this function can be used for checking to_key inputs against either main chain or alt chain, that's why it has output_keys_ptrs parameter
-// Doesn't check spent flags, the caller must check it.
-bool blockchain_storage::check_input_signature(const transaction& tx, size_t in_index, const txin_to_key& txin, const crypto::hash& tx_prefix_hash, const std::vector<const crypto::public_key*>& output_keys_ptrs) const
-{
-  if (txin.key_offsets.size() != output_keys_ptrs.size())
-  {
-    LOG_PRINT_L0("Output keys for tx with amount = " << txin.amount << " and count indexes " << txin.key_offsets.size() << " returned wrong keys count " << output_keys_ptrs.size());
-    return false;
-  }
-
-  return check_input_signature(tx, in_index, /*txin.key_offsets,*/ txin.amount, txin.k_image, txin.etc_details, tx_prefix_hash, output_keys_ptrs);
-}
-//------------------------------------------------------------------
-bool blockchain_storage::check_input_signature(const transaction& tx,
-  size_t in_index,
-  uint64_t in_amount,
-  const crypto::key_image& in_k_image,
-  const std::vector<txin_etc_details_v>& in_etc_details,
-  const crypto::hash& tx_prefix_hash,
-  const std::vector<const crypto::public_key*>& output_keys_ptrs) const
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-
-  TIME_MEASURE_START_PD(tx_check_inputs_loop_ch_in_val_sig);
-  
-  if(m_is_in_checkpoint_zone)
-    return true;
-
-  uint64_t actual_sig_index = in_index;
-  if (is_pos_coinbase(tx))
-  {
-    actual_sig_index = 0;
-  }
-
-
-
-  CHECK_AND_ASSERT_MES(tx.signatures.size() > actual_sig_index, false, "Failed to check s.size(){" << tx.signatures.size() << "} > actual_sig_index {" << actual_sig_index <<  "}" );
-  
-  CHECK_AND_ASSERT_MES(tx.signatures[actual_sig_index].type() == typeid(NLSAG_sig), false, "Unexpected type of sig in check_input_signature: " << tx.signatures[actual_sig_index].type().name());
-  const std::vector<crypto::signature>& sig = boost::get<NLSAG_sig>(tx.signatures[actual_sig_index]).s;
-
-  if (get_tx_flags(tx) & TX_FLAG_SIGNATURE_MODE_SEPARATE)
-  {
-    // check attachments, mentioned directly in this input
-    bool r = validate_attachment_info(in_etc_details, tx.attachment, in_index != tx.vin.size() - 1); // attachment info can be omitted for all inputs, except the last one
-    CHECK_AND_ASSERT_MES(r, false, "Failed to validate attachments in tx " << tx_prefix_hash << ": incorrect extra_attachment_info in etc_details in input #" << in_index);
-  }
-  else
-  {
-    // make sure normal tx does not have extra_attachment_info in etc_details
-    CHECK_AND_ASSERT_MES(!have_type_in_variant_container<extra_attachment_info>(in_etc_details), false, "Incorrect using of extra_attachment_info in etc_details in input #" << in_index << " for tx " << tx_prefix_hash);
-  }
-
-  // check signatures
-  size_t expected_signatures_count = output_keys_ptrs.size();
-  bool need_to_check_extra_sign = false;
-  if (get_tx_flags(tx)&TX_FLAG_SIGNATURE_MODE_SEPARATE && in_index == tx.vin.size() - 1)
-  {
-    expected_signatures_count++;
-    need_to_check_extra_sign = true;
-  }
-
-  CHECK_AND_ASSERT_MES(expected_signatures_count == sig.size(), false, "internal error: tx signatures count=" << sig.size() << " mismatch with outputs keys count for inputs=" << expected_signatures_count);
-  crypto::hash tx_hash_for_signature = prepare_prefix_hash_for_sign(tx, in_index, tx_prefix_hash);
-  CHECK_AND_ASSERT_MES(tx_hash_for_signature != null_hash, false, "failed to  prepare_prefix_hash_for_sign");
-
-  LOG_PRINT_L4("CHECK RING SIGNATURE: tx_prefix_hash " << tx_prefix_hash
-    << "tx_hash_for_signature" << tx_hash_for_signature
-    << "in_k_image" << in_k_image
-    << "key_ptr:" << *output_keys_ptrs[0]
-    << "signature:" << sig[0]);
-  bool r = crypto::validate_key_image(in_k_image);
-  CHECK_AND_ASSERT_MES(r, false, "key image for input #" << in_index << " is invalid: " << in_k_image);
-
-  r = crypto::check_ring_signature(tx_hash_for_signature, in_k_image, output_keys_ptrs, sig.data());
-  CHECK_AND_ASSERT_MES(r, false, "failed to check ring signature for input #" << in_index << ENDL << dump_ring_sig_data(tx_hash_for_signature, in_k_image, output_keys_ptrs, sig));
-  if (need_to_check_extra_sign)
-  {
-    //here we check extra signature to validate that transaction was finalized by authorized subject
-    r = crypto::check_signature(tx_prefix_hash, get_tx_pub_key_from_extra(tx), sig.back());
-    CHECK_AND_ASSERT_MES(r, false, "failed to check extra signature for last input with TX_FLAG_SIGNATURE_MODE_SEPARATE");
-  }
-
-  TIME_MEASURE_FINISH_PD(tx_check_inputs_loop_ch_in_val_sig);
-  return r;
-}
-//------------------------------------------------------------------
-// Note: this function doesn't check spent flags by design (to be able to use either for main chain and alt chains).
-// The caller MUST check spent flags.
-bool blockchain_storage::check_ms_input(const transaction& tx, size_t in_index, const txin_multisig& txin, const crypto::hash& tx_prefix_hash, const transaction& source_tx, size_t out_n) const
-{
-#define LOC_CHK(cond, msg) CHECK_AND_ASSERT_MES(cond, false, "ms input check failed: ms_id: " << txin.multisig_out_id << ", input #" << in_index << " in tx " << tx_prefix_hash << ", refers to ms output #" << out_n << " in source tx " << get_transaction_hash(source_tx) << ENDL << msg)
-  CRITICAL_REGION_LOCAL(m_read_lock);
-
-  uint64_t unlock_time = get_tx_unlock_time(source_tx, out_n);
-  LOC_CHK(is_tx_spendtime_unlocked(unlock_time), "Source transaction is LOCKED! unlock_time: " << unlock_time << ", now is " << m_core_runtime_config.get_core_time() << ", blockchain size is " << get_current_blockchain_size());
-
-  LOC_CHK(source_tx.vout.size() > out_n, "internal error: out_n==" << out_n << " is out-of-bounds of source_tx.vout, size=" << source_tx.vout.size());
-  LOC_CHK(source_tx.vout[out_n].type() == typeid(tx_out_bare), "internal error: out_n==" << out_n << " has unexpected type: " << source_tx.vout[out_n].type().name());
-
-  const tx_out_bare& source_tx_out = boost::get<tx_out_bare>(source_tx.vout[out_n]);
-  const txout_multisig& source_ms_out_target = boost::get<txout_multisig>(source_tx_out.target);
-
-  LOC_CHK(txin.sigs_count == source_ms_out_target.minimum_sigs,
-    "ms input's sigs_count (" << txin.sigs_count << ") does not match to ms output's minimum signatures expected (" << source_ms_out_target.minimum_sigs << ")"
-    << ", source_tx_out.amount=" << print_money(source_tx_out.amount)
-    << ", txin.amount = " << print_money(txin.amount));
-
-  LOC_CHK(source_tx_out.amount == txin.amount,
-    "amount missmatch"
-    << ", source_tx_out.amount=" << print_money(source_tx_out.amount)
-    << ", txin.amount = " << print_money(txin.amount));
-
-  if (m_is_in_checkpoint_zone)
-    return true;
-
-  if (get_tx_flags(tx) & TX_FLAG_SIGNATURE_MODE_SEPARATE)
-  {
-    // check attachments, mentioned directly in this input
-    bool r = validate_attachment_info(txin.etc_details, tx.attachment, in_index != tx.vin.size() - 1); // attachment info can be omitted for all inputs, except the last one
-    LOC_CHK(r, "Failed to validate attachments in tx " << tx_prefix_hash << ": incorrect extra_attachment_info in etc_details in input #" << in_index);
-  }
-  else
-  {
-    // make sure normal tx does not have extra_attachment_info in etc_details
-    LOC_CHK(!have_type_in_variant_container<extra_attachment_info>(txin.etc_details), "Incorrect using of extra_attachment_info in etc_details in input #" << in_index << " for tx " << tx_prefix_hash);
-  }
-  bool need_to_check_extra_sign = false;
-
-  LOC_CHK(tx.signatures.size() > in_index, "ms input index is out of signatures container bounds, signatures.size() = " << tx.signatures.size());
-
-  VARIANT_SWITCH_BEGIN(tx.signatures[in_index]);
-  VARIANT_CASE_CONST(NLSAG_sig, sig)
-  {    
-    const std::vector<crypto::signature>& input_signatures = sig.s;
-
-    size_t expected_signatures_count = txin.sigs_count;
-    if (get_tx_flags(tx)&TX_FLAG_SIGNATURE_MODE_SEPARATE && in_index == tx.vin.size() - 1) // last input in TX_FLAG_SIGNATURE_MODE_SEPARATE must contain one more signature to ensure that tx was completed by an authorized subject
-    {
-      expected_signatures_count++;
-      need_to_check_extra_sign = true;
-    }
-
-    LOC_CHK(expected_signatures_count == input_signatures.size(), "Invalid input's signatures count: " << input_signatures.size() << ", expected: " << expected_signatures_count);
-
-    crypto::hash tx_hash_for_signature = prepare_prefix_hash_for_sign(tx, in_index, tx_prefix_hash);
-    LOC_CHK(tx_hash_for_signature != null_hash, "prepare_prefix_hash_for_sign failed");
-
-    LOC_CHK(txin.sigs_count <= source_ms_out_target.keys.size(), "source tx invariant failed: ms output's minimum sigs == ms input's sigs_count (" << txin.sigs_count << ") is GREATHER than keys.size() = " << source_ms_out_target.keys.size()); // NOTE: sig_count == minimum_sigs as checked above
-    size_t out_key_index = 0; // index in source_ms_out_target.keys
-    for (size_t i = 0; i != txin.sigs_count; /* nothing */)
-    {
-      // if we run out of keys for this signature, then it's invalid signature
-      LOC_CHK(out_key_index < source_ms_out_target.keys.size(), "invalid signature #" << i << ": " << input_signatures[i]);
-
-      // check signature #i against ms output key #out_key_index
-      if (crypto::check_signature(tx_hash_for_signature, source_ms_out_target.keys[out_key_index], input_signatures[i]))
-      {
-        // match: go for the next signature and the next key
-        i++;
-        out_key_index++;
-      }
-      else
-      {
-        // missmatch: go for the next key for this signature
-        out_key_index++;
-      }
-    }
-
-    if (need_to_check_extra_sign)
-    {
-      //here we check extra signature to validate that transaction was finilized by authorized subject
-      bool r = crypto::check_signature(tx_prefix_hash, get_tx_pub_key_from_extra(tx), input_signatures.back());
-      LOC_CHK(r, "failed to check extra signature for last out with TX_FLAG_SIGNATURE_MODE_SEPARATE");
-    }
-  }
-  VARIANT_CASE_OTHER()
-    LOG_ERROR("Unexpected signature type: " << VARIANT_OBJ_TYPENAME);
-    return false;
-  VARIANT_SWITCH_END();
-
-
- 
-
-  return true;
-#undef LOC_CHK
-}
-std::shared_ptr<const gateway_address_data> blockchain_storage::get_gateway_address_info(const gateway_address_id_type& address_id) const
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-  return m_db_gateway_addresses.find(address_id);
-}
-//------------------------------------------------------------------
-bool blockchain_storage::check_tx_input(const transaction& tx, size_t in_index, const txin_multisig& txin, const crypto::hash& tx_prefix_hash, uint64_t& max_related_block_height) const
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-
-  auto multisig_ptr = m_db_multisig_outs.find(txin.multisig_out_id);
-  CHECK_AND_ASSERT_MES(multisig_ptr, false, "Unable to find txin.multisig_out_id=" << txin.multisig_out_id << " for ms input #" << in_index << " in tx " << tx_prefix_hash);
-
-  const crypto::hash& source_tx_id = multisig_ptr->tx_id; // source tx hash
-  size_t n = multisig_ptr->out_no; // index of multisig output in source tx
-
-#define LOC_CHK(cond, msg) CHECK_AND_ASSERT_MES(cond, false, "ms input check failed: ms_id: " << txin.multisig_out_id << ", input #" << in_index << " in tx " << tx_prefix_hash << ", refers to ms output #" << n << " in source tx " << source_tx_id << ENDL << msg)
-
-  LOC_CHK(multisig_ptr->spent_height == 0, "ms output is already spent on height " << multisig_ptr->spent_height);
-
-  auto source_tx_ptr = m_db_transactions.find(source_tx_id);
-  LOC_CHK(source_tx_ptr, "Can't find source transaction");
-  LOC_CHK(source_tx_ptr->tx.vout.size() > n, "ms output index is incorrect, source tx's vout size is " << source_tx_ptr->tx.vout.size());
-  LOC_CHK(source_tx_ptr->tx.vout[n].type() == typeid(tx_out_bare), "internal error: out_n==" << n << " has unexpected type: " << source_tx_ptr->tx.vout[n].type().name());
-  LOC_CHK(boost::get<tx_out_bare>(source_tx_ptr->tx.vout[n]).target.type() == typeid(txout_multisig), "ms output has wrong type, txout_multisig expected");
-  LOC_CHK(source_tx_ptr->m_spent_flags.size() > n, "Internal error, m_spent_flags size (" << source_tx_ptr->m_spent_flags.size() << ") less then expected, n: " << n);
-  LOC_CHK(source_tx_ptr->m_spent_flags[n] == false, "Internal error, ms output is already spent"); // should never happen as multisig_ptr->spent_height is checked above
-
-  if (!check_ms_input(tx, in_index, txin, tx_prefix_hash, source_tx_ptr->tx, n))
-    return false;
-
-  max_related_block_height = source_tx_ptr->m_keeper_block_height;
-
-  return true;
-#undef LOC_CHK
-} 
 //------------------------------------------------------------------
 bool blockchain_storage::check_tx_input(const transaction& tx, size_t in_index, const txin_zc_input& zc_in, const crypto::hash& tx_prefix_hash, check_tx_inputs_context& ctic) const
 {
@@ -6491,67 +5840,6 @@ bool blockchain_storage::check_tx_input(const transaction& tx, size_t in_index, 
   bool r = crypto::verify_CLSAG_GGX(tx_hash_for_signature, ring, sig.pseudo_out_amount_commitment, sig.pseudo_out_blinded_asset_id, zc_in.k_image, sig.clsags_ggx);
   CHECK_AND_ASSERT_MES(r, false, "verify_CLSAG_GGX failed");
   CATCH_ENTRY("check_tx_input(ZC) -> verify_CLSAG_GGX", false);
-
-  return true;
-}
-
-//------------------------------------------------------------------
-bool blockchain_storage::check_tx_input(const transaction& tx, size_t in_index, const txin_gateway& gw_in, const crypto::hash& tx_prefix_hash, check_tx_inputs_context& ctic) const
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-
-  if (m_is_in_checkpoint_zone) // TODO @#@# reconsider placement of this check
-    return true;
-
-
-  // calculate corresponding tx prefix hash
-  crypto::hash tx_hash_for_signature = prepare_prefix_hash_for_sign(tx, in_index, tx_prefix_hash);
-  CHECK_AND_ASSERT_MES(tx_hash_for_signature != null_hash, false, "prepare_prefix_hash_for_sign failed");
-
-  CHECK_AND_ASSERT_MES(in_index < tx.signatures.size(), false, "tx.signatures.size (" << tx.signatures.size() << ") is less than or equal to in_index (" << in_index << ")");
-  CHECK_AND_ASSERT_MES(tx.signatures[in_index].type() == typeid(gateway_sig), false, "Gateway input validation failed: tx.signatures[in_index].type() != typeid(gateway_sig)");
-
-  const gateway_sig& sig = boost::get<gateway_sig>(tx.signatures[in_index]);
-
-  auto gw_entry_ptr = m_db_gateway_addresses.find(gw_in.gateway_addr);
-
-  CHECK_AND_ASSERT_MES(gw_entry_ptr, false, "Gateway input validation failed: gateway address " << gw_in.gateway_addr << " not found in db"); 
-
-  CHECK_AND_ASSERT_MES(gw_entry_ptr->info_history.size(), false, "Gateway input validation failed: gateway address " << gw_in.gateway_addr << " has no info history");
-
-  const gateway_owner_key_v& gw_owner_key = gw_entry_ptr->info_history.back().owner_key;
-  const crypto::hash hash_to_verify_gw_input = crypto::hash_helper_t::h(CRYPTO_HDS_GW_INPUT_SIGNATURE, tx_hash_for_signature);
-  VARIANT_SWITCH_BEGIN(gw_owner_key);
-    VARIANT_CASE_CONST(crypto::public_key, pkey)
-    {
-      CHECK_AND_ASSERT_MES(sig.s.type() == typeid(crypto::generic_schnorr_sig_s), false, "Unexpected signature type ("<< sig.s.type().name() <<
-        ") for gw_in.gateway_addr " << gw_in.gateway_addr << ", expected: generic_schnorr_sig_s, tx: " << tx_prefix_hash);
-      const crypto::generic_schnorr_sig_s& signature = boost::get<crypto::generic_schnorr_sig_s>(sig.s);
-      bool r = crypto::verify_schnorr_sig(hash_to_verify_gw_input, pkey, signature);
-      CHECK_AND_ASSERT_MES(r, false, "verify_schnorr_sig failed");
-    }
-    VARIANT_CASE_CONST(crypto::eth_public_key, pkey)
-    {
-      CHECK_AND_ASSERT_MES(sig.s.type() == typeid(crypto::eth_signature), false, "Unexpected signature type (" << sig.s.type().name() <<
-        ") for gw_in.gateway_addr " << gw_in.gateway_addr << ", eth_signature, tx: " << tx_prefix_hash);
-      const crypto::eth_signature& signature = boost::get<crypto::eth_signature>(sig.s);
-      bool r = crypto::verify_eth_signature(hash_to_verify_gw_input, pkey, signature);
-      CHECK_AND_ASSERT_MES(r, false, "verify_eth_signature failed");
-    }
-    VARIANT_CASE_CONST(crypto::eddsa_public_key, pkey)
-    {
-      CHECK_AND_ASSERT_MES(sig.s.type() == typeid(crypto::eddsa_signature), false, "Unexpected signature type (" << sig.s.type().name() <<
-        ") for gw_in.gateway_addr " << gw_in.gateway_addr << ", expected: eddsa_signature, tx: " << tx_prefix_hash);
-      const crypto::eddsa_signature& signature = boost::get<crypto::eddsa_signature>(sig.s);
-      bool r = crypto::verify_eddsa_signature(hash_to_verify_gw_input, pkey, signature);
-      CHECK_AND_ASSERT_MES(r, false, "verify_eddsa_signature failed");
-    }
-    VARIANT_CASE_THROW_ON_OTHER();
-  VARIANT_SWITCH_END();
-
-
-  if (ctic.all_tx_ins_have_explicit_native_asset_ids && gw_in.asset_id != native_coin_asset_id_1div8)
-    ctic.all_tx_ins_have_explicit_native_asset_ids = false;
 
   return true;
 }
@@ -7005,7 +6293,7 @@ bool blockchain_storage::validate_pos_block(const block& b,
 
   CHECK_AND_ASSERT_MES(b.miner_tx.vin.size() == 2, false, "incorrect: miner_tx.vin.size() = " << b.miner_tx.vin.size());
   CHECK_AND_ASSERT_MES(b.miner_tx.vin[0].type() == typeid(txin_gen), false, "incorrect input 0 type: " << b.miner_tx.vin[0].type().name());
-  CHECK_AND_ASSERT_MES(b.miner_tx.vin[1].type() == typeid(txin_to_key) || b.miner_tx.vin[1].type() == typeid(txin_zc_input), false, "incorrect input 1 type: " << b.miner_tx.vin[1].type().name());
+  CHECK_AND_ASSERT_MES(b.miner_tx.vin[1].type() == typeid(txin_zc_input), false, "incorrect input 1 type: " << b.miner_tx.vin[1].type().name());
   const crypto::key_image& stake_key_image = get_key_image_from_txin_v(b.miner_tx.vin[1]);
   //check keyimage if it's main chain candidate
   TIME_MEASURE_START_PD(pos_validate_ki_search);
@@ -8273,7 +7561,6 @@ void blockchain_storage::calculate_local_gindex_lookup_table_for_height(uint64_t
 //------------------------------------------------------------------
 bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
   std::unordered_set<crypto::key_image>& collected_keyimages,
-  const txs_by_id_and_height_altchain& alt_chain_tx_ids,
   const crypto::hash& bl_id,
   const crypto::hash& input_tx_hash,
   size_t input_index,
@@ -8319,9 +7606,11 @@ bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
 
 
   const txin_v& input_v = input_tx.vin[input_index];
-  const crypto::key_image& input_key_image = get_key_image_from_txin_v(input_v);
-  const std::vector<txout_ref_v>& input_key_offsets = get_key_offsets_from_txin_v(input_v);
-  const uint64_t input_amount = get_amount_from_variant(input_v);
+  const auto* zc = boost::get<txin_zc_input>(&input_v);
+  CHECK_AND_ASSERT_MES(zc, false, "Unexpected alt-chain input type");
+  const crypto::key_image& input_key_image = zc->k_image;
+  const std::vector<txout_ref_v>& input_key_offsets = zc->key_offsets;
+  constexpr uint64_t input_amount = 0;
 
   // check case b1: key_image spent status in main chain, should be either non-spent or has spent height >= split_height
   auto p = m_db_spent_keys.get(input_key_image);
@@ -8374,31 +7663,16 @@ bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
 
   // eventually we should found all required public keys for all outputs this input refers to, because it's required for ring signature check
   std::vector<std::shared_ptr<const transaction_chain_entry>> output_tx_entries;// to keep ownership for pointers and references till the end
-  std::vector<const crypto::public_key*> pub_key_pointers;                      // old bare outputs (pointers)
   vector<crypto::CLSAG_GGX_input_ref_t> zc_input_ring;                          // ZC outputs
   vector<crypto::CLSAG_GGXXG_input_ref_t> zarcanum_input_ring;                  // Zarcanum outputs
 
   auto add_output_to_the_ring = [&](const tx_out_v& out_v, size_t index, uint64_t top_minus_source_height) -> bool {
-    VARIANT_SWITCH_BEGIN(out_v)
-      VARIANT_CASE_CONST(tx_out_bare, bo)
-      {
-        VARIANT_SWITCH_BEGIN(bo.target)
-          VARIANT_CASE_CONST(txout_to_key, ttk)
-            pub_key_pointers.push_back(&ttk.key);
-          VARIANT_CASE_OTHER()
-            return false;
-        VARIANT_SWITCH_END()
-      }
-      VARIANT_CASE_CONST(tx_out_zarcanum, zo)
-      {
-        if (pos_miner_tx)
-          zarcanum_input_ring.emplace_back(zo.stealth_address, zo.amount_commitment, zo.blinded_asset_id, zo.concealing_point);
-        else
-          zc_input_ring.emplace_back(zo.stealth_address, zo.amount_commitment, zo.blinded_asset_id);
-      }
-      VARIANT_CASE_OTHER()
-        return false;
-    VARIANT_SWITCH_END()
+    const auto* zo = boost::get<tx_out_zarcanum>(&out_v);
+    CHECK_AND_ASSERT_MES(zo, false, "Unexpected alt-chain referenced output");
+    if (pos_miner_tx)
+      zarcanum_input_ring.emplace_back(zo->stealth_address, zo->amount_commitment, zo->blinded_asset_id, zo->concealing_point);
+    else
+      zc_input_ring.emplace_back(zo->stealth_address, zo->amount_commitment, zo->blinded_asset_id);
     return true;
   };
 
@@ -8463,30 +7737,10 @@ bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
       tx_id = p->tx_id;
       out_n = p->out_no;
     }
-    else if (off.type() == typeid(ref_by_id))
+    else
     {
-      auto &rbi = boost::get<ref_by_id>(off);
-      tx_id = rbi.tx_id;
-      out_n = rbi.n;
-      //look up in alt-chain transactions fist
-      auto it = alt_chain_tx_ids.find(tx_id);
-      if (it != alt_chain_tx_ids.end())
-      {
-        uint64_t height_of_source_block = it->second.second;
-        CHECK_AND_ASSERT_MES(height_of_current_alt_block > height_of_source_block, false, "Intenral error: height_of_current_alt_block > height_of_source_block failed");
-        uint64_t top_minus_source_height = height_of_current_alt_block - height_of_source_block;
-
-        //source tx found in altchain
-        CHECK_AND_ASSERT_MES(it->second.first.vout.size() > out_n, false, "Internal error: out_n(" << out_n << ") >= it->second.vout.size()(" << it->second.first.vout.size() << ")");
-        const tx_out_v& out_in_alt = it->second.first.vout[out_n];
-
-        r = is_output_allowed_for_input(out_in_alt, input_v, top_minus_source_height);
-        CHECK_AND_ASSERT_MES(r, false, "Input and output incompatible type");
-
-        r = add_output_to_the_ring(out_in_alt, pk_n, top_minus_source_height);
-        CHECK_AND_ASSERT_MES(r, false, "offset #" << pk_n << ": add_output_to_the_ring failed");
-        continue; // found in altchain, continue with the new output
-      }
+      LOG_ERROR("Non-numeric output reference in native alt-chain input");
+      return false;
     }
 
     // lookup the output in the main chain
@@ -8534,9 +7788,6 @@ bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
 
   // do input checks (attachment_info, ring signature and extra signature, etc.)
   VARIANT_SWITCH_BEGIN(input_v);
-  VARIANT_CASE_CONST(txin_to_key, input_to_key)
-    r = check_input_signature(input_tx, input_index, input_to_key, input_tx_hash, pub_key_pointers);
-    CHECK_AND_ASSERT_MES(r, false, "to_key input validation failed");
   VARIANT_CASE_CONST(txin_zc_input, input_zc);
     if (pos_miner_tx)
     {
@@ -8596,168 +7847,15 @@ bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
 //------------------------------------------------------------------
 bool blockchain_storage::is_output_allowed_for_input(const tx_out_v& out_v, const txin_v& in_v, uint64_t top_minus_source_height) const
 {
-  if (out_v.type() == typeid(tx_out_bare))
-  {
-    return is_output_allowed_for_input(boost::get<tx_out_bare>(out_v).target, in_v, top_minus_source_height);
-  }
-  else if (out_v.type() == typeid(tx_out_zarcanum))
-  {
-    return is_output_allowed_for_input(boost::get<tx_out_zarcanum>(out_v), in_v);
-  }
-  else
-  {
-    LOG_ERROR("[is_output_allowed_for_input]: Wrong output type in : " << out_v.type().name());
-    return false;
-  }
-  return true;
-}
-//------------------------------------------------------------------
-bool blockchain_storage::is_output_allowed_for_input(const txout_target_v& out_v, const txin_v& in_v, uint64_t top_minus_source_height)const
-{
-  if (out_v.type() == typeid(txout_to_key))
-  {
-    return is_output_allowed_for_input(boost::get<txout_to_key>(out_v), in_v);
-  }
-  else
-  {
-    LOG_ERROR("[scan_outputkeys_for_indexes]: Wrong output type in : " << out_v.type().name());
-    return false;
-  }
-  return true;
-}
-//------------------------------------------------------------------
-bool blockchain_storage::is_output_allowed_for_input(const txout_to_key& out_v, const txin_v& in_v)const
-{
-  //CHECK_AND_ASSERT_MES(in_v.type() != typeid(txin_htlc), false, "[TXOUT_TO_KEY]: Unexpected output type of HTLC input");
-  return true;
+  const auto* out = boost::get<tx_out_zarcanum>(&out_v);
+  CHECK_AND_ASSERT_MES(out, false, "Unexpected referenced output type");
+  return is_output_allowed_for_input(*out, in_v);
 }
 //------------------------------------------------------------------
 bool blockchain_storage::is_output_allowed_for_input(const tx_out_zarcanum& out, const txin_v& in_v) const
 {
   CHECK_AND_ASSERT_MES(in_v.type() == typeid(txin_zc_input), false, "tx_out_zarcanum can only be referenced by txin_zc_input, not by " << in_v.type().name());
   return true;
-}
-//------------------------------------------------------------------
-bool blockchain_storage::validate_alt_block_ms_input(const transaction& input_tx, const crypto::hash& input_tx_hash, size_t input_index, uint64_t split_height, const alt_chain_type& alt_chain) const
-{
-  // Main and alt chain outline:
-  //
-  // A- A- A- B- B- B- B-    <-- main chain
-  //       |
-  //       \- C- C- C-       <-- alt chain
-  //          ^
-  //          |
-  //     split height
-  //
-  // List of possible cases
-  //
-  //   | src tx | another  | this tx |
-  // # | output | tx input |  input  | meaning
-  // ------------ bad cases ------------------
-  // b1    A         A          C      already spent in main chain
-  // b2    A         C          C      already spent in alt chain
-  // b3    C         C          C      already spent in alt chain
-  // b4    B        B/-         C      output not found (in case there's no valid outs in altchain C)
-  // ------------ good cases ------------------
-  // g1    A         -          C      normal spending output from main chain A
-  // g2    A         B          C      normal spending output from main chain A (although it is spent in main chain B as well)
-  // g3    C         -          C      normal spending output from alt chain C
-  // g4   B,C        -          C      src tx added to both main chain B and alt chain C
-  // g5   B,C        B          C      src tx added to both main chain B and alt chain C, also spent in B
-
-  CRITICAL_REGION_LOCAL(m_read_lock);
-  bool r = false;
-  CHECK_AND_ASSERT_MES(input_index < input_tx.vin.size() 
-    && input_tx.vin[input_index].type() == typeid(txin_multisig), false, "invalid ms input index: " << input_index << " or type");
-  const txin_multisig& input = boost::get<txin_multisig>(input_tx.vin[input_index]);
-
-  // check corresponding ms out in the main chain
-  auto p = m_db_multisig_outs.get(input.multisig_out_id);
-  if (p != nullptr)
-  {
-    // check case b1 (note: need to distinguish from case g2)
-    CHECK_AND_ASSERT_MES(p->spent_height == 0 || p->spent_height >= split_height, false, "ms output was already spent in main chain at height " << p->spent_height << " while split_height is " << split_height);
-
-    const crypto::hash& source_tx_id = p->tx_id;
-    auto p_source_tx = m_db_transactions.get(source_tx_id);
-    CHECK_AND_ASSERT_MES(p_source_tx != nullptr, false, "source tx for ms output " << source_tx_id << " was not found, ms out id: " << input.multisig_out_id);
-    
-    if (p_source_tx->m_keeper_block_height < split_height)
-    {
-      // cases g1, g2
-      return check_ms_input(input_tx, input_index, input, input_tx_hash, p_source_tx->tx, p->out_no);
-    }
-    
-    // p_source_tx is above split_height in main chain B, so it can't be a source for this input
-    // do nohting here and proceed to alt chain scan for possible cases b4, g4, g5
-  }
-  else
-  {
-    // ms out was not found in DB
-    // do nothing here and proceed to alt chain scan for possible cases b2, b3, g3, g4, g5
-  }
-
-
-  // walk the alt chain backward (from the the last added alt block towards split point -- it important as we stop scanning when find correct output, need to make sure it was not already spent)
-  for (alt_chain_type::const_reverse_iterator it = alt_chain.rbegin(); it != alt_chain.rend(); ++it)
-  {
-    const block_extended_info& bei = (*it)->second;
-    const block& b = bei.bl;
-    bool output_found = false;
-
-    auto tx_altchain_checker = [&](const transaction& tx, const crypto::hash& tx_id) -> bool
-    {
-      // check ms out being already spent in current alt chain
-      for (auto& in : tx.vin)
-      {
-        if (in.type() == typeid(txin_multisig))
-        {
-          // check cases b2, b3
-          CHECK_AND_ASSERT_MES(input.multisig_out_id != boost::get<txin_multisig>(in).multisig_out_id, false, "ms out " << input.multisig_out_id << " has been already spent in altchain by tx " << tx_id << " in block " << get_block_hash(b) << " height " << bei.height);
-        }
-      }
-
-      for (size_t out_n = 0; out_n < tx.vout.size(); ++out_n)
-      {
-        VARIANT_SWITCH_BEGIN(tx.vout[out_n]);
-        VARIANT_CASE_CONST(tx_out_bare, o)
-          const tx_out_bare& out = o;
-          if (out.target.type() == typeid(txout_multisig))
-          {
-            const crypto::hash& ms_out_id = get_multisig_out_id(tx, out_n);
-            if (ms_out_id == input.multisig_out_id)
-            {
-              // cases g3, g4, g5
-              output_found = true;
-              return check_ms_input(input_tx, input_index, input, input_tx_hash, tx, out_n);
-            }
-          }
-        VARIANT_CASE_CONST(tx_out_zarcanum, toz)
-          //@#@      
-        VARIANT_SWITCH_END();
-      }
-      return true;
-    };
-
-    // for each alt block look into miner_tx and txs
-    CHECK_AND_ASSERT_MES(tx_altchain_checker(b.miner_tx, get_transaction_hash(b.miner_tx)), false, "tx_altchain_checker failed for miner tx");
-    if (output_found)
-      return true; // g3, g4, g5
-    for (auto& tx_id : b.tx_hashes)
-    {
-      std::shared_ptr<transaction> tx_ptr;
-      r = get_transaction_from_pool_or_db(tx_id, tx_ptr, split_height);
-      CHECK_AND_ASSERT_MES(r, false, "can't get transaction " << tx_id << " for alt block " << get_block_hash(b) << " height " << bei.height << ", split height is " << split_height);
-      transaction& tx = *tx_ptr;
-      CHECK_AND_ASSERT_MES(tx_altchain_checker(tx, tx_id), false, "tx_altchain_checker failed for tx " << tx_id);
-      if (output_found)
-        return true; // g3, g4, g5
-    }
-  }
-
-  // case b4
-  LOG_ERROR("ms outout " << input.multisig_out_id << " was not found neither in main chain, nor in alt chain");
-  return false;
 }
 //------------------------------------------------------------------
 bool blockchain_storage::get_transaction_from_pool_or_db(const crypto::hash& tx_id, std::shared_ptr<transaction>& tx_ptr, uint64_t min_allowed_block_height /* = 0 */) const
@@ -8779,35 +7877,15 @@ bool blockchain_storage::get_transaction_from_pool_or_db(const crypto::hash& tx_
   return true;
 }
 //------------------------------------------------------------------
-bool blockchain_storage::update_alt_out_indexes_for_tx_in_block(const transaction& tx, alt_block_extended_info& abei) const 
+bool blockchain_storage::update_alt_out_indexes_for_tx_in_block(const transaction& tx, alt_block_extended_info& abei) const
 {
-  //add tx outputs to gindex_lookup_table
-  for (auto ov : tx.vout)
+  for (const auto& ov : tx.vout)
+    CHECK_AND_ASSERT_MES(ov.type() == typeid(tx_out_zarcanum), false, "Non-native alternative-chain output");
+  for (const auto& ov : tx.vout)
   {
-    VARIANT_SWITCH_BEGIN(ov);
-    VARIANT_CASE_CONST(tx_out_bare, o)
-      if (o.target.type() == typeid(txout_to_key))
-      {
-        //LOG_PRINT_MAGENTA("ALT_OUT KEY ON H[" << abei.height << "] AMOUNT: " << o.amount, LOG_LEVEL_0);
-        // first, look at local gindexes tables
-        if (abei.gindex_lookup_table.find(o.amount) == abei.gindex_lookup_table.end())
-        {
-          // amount was not found in altchain gindexes container, start indexing from current main chain gindex
-          abei.gindex_lookup_table[o.amount] = m_db_outputs.get_item_size(o.amount);
-          //LOG_PRINT_MAGENTA("FIRST TOUCH: size=" << abei.gindex_lookup_table[o.amount], LOG_LEVEL_0);
-        }
-        abei.outputs[o.amount].emplace_back(o);
-
-        //TODO: At the moment we ignore check of mix_attr again mixing to simplify alt chain check, but in future consider it for stronger validation
-      }
-    VARIANT_CASE_CONST(tx_out_zarcanum, toz)
-      if (abei.gindex_lookup_table.find(0) == abei.gindex_lookup_table.end())
-      {
-        // amount was not found in altchain gindexes container, start indexing from current main chain gindex
-        abei.gindex_lookup_table[0] = m_db_outputs.get_item_size(0);
-      }
-      abei.outputs[0].emplace_back(toz);
-    VARIANT_SWITCH_END();
+    if (abei.gindex_lookup_table.find(0) == abei.gindex_lookup_table.end())
+      abei.gindex_lookup_table[0] = m_db_outputs.get_item_size(0);
+    abei.outputs[0].emplace_back(boost::get<tx_out_zarcanum>(ov));
   }
   return true;
 }
@@ -8817,7 +7895,6 @@ bool blockchain_storage::validate_alt_block_txs(const block& b, const crypto::ha
   uint64_t height = abei.height;
   bool r = false;
   std::unordered_set<crypto::hash> alt_chain_block_ids;
-  txs_by_id_and_height_altchain alt_chain_tx_ids;
 
   
   alt_chain_block_ids.insert(id);
@@ -8840,12 +7917,7 @@ bool blockchain_storage::validate_alt_block_txs(const block& b, const crypto::ha
     for (auto& ch : alt_chain)
     {
       alt_chain_block_ids.insert(get_block_hash(ch->second.bl));
-      for (auto & on_board_tx : ch->second.onboard_transactions)
-      {
-        alt_chain_tx_ids.insert(txs_by_id_and_height_altchain::value_type(on_board_tx.first, txs_by_id_and_height_altchain::value_type::second_type(on_board_tx.second, ch->second.height)));
-      }
-      //TODO: consider performance optimization (get_transaction_hash might slow down deep reorganizations )
-      alt_chain_tx_ids.insert(txs_by_id_and_height_altchain::value_type(get_coinbase_hash_cached(ch->second), txs_by_id_and_height_altchain::value_type::second_type(ch->second.bl.miner_tx, ch->second.height)));
+
     }
   }
   else
@@ -8862,7 +7934,7 @@ bool blockchain_storage::validate_alt_block_txs(const block& b, const crypto::ha
     // check PoS block miner tx in a special way
     CHECK_AND_ASSERT_MES(b.miner_tx.signatures.size() == 1 && b.miner_tx.vin.size() == 2, false, "invalid PoS block's miner_tx, signatures size = " << b.miner_tx.signatures.size() << ", miner_tx.vin.size() = " << b.miner_tx.vin.size());
 
-    r = validate_alt_block_input(b.miner_tx, collected_keyimages, alt_chain_tx_ids, id, get_block_hash(b), 1, split_height, alt_chain, alt_chain_block_ids, b.timestamp, abei.difficulty, ki_lookup, &max_related_block_height);
+    r = validate_alt_block_input(b.miner_tx, collected_keyimages, id, get_block_hash(b), 1, split_height, alt_chain, alt_chain_block_ids, b.timestamp, abei.difficulty, ki_lookup, &max_related_block_height);
     CHECK_AND_ASSERT_MES(r, false, "miner tx " << get_transaction_hash(b.miner_tx) << ": validation failed");
 
     ki_lookup_time_total += ki_lookup;
@@ -8872,7 +7944,7 @@ bool blockchain_storage::validate_alt_block_txs(const block& b, const crypto::ha
         abei.height << ", max_related_block_height=" << max_related_block_height << ", miner tx: " << get_transaction_hash(b.miner_tx));
     }
   }
-  update_alt_out_indexes_for_tx_in_block(b.miner_tx, abei);
+  CHECK_AND_ASSERT_MES(update_alt_out_indexes_for_tx_in_block(b.miner_tx, abei), false, "Failed to index alternative miner transaction outputs");
 
   CHECK_AND_ASSERT_MES(validate_native_transaction(b.miner_tx, null_hash, height), false, "miner tx fixed protocol validation failed");
 
@@ -8894,26 +7966,12 @@ bool blockchain_storage::validate_alt_block_txs(const block& b, const crypto::ha
 
     for (size_t n = 0; n < tx.vin.size(); ++n)
     {
-      if (tx.vin[n].type() == typeid(txin_to_key) || tx.vin[n].type() == typeid(txin_zc_input))
+      if (tx.vin[n].type() == typeid(txin_zc_input))
       {
         uint64_t ki_lookup = 0;
-        r = validate_alt_block_input(tx, collected_keyimages, alt_chain_tx_ids, id, tx_id, n, split_height, alt_chain, alt_chain_block_ids, 0, 0 /* <= both are not required for normal txs*/, ki_lookup);
+        r = validate_alt_block_input(tx, collected_keyimages, id, tx_id, n, split_height, alt_chain, alt_chain_block_ids, 0, 0 /* <= both are not required for normal txs*/, ki_lookup);
         CHECK_AND_ASSERT_MES(r, false, "tx " << tx_id << ", input #" << n << ": validation failed");
         ki_lookup_time_total += ki_lookup;
-      }
-      else if (tx.vin[n].type() == typeid(txin_multisig))
-      {
-        r = validate_alt_block_ms_input(tx, tx_id, n, split_height, alt_chain);
-        CHECK_AND_ASSERT_MES(r, false, "tx " << tx_id << ", input #" << n << " (multisig): validation failed");
-      }
-      else if (tx.vin[n].type() == typeid(txin_gen))
-      {
-        // genesis can't be in tx_hashes
-        CHECK_AND_ASSERT_MES(false, false, "input #" << n << " has unexpected type (" << tx.vin[n].type().name() << ", genesis can't be in tx_hashes), tx " << tx_id);
-      }
-      else if(tx.vin[n].type() == typeid(txin_gateway))
-      {
-        // do nothing
       }
       else
       {
@@ -8925,7 +7983,7 @@ bool blockchain_storage::validate_alt_block_txs(const block& b, const crypto::ha
     
     // Updating abei (and not updating alt_chain) during this cycle is safe because txs in the same block can't reference one another,
     // so only valid references are either to previous alt blocks (accessed via alt_chain) or to main chain blocks.
-    update_alt_out_indexes_for_tx_in_block(tx, abei);
+    CHECK_AND_ASSERT_MES(update_alt_out_indexes_for_tx_in_block(tx, abei), false, "Failed to index alternative transaction outputs");
   }
 
   abei.this_block_tx_fee_median = epee::misc_utils::median(fees);
