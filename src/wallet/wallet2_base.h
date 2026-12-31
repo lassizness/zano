@@ -30,7 +30,6 @@
 #include "common/unordered_containers_boost_serialization.h"
 #include "common/atomics_boost_serialization.h"
 #include "storages/portable_storage_template_helper.h"
-#include "crypto/chacha.h"
 #include "crypto/hash.h"
 #include "i_core_rpc_proxy.h"
 #include "core_default_rpc_proxy.h"
@@ -209,7 +208,7 @@ namespace tools
     uint8_t tx_outs_attr = 0;
     bool shuffle = true;
     bool create_utxo_defragmentation_tx = false;
-    bool need_at_least_1_zc = false;
+    bool require_input = false;
     
     // misc
     std::string tx_meaning_for_logs; // used to correctly log things, e.g. "asset emission".
@@ -350,7 +349,6 @@ namespace tools
     std::shared_ptr<ZC_out_info> m_zc_info_ptr;
 
     uint64_t amount() const { return m_amount; }
-    uint64_t amount_for_global_output_index() const { return is_zc() ? 0 : m_amount; } // amount value for global outputs index, it's zero for outputs with hidden amounts
 
     const currency::tx_out_v& output() const { return m_ptx_wallet_info->m_tx.vout[m_internal_output_index]; }
     uint8_t mix_attr() const { uint8_t result = UINT8_MAX; get_mix_attr_from_tx_out_v(output(), result); return result; }
@@ -358,8 +356,8 @@ namespace tools
     bool is_spent() const { return m_flags & WALLET_TRANSFER_DETAIL_FLAG_SPENT; }
     bool is_spendable() const { return (m_flags & (WALLET_TRANSFER_DETAIL_FLAG_SPENT | WALLET_TRANSFER_DETAIL_FLAG_BLOCKED | WALLET_TRANSFER_DETAIL_FLAG_COLD_SIG_RESERVATION)) == 0; }
     bool is_zc() const { return m_zc_info_ptr.get(); }
-    const crypto::public_key& get_asset_id() const { if (m_zc_info_ptr.get()) { return m_zc_info_ptr->asset_id; } else { return currency::native_coin_asset_id; } }
-    bool is_native_coin() const { return m_zc_info_ptr.get() ? (m_zc_info_ptr->asset_id == currency::native_coin_asset_id) : true; }
+    const crypto::public_key& get_asset_id() const { CHECK_AND_ASSERT_THROW_MES(m_zc_info_ptr, "Missing confidential output data"); return m_zc_info_ptr->asset_id; }
+    bool is_native_coin() const { return get_asset_id() == currency::native_coin_asset_id; }
     static inline bool transfer_details_base_to_amount(const transfer_details_base& tdb, uint64_t& val)
     {
       val = tdb.amount();
@@ -456,7 +454,7 @@ namespace tools
   typedef std::map<uint64_t, transfer_details> transfer_container; //typedef std::deque<transfer_details> transfer_container;
   typedef std::map<uint64_t, std::set<size_t> > free_amounts_cache_type;
   typedef std::unordered_map<crypto::public_key, free_amounts_cache_type> free_assets_amounts_cache_type;
-  typedef std::unordered_map<std::pair<uint64_t, uint64_t>, uint64_t> amount_gindex_to_transfer_id_container; // maps [amount; gindex] -> tid
+  typedef std::unordered_map<uint64_t, uint64_t> gindex_to_transfer_id_container; // global index -> transfer ID
   typedef std::unordered_map<crypto::hash, crypto::secret_key> tx_secrete_keys_container;
   typedef std::unordered_map<crypto::hash, tools::wallet_public::wallet_transfer_info> unconfirmed_txs_container;
 

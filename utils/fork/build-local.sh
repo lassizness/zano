@@ -35,10 +35,10 @@ done
 [[ -d "$BOOST_ROOT" && -d "$OPENSSL_ROOT_DIR" ]] || { echo "Dependency installation not found" >&2; exit 1; }
 
 cd "$root"
-vendor_submodules=(contrib/miniupnp contrib/jwt-cpp)
+vendor_submodules=(contrib/jwt-cpp)
 submodules="$(git submodule status --recursive -- "${vendor_submodules[@]}")"
 if grep -Eq '^[-+U]' <<< "$submodules"; then
-  echo "Submodules missing or at unexpected revisions. Run git submodule update --init --recursive -- contrib/miniupnp contrib/jwt-cpp first." >&2
+  echo "Submodules missing or at unexpected revisions. Run git submodule update --init --recursive -- contrib/jwt-cpp first." >&2
   exit 1
 fi
 

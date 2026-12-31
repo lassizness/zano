@@ -27,8 +27,6 @@ namespace command_line
   const arg_descriptor<bool>        arg_show_details  ( "currency-details", "Display currency details" );
   const arg_descriptor<std::string> arg_generate_rpc_autodoc  ( "generate-rpc-autodoc", "Make auto-generated RPC API documentation documents at the given path" );
 
-  const arg_descriptor<bool>        arg_disable_upnp  ( "disable-upnp", "Disable UPnP (enhances local network privacy)");
-  const arg_descriptor<bool>        arg_disable_ntp  ( "disable-ntp", "Disable NTP, could enhance to time synchronization issue but increase network privacy, consider using disable-stop-if-time-out-of-sync with it");
 
   const arg_descriptor<bool>        arg_disable_stop_if_time_out_of_sync  ( "disable-stop-if-time-out-of-sync", "Do not stop the daemon if serious time synchronization problem is detected");
   const arg_descriptor<bool>        arg_disable_stop_on_low_free_space    ( "disable-stop-on-low-free-space", "Do not stop the daemon if free space at data dir is critically low");

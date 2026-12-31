@@ -512,18 +512,17 @@ namespace currency
   };
 
 
-  struct COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES_BY_AMOUNT
+  struct COMMAND_RPC_GET_CONFIDENTIAL_OUTPUT
   {
-    DOC_COMMAND("Returns transaction ID and local output index for a given output amount and its global index.")
+    DOC_COMMAND("Returns transaction ID and local output index for a confidential global output index.")
 
     struct request
     {
-      uint64_t amount;
-      uint64_t i;
+      uint64_t index = UINT64_MAX;
 
       BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(amount)                     DOC_DSCR("The specific amount of output to query.") DOC_EXMP(3000000000000) DOC_END
-        KV_SERIALIZE(i)                          DOC_DSCR("The global index of the output amount to be queried.") DOC_EXMP(0) DOC_END
+        if constexpr (!is_store) native_rpc::require_fields(stg, hparent_section, {"index"});
+        KV_SERIALIZE(index) DOC_DSCR("Confidential global output index.") DOC_EXMP(0) DOC_END
       END_KV_SERIALIZE_MAP()
     };
 
@@ -719,34 +718,6 @@ namespace currency
     };
   };
   //-----------------------------------------------
-  struct outs_index_stat
-  {
-    uint64_t amount_0;
-    uint64_t amount_0_001;
-    uint64_t amount_0_01;
-    uint64_t amount_0_1;
-    uint64_t amount_1;
-    uint64_t amount_10;
-    uint64_t amount_100;
-    uint64_t amount_1000;
-    uint64_t amount_10000;
-    uint64_t amount_100000;
-    uint64_t amount_1000000;
-
-    BEGIN_KV_SERIALIZE_MAP()
-      KV_SERIALIZE(amount_0)
-      KV_SERIALIZE(amount_0_001)
-      KV_SERIALIZE(amount_0_01)
-      KV_SERIALIZE(amount_0_1)
-      KV_SERIALIZE(amount_1)
-      KV_SERIALIZE(amount_10)
-      KV_SERIALIZE(amount_100)
-      KV_SERIALIZE(amount_1000)
-      KV_SERIALIZE(amount_10000)
-      KV_SERIALIZE(amount_100000)
-      KV_SERIALIZE(amount_1000000)
-    END_KV_SERIALIZE_MAP()
-  };
   //-----------------------------------------------
 
   struct bc_performance_data
@@ -892,7 +863,7 @@ namespace currency
 #define COMMAND_RPC_GET_INFO_FLAG_TX_COUNT_IN_LAST_BLOCK         0x0000000000001000LL
 #define COMMAND_RPC_GET_INFO_FLAG_POS_SEQUENCE_FACTOR            0x0000000000002000LL
 #define COMMAND_RPC_GET_INFO_FLAG_POW_SEQUENCE_FACTOR            0x0000000000004000LL
-#define COMMAND_RPC_GET_INFO_FLAG_OUTS_STAT                      0x0000000000008000LL
+#define COMMAND_RPC_GET_INFO_FLAG_CONFIDENTIAL_OUTPUTS_COUNT                      0x0000000000008000LL
 #define COMMAND_RPC_GET_INFO_FLAG_PERFORMANCE                    0x0000000000010000LL
 #define COMMAND_RPC_GET_INFO_FLAG_POS_BLOCK_TS_SHIFT_VS_ACTUAL   0x0000000000020000LL
 #define COMMAND_RPC_GET_INFO_FLAG_MARKET                         0x0000000000040000LL
@@ -961,7 +932,7 @@ namespace currency
       uint64_t pos_diff_total_coins_rate;
       int64_t pos_block_ts_shift_vs_actual;
       uint64_t expiration_median_timestamp;
-      outs_index_stat outs_stat;
+      uint64_t confidential_outputs_count = 0;
       bc_performance_data performance_data;
       pool_performance_data tx_pool_performance_data;
       bool pos_allowed;
@@ -1023,7 +994,7 @@ namespace currency
         KV_SERIALIZE(last_block_timestamp)       DOC_DSCR("Timestamp of the last block. Calculated only if either COMMAND_RPC_GET_INFO_FLAG_POS_DIFFICULTY or COMMAND_RPC_GET_INFO_FLAG_TOTAL_COINS flag is set.") DOC_EXMP(1719586493) DOC_END
         KV_SERIALIZE(last_block_hash)            DOC_DSCR("Hash of the last block. Calculated only if either COMMAND_RPC_GET_INFO_FLAG_POS_DIFFICULTY or COMMAND_RPC_GET_INFO_FLAG_TOTAL_COINS flag is set.") DOC_EXMP("153af86fd0d7d0a427526258e30505a4d21b8f77261f5276c7669e0a6c83efa0") DOC_END
         KV_SERIALIZE(pos_block_ts_shift_vs_actual) DOC_DSCR("The difference between the timestamp used in the last PoS block for mining purposes and its actual timestamp as stored in the miner's transaction extra data. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_POS_BLOCK_TS_SHIFT_VS_ACTUAL flag is set.") DOC_EXMP(-1387) DOC_END
-        KV_SERIALIZE(outs_stat)                  DOC_DSCR("Statistics for the number of outputs that have a specific amount. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_OUTS_STAT flag is set.") DOC_EXMP_AUTO() DOC_END
+        KV_SERIALIZE(confidential_outputs_count) DOC_DSCR("Number of confidential outputs indexed in the main chain; populated when the corresponding flag is set.") DOC_EXMP_AUTO() DOC_END
         KV_SERIALIZE(performance_data)           DOC_DSCR("Detailed technical performance data intended for developers. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_PERFORMANCE flag is set.") DOC_EXMP_AUTO() DOC_END
         KV_SERIALIZE(tx_pool_performance_data)   DOC_DSCR("Detailed technical performance data intended for developers. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_PERFORMANCE flag is set.") DOC_EXMP_AUTO() DOC_END
         KV_SERIALIZE(offers_count)               DOC_DSCR("Current number of offers in the offers service. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_PERFORMANCE flag is set.") DOC_EXMP(0) DOC_END
@@ -1144,25 +1115,10 @@ namespace currency
 
   //-----------------------------------------------
 
-  struct COMMAND_RPC_SUBMITBLOCK
-  {
-    DOC_COMMAND("Adds new block to the blockchain. Request should contain one string with hex-encoded block blob.");
-
-    typedef std::vector<std::string> request;
-    
-    struct response
-    {
-      std::string status;
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(status)                     DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-  };
   
   //-----------------------------------------------
 
-  struct COMMAND_RPC_SUBMITBLOCK2
+  struct COMMAND_RPC_SUBMITBLOCK
   {
     DOC_COMMAND("Adds new block to the blockchain.");
 
@@ -1172,6 +1128,7 @@ namespace currency
       std::list<epee::hexemizer> explicit_txs;    //hex encoded tx blobs
 
       BEGIN_KV_SERIALIZE_MAP()
+        if constexpr (!is_store) native_rpc::require_fields(stg, hparent_section, {"b", "explicit_txs"});
         KV_SERIALIZE_BLOB_AS_HEX_STRING(b)       DOC_DSCR("Hex-encoded serialized block.") DOC_EXMP("030000000000000000ae73338b7926258a2b5ee340700") DOC_END
         KV_SERIALIZE(explicit_txs)               DOC_DSCR("List of hex-encoded transactions to be explicitly included in the block.") DOC_EXMP_AGGR({"6258a2b5ee7a9c20"}, {"8e0f0a2cee340700"}) DOC_END
       END_KV_SERIALIZE_MAP()

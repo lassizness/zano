@@ -23,7 +23,6 @@ using namespace epee;
 #include "stratum/stratum_server.h"
 #include "currency_protocol/currency_protocol_handler.h"
 #include "daemon_commands_handler.h"
-#include "common/miniupnp_helper.h"
 #include "version.h"
 #include "currency_core/core_tools.h"
 #include "currency_core/currency_format_utils.h"
@@ -153,7 +152,6 @@ int main(int argc, char* argv[])
   command_line::add_arg(desc_cmd_sett, command_line::arg_data_dir, tools::get_default_data_dir());
   command_line::add_arg(desc_cmd_only, command_line::arg_stop_after_height);
   command_line::add_arg(desc_cmd_only, command_line::arg_config_file);
-  command_line::add_arg(desc_cmd_only, command_line::arg_disable_upnp);
 
   command_line::add_arg(desc_cmd_sett, command_line::arg_log_dir);
   command_line::add_arg(desc_cmd_sett, command_line::arg_log_level);
@@ -164,7 +162,6 @@ int main(int argc, char* argv[])
   command_line::add_arg(desc_cmd_sett, command_line::arg_disable_stop_on_low_free_space);
   command_line::add_arg(desc_cmd_sett, command_line::arg_enable_offers_service);
 
-  command_line::add_arg(desc_cmd_sett, command_line::arg_disable_ntp);
 
   command_line::add_arg(desc_cmd_sett, arg_rpc_server_threads);
   command_line::add_arg(desc_cmd_sett, arg_do_warp_mode); 

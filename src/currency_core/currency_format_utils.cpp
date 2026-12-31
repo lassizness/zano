@@ -428,14 +428,14 @@ namespace currency
 
     bool r = false;
 
-    if (!get_block_reward(pos, median_size, current_block_size, already_generated_coins, block_reward_without_fee, height))
+    if (!get_block_reward(median_size, current_block_size, block_reward_without_fee, height))
     {
       LOG_ERROR("Block is too big");
       return false;
     }
 
     block_reward = block_reward_without_fee;
-    // before HF4: add tx fee to the block reward; after HF4: burn it
+
       
     if (!destinations.size())
     {
@@ -1126,18 +1126,6 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
     eai.cnt = attachment.size();
   }
   //---------------------------------------------------------------
-  bool construct_tx(const account_keys& sender_account_keys, 
-    const std::vector<tx_source_entry>& sources,
-    const std::vector<tx_destination_entry>& destinations,
-    const std::vector<attachment_v>& attachments,    
-    transaction& tx,
-    uint64_t tx_version,
-    uint8_t tx_outs_attr /* = CURRENCY_TO_KEY_OUT_RELAXED */, 
-    bool shuffle /* = true */)
-  {
-    crypto::secret_key one_time_secret_key{};
-    return construct_tx(sender_account_keys, sources, destinations, std::vector<extra_v>(), attachments, tx, tx_version, one_time_secret_key, tx_outs_attr, shuffle);
-  }
   //---------------------------------------------------------------
 
   void deterministic_generate_tx_onetime_key(std::list<crypto::key_image>& images, const account_keys& acc, keypair& res_keypair, uint64_t height = 0)
@@ -1467,66 +1455,7 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
     return true;
   }
   //---------------------------------------------------------------
-  bool construct_tx(const account_keys& sender_account_keys,
-    const std::vector<tx_source_entry>& sources,
-    const std::vector<tx_destination_entry>& destinations,
-    const std::vector<extra_v>& extra,
-    const std::vector<attachment_v>& attachments,
-    transaction& tx,
-    uint64_t tx_version,
-    crypto::secret_key& one_time_secret_key,
-    uint8_t tx_outs_attr,
-    bool shuffle,
-    uint64_t flags)
-  {
-    //
-    //find target account to encrypt attachment.
-    //for now we use just firs target account that is not sender, 
-    //in case if there is no real targets we use sender credentials to encrypt attachments
-    account_public_address crypt_destination_addr = get_crypt_address_from_destinations(sender_account_keys, destinations);
-
-    return construct_tx(sender_account_keys, sources, destinations, extra, attachments, tx, tx_version, one_time_secret_key,
-      crypt_destination_addr,
-      0,
-      tx_outs_attr,
-      shuffle,
-      flags);
-  }
   //---------------------------------------------------------------
-  bool construct_tx(const account_keys& sender_account_keys, const std::vector<tx_source_entry>& sources,
-    const std::vector<tx_destination_entry>& destinations,
-    const std::vector<extra_v>& extra,
-    const std::vector<attachment_v>& attachments,
-    transaction& tx,
-    uint64_t tx_version,
-    crypto::secret_key& one_time_secret_key,
-    const account_public_address& crypt_destination_addr,
-    uint64_t expiration_time,
-    uint8_t tx_outs_attr,
-    bool shuffle,
-    uint64_t flags)
-  {
-    //extra copy operation, but creating transaction is not sensitive to this
-    finalize_tx_param ftp{};
-    ftp.tx_version = tx_version;
-    ftp.sources = sources;
-    ftp.prepared_destinations = destinations;
-    ftp.extra = extra;
-    ftp.attachments = attachments;
-    ftp.crypt_address = crypt_destination_addr;
-    ftp.expiration_time = expiration_time;
-    ftp.tx_outs_attr = tx_outs_attr;
-    ftp.shuffle = shuffle;
-    ftp.flags = flags;
-
-    finalized_tx ft{};
-    ft.tx = tx;
-    ft.one_time_key = one_time_secret_key;
-    bool r = construct_tx(sender_account_keys, ftp, ft);
-    tx = ft.tx;
-    one_time_secret_key = ft.one_time_key;
-    return r;
-  }
   //---------------------------------------------------------------
   // prepare inputs
   struct input_generation_context_data
@@ -2574,21 +2503,8 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
     return median_fee * 10;
   }
   //---------------------------------------------------------------
-  // TODO: remove this function after HF4 -- sowle
-  uint64_t get_block_timestamp_from_miner_tx_extra(const block& b)
-  {
-    uint64_t tes_ts = b.timestamp;
-    if (is_pos_block(b))
-    {
-      etc_tx_time t = AUTO_VAL_INIT(t);
-      if(get_type_in_variant_container(b.miner_tx.extra, t))
-        tes_ts = t.v;
-    }
-    return tes_ts;
-  }
-  //---------------------------------------------------------------
   // returns timestamp from BC_BLOCK_DATETIME_SERVICE_ID via tx_service_attachment in extra
-  // fallbacks to old-style actual timestamp via etc_tx_time, then to block timestamp
+  // Otherwise use the block header timestamp.
   uint64_t get_block_datetime(const block& b)
   {
     // first try BC_BLOCK_DATETIME_SERVICE_ID
@@ -2603,11 +2519,6 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
       }
     }
     
-    // next try etc_tx_time
-    etc_tx_time t = AUTO_VAL_INIT(t);
-    if (get_type_in_variant_container(b.miner_tx.extra, t))
-      return t.v;
-
     // otherwise return default: block.ts
     return b.timestamp;
   }
@@ -2675,7 +2586,7 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
       if (!(day % 366))
       {
         uint64_t emission_reward = 0;
-        get_block_reward(h % 2, 0, 0, already_generated_coins, emission_reward, h);
+        get_block_reward(0, 0, emission_reward, h);
 
         std::cout << std::left
           << std::setw(10) << day
@@ -2701,7 +2612,7 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
       {
         uint64_t emission_reward = 0;
         h++;
-        get_block_reward(h % 2, 0, 0, already_generated_coins, emission_reward, h);
+        get_block_reward(0, 0, emission_reward, h);
         already_generated_coins += emission_reward;
         if (h % 2)
           total_generated_in_year_by_pos += emission_reward;
@@ -2722,7 +2633,6 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
 //     for (uint64_t day = 0; day != 20; ++day)
 //     {
 //       uint64_t emission_reward = 0;
-//       get_block_reward(h % 2, 0, 0, already_generated_coins, emission_reward, h, (already_generated_coins - PREMINE_AMOUNT) * 140);
 // 
 //       std::cout << std::left
 //         << std::setw(10) << day
@@ -2735,9 +2645,7 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
 //       for (size_t i = 0; i != 720; i++)
 //       {
 //         h++;
-//         get_block_reward(h % 2, 0, 0, already_generated_coins, emission_reward, h, (already_generated_coins - PREMINE_AMOUNT) * 140);
 //         already_generated_coins += emission_reward;
-//         if (h < POS_START_HEIGHT && i > 360)
 //           break;
 //       }
 //     }
@@ -2764,7 +2672,7 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
       }
       else
       {
-        currency::get_block_reward(is_pos, 0, 0, already_generated_coins, emission_reward, h);
+        currency::get_block_reward(0, 0, emission_reward, h);
         (is_pos ? total_generated_pos : total_generated_pow) += emission_reward;
       }
 
@@ -3052,15 +2960,10 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
   }
 
   //------------------------------------------------------------------
-  void append_per_block_increments_for_tx(const transaction& tx, std::unordered_map<uint64_t, uint32_t>& gindices)
+  void append_per_block_increments_for_tx(const transaction& tx, uint64_t& count)
   {
-    for (size_t n = 0; n < tx.vout.size(); ++n)
-    {
-      VARIANT_SWITCH_BEGIN(tx.vout[n]);
-      VARIANT_CASE_CONST(tx_out_zarcanum, o)
-        gindices[0] += 1;    
-      VARIANT_SWITCH_END();
-    }
+    CHECK_AND_ASSERT_THROW_MES(tx.vout.size() <= std::numeric_limits<uint64_t>::max() - count, "Output count overflow");
+    count += tx.vout.size();
   }
   //---------------------------------------------------------------
   bool get_aliases_reward_account(account_public_address& acc, crypto::secret_key& acc_view_key)
@@ -3103,12 +3006,11 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
   uint64_t get_block_reward(uint64_t height, size_t median_block_size, size_t current_block_size)
   {
     uint64_t reward = 0;
-    get_block_reward(/* is_pos - doesn't matter */ false, median_block_size, current_block_size, /* boost::multiprecision::uint128_t -- doesn't matter*/ boost::multiprecision::uint128_t(0), reward, height);
+    get_block_reward(median_block_size, current_block_size, reward, height);
     return reward;
   }
   //-----------------------------------------------------------------------------------------------
-  // legacy version, some arguments are unnecessary now
-  bool get_block_reward(bool is_pos, size_t median_size, size_t current_block_size, const boost::multiprecision::uint128_t& already_generated_coins, uint64_t &reward, uint64_t height)
+  bool get_block_reward(size_t median_size, size_t current_block_size, uint64_t &reward, uint64_t height)
   {
     uint64_t base_reward = get_base_block_reward(height);
 

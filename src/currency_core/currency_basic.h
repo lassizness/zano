@@ -740,16 +740,6 @@ namespace currency
     END_SERIALIZE()
   };
 
-  /*
-  this structure used to put real time into PoS block(or could be other meaning), to have more suitable dates in transactions
-  */
-  struct etc_tx_time
-  {
-    uint64_t v;
-    BEGIN_SERIALIZE()
-      VARINT_FIELD(v)
-    END_SERIALIZE()
-  };
 
   struct etc_tx_details_flags
   {
@@ -782,8 +772,8 @@ namespace currency
 
 
 
-  typedef boost::mpl::vector17<
-    tx_service_attachment, tx_comment, tx_derivation_hint, std::string, tx_crypto_checksum, etc_tx_time, etc_tx_details_expiration_time,
+  typedef boost::mpl::vector16<
+    tx_service_attachment, tx_comment, tx_derivation_hint, std::string, tx_crypto_checksum, etc_tx_details_expiration_time,
     etc_tx_details_flags, crypto::public_key, extra_attachment_info, extra_user_data, extra_padding, etc_tx_flags16_t,
     extra_alias_entry, zarcanum_tx_data_v1, asset_descriptor_operation, 
     etc_coinbase_block_cumulative_size
@@ -838,7 +828,7 @@ template<class T>
 struct variant_wire_allowed<currency::payload_items_v, T> :
   native_wire_one_of<T, currency::tx_service_attachment, currency::tx_comment,
     currency::tx_derivation_hint, std::string, currency::tx_crypto_checksum,
-    currency::etc_tx_time, currency::etc_tx_details_expiration_time,
+    currency::etc_tx_details_expiration_time,
     currency::etc_tx_details_flags, crypto::public_key, currency::extra_attachment_info,
     currency::extra_user_data, currency::extra_padding, currency::etc_tx_flags16_t,
     currency::extra_alias_entry, currency::zarcanum_tx_data_v1,
@@ -1054,7 +1044,6 @@ SET_VARIANT_TAGS(uint16_t, 24, "derive_xor");
 //txout_v 
 SET_VARIANT_TAGS(uint64_t, 26, "uint64_t");
 //etc
-SET_VARIANT_TAGS(currency::etc_tx_time, 27, "etc_tx_time");
 SET_VARIANT_TAGS(uint32_t, 28, "uint32_t");
 
 
@@ -1065,7 +1054,6 @@ SET_VARIANT_TAGS(currency::extra_alias_entry, 33, "alias_entry2");
 
 // Zarcanum
 SET_VARIANT_TAGS(currency::txin_zc_input, 37, "txin_zc_input");
-SET_VARIANT_TAGS(currency::tx_out_zarcanum_v1, 38, "tx_out_zarcanum_v1");
 SET_VARIANT_TAGS(currency::zarcanum_tx_data_v1, 39, "zarcanum_tx_data_v1");
 SET_VARIANT_TAGS(crypto::bpp_signature_serialized, 40, "bpp_signature_serialized");
 SET_VARIANT_TAGS(crypto::bppe_signature_serialized, 41, "bppe_signature_serialized");

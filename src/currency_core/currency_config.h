@@ -12,7 +12,7 @@
 
 
 #include "fork_devnet_build_config.h"
-#define CURRENCY_FORMATION_VERSION                      111 // 2 * formation version + 20 must fit Boost's 8-bit class version
+#define CURRENCY_FORMATION_VERSION                      112 // 2 * formation version + 20 must fit Boost's 8-bit class version
 
 #define CURRENCY_GENESIS_NONCE                          0x43504445564e5631ULL // CPDEVNV1: native format genesis domain
 
@@ -46,7 +46,6 @@
                                                         
 #define BLOCKCHAIN_TIMESTAMP_CHECK_WINDOW               60
                                                         
-#define POS_START_HEIGHT                                0
                                                         
 #define CURRENCY_REWARD_BLOCKS_WINDOW                   400
 #define CURRENCY_BLOCK_GRANTED_FULL_REWARD_ZONE         125000 //size of block (bytes) after which reward for block calculated using block size
@@ -152,21 +151,14 @@
 #define POS_MAX_DIFFICULTY_ALLOWED                      "25000000000000000000000" // maximum expected PoS difficuty (need to change it probaly in 20 years)
 
 
-#  define BLOCKCHAIN_HEIGHT_FOR_POS_STRICT_SEQUENCE_LIMITATION 57000
 #define BLOCK_POS_STRICT_SEQUENCE_LIMIT                 20  // the highest allowed sequence factor for a PoS block (i.e., the max total number of sequential PoS blocks is BLOCK_POS_STRICT_SEQUENCE_LIMIT + 1)
 
 
 #define CORE_FEE_BLOCKS_LOOKUP_WINDOW                   60  //number of blocks used to check if transaction flow is big enought to rise default fee
 
-#define WALLET_FILE_SIGNATURE_V2                        0x1111011201101011LL  // another Bender's nightmare
-#define WALLET_FILE_BINARY_HEADER_VERSION_5             1004
+#define WALLET_FILE_SIGNATURE                           0x31544c574350ULL
+#define WALLET_FILE_BINARY_HEADER_VERSION               1
 
-#define WALLET_KDF_ALGO_NONE                            0
-#define WALLET_KDF_ALGO_ROMIX_KECCAK                    1
-#define WALLET_KDF_ROMIX_N_LOG2                         20 //phase 1: the buffer size is V = 2^(N_log2) * 32 bytes, where N_log2 = 20 -> 1 million blocks * 32 bytes = 32 MiB
-#define WALLET_KDF_ROMIX_N_LOG2_MAX                     22
-#define WALLET_KDF_ROMIX_PHASE2_LOG2_REDUCTION          3  //phase 2: iteration reduction: 0 = full N phase 2 iterations, 1 = N/2 iterations 2 = N/4, 3 = N/8, 4 = N/16 ... (still 32 MiB at N_log2=20)
-#define WALLET_KDF_SALT_SIZE                            16
 
 #define WALLET_FILE_MAX_KEYS_SIZE                       10000 //
 #define WALLET_BRAIN_DATE_OFFSET                        1543622400
@@ -239,8 +231,7 @@ static_assert((BC_OFFERS_CURRENT_OFFERS_SERVICE_ARCHIVE_VER) < 256, "Boost offer
 #define BC_OFFERS_CURRENCY_MARKET_FILENAME              "market.bin"
 
 
-#define WALLET_FILE_SERIALIZATION_VERSION               177
-#define WALLET_FILE_LAST_SUPPORTED_VERSION              176
+#define WALLET_FILE_SERIALIZATION_VERSION               178
 
 #define CURRENT_MEMPOOL_ARCHIVE_VER                     (CURRENCY_FORMATION_VERSION+34)
 
@@ -249,6 +240,5 @@ static_assert((BC_OFFERS_CURRENT_OFFERS_SERVICE_ARCHIVE_VER) < 256, "Boost offer
 
 static_assert(CURRENCY_MINER_TX_MAX_OUTS <= CURRENCY_TX_MAX_ALLOWED_OUTS, "Miner tx must obey normal tx max outs limit");
 static_assert(PREMINE_AMOUNT / WALLET_MAX_ALLOWED_OUTPUT_AMOUNT < CURRENCY_MINER_TX_MAX_OUTS, "Premine can't be divided into reasonable number of outs");
-static_assert(WALLET_KDF_ROMIX_N_LOG2 <= WALLET_KDF_ROMIX_N_LOG2_MAX, "Default wallet KDF cost must fit the wallet-file load policy");
 
 #define CURRENCY_RELAY_TXS_MAX_COUNT                    5

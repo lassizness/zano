@@ -1456,7 +1456,7 @@ namespace tools::wallet_public
 
   struct COMMAND_ENCRYPT_DATA
   {
-    DOC_COMMAND("Encrypt arbitrary data with chacha using wallet view secret key")
+    DOC_COMMAND("Encrypt arbitrary data with CPA1 authenticated encryption using wallet view secret key")
 
     struct request
     {
@@ -1478,7 +1478,7 @@ namespace tools::wallet_public
   
   struct COMMAND_DECRYPT_DATA
   {
-    DOC_COMMAND("Decrypt base64 encoded data message with chacha using wallet view secret key")
+    DOC_COMMAND("Decrypt base64 encoded data message with CPA1 authenticated encryption using wallet view secret key")
     struct request
     {
       std::string buff; //base64 encoded encrypted data

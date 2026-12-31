@@ -278,8 +278,8 @@ bool handle_get_daemon_info(po::variables_map& vm)
   epee::net_utils::http::http_simple_client http_client;
 
   std::string daemon_addr = command_line::get_arg(vm, arg_ip) + ":" + std::to_string(command_line::get_arg(vm, arg_rpc_port));
-  std::string url = daemon_addr + "/getinfo";
-  bool r = net_utils::invoke_http_json_remote_command2(url, req, res, http_client, command_line::get_arg(vm, arg_timeout));
+  std::string url = daemon_addr + "/json_rpc";
+  bool r = net_utils::invoke_http_json_rpc(url, "getinfo", req, res, http_client, command_line::get_arg(vm, arg_timeout));
   if(!r)
   {
     std::cout << "ERROR: failed to invoke request to " << url << ENDL;
@@ -313,16 +313,7 @@ bool handle_get_daemon_info(po::variables_map& vm)
     << "pos_difficulty_in_coins: " << currency::wide_difficulty_type(res.pos_difficulty) / COIN << ENDL
     << "block_reward: " << res.block_reward << ENDL
     << "last_block_total_reward: " << res.last_block_total_reward << ENDL
-    << "outs_stat_amount1_0_001: " << res.outs_stat.amount_0_001 << ENDL
-    << "outs_stat_amount2_0_01: " << res.outs_stat.amount_0_01 << ENDL
-    << "outs_stat_amount3_0_1: " << res.outs_stat.amount_0_1 << ENDL
-    << "outs_stat_amount4_1: " << res.outs_stat.amount_10 << ENDL
-    << "outs_stat_amount5_10: " << res.outs_stat.amount_10 << ENDL
-    << "outs_stat_amount6_100: " << res.outs_stat.amount_100 << ENDL
-    << "outs_stat_amount7_1000: " << res.outs_stat.amount_1000 << ENDL
-    << "outs_stat_amount8_10000: " << res.outs_stat.amount_10000 << ENDL
-    << "outs_stat_amount9_100000: " << res.outs_stat.amount_100000 << ENDL
-    << "outs_stat_amount10_1000000: " << res.outs_stat.amount_1000000 << ENDL
+    << "confidential_outputs_count: " << res.confidential_outputs_count << ENDL
     << "current_max_allowed_block_size: " << res.current_max_allowed_block_size << ENDL
     << "last_block_size: " << res.last_block_size << ENDL
     << "tx_count_in_last_block: " << res.tx_count_in_last_block << ENDL

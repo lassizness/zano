@@ -10,7 +10,6 @@ The source snapshot for the inventory is fa25542b24546290ab2b4a7ab37943589a93dd7
 | Boost | prepared external installation, minimum 1.83 | C++ support, networking, serialization, multiprecision |
 | OpenSSL | prepared external installation, minimum 3.0 | AEAD, HKDF, scrypt, TLS, ECDSA, hashes |
 | jwt-cpp | gitlink 364a5572f4b46bb9f4304cb1c92acec8ddb2c620 | wallet RPC HS256 authentication |
-| miniupnp | gitlink bd836936f7ed7e697f36dff709d00a907644172a | compiled network support; native devnet disables UPnP |
 | bitcoin-secp256k1 | gitlink a5269373fa13ff845f654d81b90629dd78495641 | optional alternative ECDSA backend, not fetched or built by the supported script |
 | LMDB | bundled fork; header declares 0.9.70, date 2015-12-19 | default blockchain and pool storage |
 | MDBX | bundled; header declares major/minor 0.3 | optional alternate storage |
@@ -20,7 +19,7 @@ The source snapshot for the inventory is fa25542b24546290ab2b4a7ab37943589a93dd7
 | eos_portable_archive | bundled snapshot | wallet/persistent serialization |
 | Native curve/arithmetic sources | repository crypto/ | confidential transactions, Zarcanum, balance/range/asset proofs |
 
-The GUI Qt/WebEngine/WebChannel and upstream UI gitlink, old gtest harness,
+The UPnP gitlink and NTP client are removed. The GUI Qt/WebEngine/WebChannel and upstream UI gitlink, old gtest harness,
 JavaScript example dependencies and old DMG packaging helpers are removed.
 Licenses and attribution for retained code remain intact. The optional
 secp256k1 revision remains pinned for an explicitly selected alternative build;

@@ -77,7 +77,7 @@ def render(report=None):
         genesis, tx_hash, blob, count = load_report(report)
     else:
         genesis, tx_hash, blob, count = "0"*64, "0"*64, "", 0
-    network_id = hashlib.sha256((NETWORK + ":aead-v1:" + genesis).encode("ascii")).digest()[:16]
+    network_id = hashlib.sha256((NETWORK + ":native-rules-v1:" + genesis).encode("ascii")).digest()[:16]
     return (
         "#pragma once\n"
         f'#define FORK_DEVNET_NETWORK_NAME "{NETWORK}"\n'

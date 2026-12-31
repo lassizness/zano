@@ -66,7 +66,6 @@ namespace currency
     bool on_getblockhash(const COMMAND_RPC_GETBLOCKHASH::request& req, COMMAND_RPC_GETBLOCKHASH::response& res, epee::json_rpc::error& error_resp, connection_context& cntx);
     bool on_getblocktemplate(const COMMAND_RPC_GETBLOCKTEMPLATE::request& req, COMMAND_RPC_GETBLOCKTEMPLATE::response& res, epee::json_rpc::error& error_resp, connection_context& cntx);
     bool on_submitblock(const COMMAND_RPC_SUBMITBLOCK::request& req, COMMAND_RPC_SUBMITBLOCK::response& res, epee::json_rpc::error& error_resp, connection_context& cntx);
-    bool on_submitblock2(const COMMAND_RPC_SUBMITBLOCK2::request& req, COMMAND_RPC_SUBMITBLOCK2::response& res, epee::json_rpc::error& error_resp, connection_context& cntx);
     bool on_get_last_block_header(const COMMAND_RPC_GET_LAST_BLOCK_HEADER::request& req, COMMAND_RPC_GET_LAST_BLOCK_HEADER::response& res, epee::json_rpc::error& error_resp, connection_context& cntx);
     bool on_get_block_header_by_hash(const COMMAND_RPC_GET_BLOCK_HEADER_BY_HASH::request& req, COMMAND_RPC_GET_BLOCK_HEADER_BY_HASH::response& res, epee::json_rpc::error& error_resp, connection_context& cntx);
     bool on_get_block_header_by_height(const COMMAND_RPC_GET_BLOCK_HEADER_BY_HEIGHT::request& req, COMMAND_RPC_GET_BLOCK_HEADER_BY_HEIGHT::response& res, epee::json_rpc::error& error_resp, connection_context& cntx);
@@ -83,7 +82,7 @@ namespace currency
     bool on_get_tx_details(const COMMAND_RPC_GET_TX_DETAILS::request& req, COMMAND_RPC_GET_TX_DETAILS::response& res, epee::json_rpc::error& error_resp, connection_context& cntx);
     bool on_get_proof_anchor(const COMMAND_RPC_GET_PROOF_ANCHOR::request& req, COMMAND_RPC_GET_PROOF_ANCHOR::response& res, epee::json_rpc::error& error_resp, connection_context& cntx);
     bool on_search_by_id(const COMMAND_RPC_SERARCH_BY_ID::request& req, COMMAND_RPC_SERARCH_BY_ID::response& res, connection_context& cntx);
-    bool on_get_out_info(const COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES_BY_AMOUNT::request& req, COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES_BY_AMOUNT::response& res, connection_context& cntx);
+    bool on_get_confidential_output(const COMMAND_RPC_GET_CONFIDENTIAL_OUTPUT::request& req, COMMAND_RPC_GET_CONFIDENTIAL_OUTPUT::response& res, connection_context& cntx);
     bool on_get_pool_txs_details(const COMMAND_RPC_GET_POOL_TXS_DETAILS::request& req, COMMAND_RPC_GET_POOL_TXS_DETAILS::response& res, connection_context& cntx);
     bool on_get_pool_txs_brief_details(const COMMAND_RPC_GET_POOL_TXS_BRIEF_DETAILS::request& req, COMMAND_RPC_GET_POOL_TXS_BRIEF_DETAILS::response& res, connection_context& cntx);
     bool on_get_all_pool_tx_list(const COMMAND_RPC_GET_ALL_POOL_TX_LIST::request& req, COMMAND_RPC_GET_ALL_POOL_TX_LIST::response& res, connection_context& cntx);
@@ -107,17 +106,7 @@ namespace currency
     CHAIN_HTTP_TO_MAP2(connection_context); //forward http requests to uri map
 
     BEGIN_URI_MAP2()
-      // legacy JSON-alike RPCs
-      MAP_URI_AUTO_JON2("/getheight",                 on_get_height,                  COMMAND_RPC_GET_HEIGHT)
-      MAP_URI_AUTO_JON2("/gettransactions",           on_get_transactions,            COMMAND_RPC_GET_TRANSACTIONS)
-      MAP_URI_AUTO_JON2("/sendrawtransaction",        on_send_raw_tx,                 COMMAND_RPC_SEND_RAW_TX)
-      MAP_URI_AUTO_JON2_CONDITIONAL("/force_relay",   on_force_relaey_raw_txs,        COMMAND_RPC_FORCE_RELAY_RAW_TXS, m_enabled_admin_api)
-#ifdef CPU_MINING_ENABLED
-      MAP_URI_AUTO_JON2("/start_mining",              on_start_mining,                COMMAND_RPC_START_MINING)
-      MAP_URI_AUTO_JON2("/stop_mining",               on_stop_mining,                 COMMAND_RPC_STOP_MINING)
-#endif
-      MAP_URI_AUTO_JON2("/getinfo",                   on_get_info,                    COMMAND_RPC_GET_INFO)
-      // binary RPCs
+      // Binary wallet synchronization RPCs
       MAP_URI_AUTO_BIN2("/getblocks.bin",             on_get_blocks,                  COMMAND_RPC_GET_BLOCKS_FAST)
       MAP_URI_AUTO_BIN2("/get_o_indexes.bin",         on_get_indexes,                 COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES)      
       MAP_URI_AUTO_BIN2("/get_confidential_decoys.bin",       on_get_confidential_decoys,            COMMAND_RPC_GET_CONFIDENTIAL_DECOYS)
@@ -126,12 +115,18 @@ namespace currency
       MAP_URI_AUTO_BIN2("/get_pos_details.bin",       on_get_pos_mining_details,      COMMAND_RPC_GET_POS_MINING_DETAILS)
       // JSON RPCs
       BEGIN_JSON_RPC_MAP("/json_rpc")
+        MAP_JON_RPC   ("getheight",                    on_get_height,                   COMMAND_RPC_GET_HEIGHT)
+        MAP_JON_RPC   ("gettransactions",              on_get_transactions,             COMMAND_RPC_GET_TRANSACTIONS)
+        MAP_JON_RPC_CONDITIONAL("force_relay",         on_force_relaey_raw_txs,          COMMAND_RPC_FORCE_RELAY_RAW_TXS, m_enabled_admin_api)
+#ifdef CPU_MINING_ENABLED
+        MAP_JON_RPC   ("start_mining",                 on_start_mining,                 COMMAND_RPC_START_MINING)
+        MAP_JON_RPC   ("stop_mining",                  on_stop_mining,                  COMMAND_RPC_STOP_MINING)
+#endif
         MAP_JON_RPC   ("getblockcount",               on_getblockcount,               COMMAND_RPC_GETBLOCKCOUNT)
         MAP_JON_RPC_WE("on_getblockhash",             on_getblockhash,                COMMAND_RPC_GETBLOCKHASH)
         MAP_JON_RPC   ("sendrawtransaction",          on_send_raw_tx,                 COMMAND_RPC_SEND_RAW_TX)
         MAP_JON_RPC_WE("getblocktemplate",            on_getblocktemplate,            COMMAND_RPC_GETBLOCKTEMPLATE)
-        MAP_JON_RPC_WE("submitblock",                 on_submitblock,                 COMMAND_RPC_SUBMITBLOCK)
-        MAP_JON_RPC_WE("submitblock2",                on_submitblock2,                COMMAND_RPC_SUBMITBLOCK2)
+        MAP_JON_RPC_WE("submitblock",                on_submitblock,                COMMAND_RPC_SUBMITBLOCK)
         MAP_JON_RPC_WE("getlastblockheader",          on_get_last_block_header,       COMMAND_RPC_GET_LAST_BLOCK_HEADER)
         MAP_JON_RPC_WE("getblockheaderbyhash",        on_get_block_header_by_hash,    COMMAND_RPC_GET_BLOCK_HEADER_BY_HASH)
         MAP_JON_RPC_WE("getblockheaderbyheight",      on_get_block_header_by_height,  COMMAND_RPC_GET_BLOCK_HEADER_BY_HEIGHT)
@@ -149,14 +144,13 @@ namespace currency
         MAP_JON_RPC_WE("get_proof_anchor",            on_get_proof_anchor,            COMMAND_RPC_GET_PROOF_ANCHOR)
         MAP_JON_RPC   ("search_by_id",                on_search_by_id,                COMMAND_RPC_SERARCH_BY_ID)
         MAP_JON_RPC   ("getinfo",                     on_get_info ,                   COMMAND_RPC_GET_INFO)
-        MAP_JON_RPC   ("get_out_info",                on_get_out_info,                COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES_BY_AMOUNT)
+        MAP_JON_RPC   ("get_confidential_output",                on_get_confidential_output,                COMMAND_RPC_GET_CONFIDENTIAL_OUTPUT)
         MAP_JON_RPC_WE("get_all_alias_details",       on_get_all_aliases,             COMMAND_RPC_GET_ALL_ALIASES)
         MAP_JON_RPC_WE("get_aliases",                 on_get_aliases,                 COMMAND_RPC_GET_ALIASES)
         MAP_JON_RPC   ("get_pool_txs_details",        on_get_pool_txs_details,        COMMAND_RPC_GET_POOL_TXS_DETAILS)
         MAP_JON_RPC   ("get_pool_txs_brief_details",  on_get_pool_txs_brief_details,  COMMAND_RPC_GET_POOL_TXS_BRIEF_DETAILS)
         MAP_JON_RPC   ("get_all_pool_tx_list",        on_get_all_pool_tx_list,        COMMAND_RPC_GET_ALL_POOL_TX_LIST)
         MAP_JON_RPC   ("get_pool_info",               on_get_pool_info,               COMMAND_RPC_GET_POOL_INFO)
-        MAP_JON_RPC   ("get_confidential_decoys",             on_get_confidential_decoys,            COMMAND_RPC_GET_CONFIDENTIAL_DECOYS)
         MAP_JON_RPC   ("get_votes",                   on_get_votes,                   COMMAND_RPC_GET_VOTES)
         
         //assets api

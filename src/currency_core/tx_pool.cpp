@@ -201,14 +201,14 @@ namespace currency
       {
         TIME_MEASURE_START_PD(check_native_balance);
         r = check_tx_balance(tx, id);
-        CHECK_AND_ASSERT_MES_CUSTOM(r, false, { tvc.m_verification_failed = true; }, "post-HF4 tx: balance proof is invalid");
+        CHECK_AND_ASSERT_MES_CUSTOM(r, false, { tvc.m_verification_failed = true; }, "native transaction: balance proof is invalid");
         TIME_MEASURE_FINISH_PD(check_native_balance);
 
         r = process_type_in_variant_container_and_make_sure_its_unique<asset_descriptor_operation>(tx.extra, [&](const asset_descriptor_operation& ado) {
           asset_op_verification_context avc = { tx, id, ado, m_blockchain.get_top_block_height() + 1 };
           return m_blockchain.validate_asset_operation(avc, m_blockchain.get_current_blockchain_size());
           }, true);
-        CHECK_AND_ASSERT_MES_CUSTOM(r, false, { tvc.m_verification_failed = true; }, "post-HF4 tx: asset operation is invalid");
+        CHECK_AND_ASSERT_MES_CUSTOM(r, false, { tvc.m_verification_failed = true; }, "native transaction: asset operation is invalid");
       }
     }
 
@@ -1097,7 +1097,7 @@ namespace currency
       blob_reserved_size = CURRENCY_NATIVE_COINBASE_BLOB_RESERVED_SIZE;
     }
 
-    if (!get_block_reward(pos, median_size, blob_reserved_size, already_generated_coins, best_money, height)) {
+    if (!get_block_reward(median_size, blob_reserved_size, best_money, height)) {
       LOG_ERROR("Block with just a miner transaction is already too large!");
       return false;
     }
@@ -1171,7 +1171,7 @@ namespace currency
       current_fee += tx.second->fee;
 
       uint64_t current_reward;
-      if (!get_block_reward(pos, median_size, current_size + blob_reserved_size, already_generated_coins, current_reward, height))
+      if (!get_block_reward(median_size, current_size + blob_reserved_size, current_reward, height))
       {
         break; // current block size is too big
       }

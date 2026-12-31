@@ -79,29 +79,11 @@ namespace currency
     mutable epee::misc_utils::void_copy<std::atomic<uint8_t>> m_cache_coinbase_state;
   };
 
-  struct gindex_increment
-  {
-    uint64_t amount;    // the amount in global outputs table
-    uint32_t increment; // how many outputs of such amount a block adds to global outputs container
-
-    static gindex_increment construct(uint64_t amount, uint32_t increment)
-    {
-      gindex_increment r = { amount, increment };
-      return r;
-    }
-
-    BEGIN_SERIALIZE()
-      VARINT_FIELD(amount)
-      VARINT_FIELD(increment)
-    END_SERIALIZE()
-  };
-
   struct block_gindex_increments
   {
-    std::vector<gindex_increment> increments;
-
+    uint64_t count = 0;
     BEGIN_SERIALIZE()
-      FIELD(increments)
+      VARINT_FIELD(count)
     END_SERIALIZE()
   };
 

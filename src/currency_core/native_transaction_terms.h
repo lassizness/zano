@@ -83,7 +83,6 @@ namespace currency
     DEFINE_TERMS(many, extra, tx_derivation_hint);
     DEFINE_TERMS(many, extra|attach, std::string);
     DEFINE_TERMS(one, extra|attach, tx_crypto_checksum);
-    DEFINE_TERMS(one, extra, etc_tx_time);
     DEFINE_TERMS(one, extra, etc_tx_details_expiration_time);
     DEFINE_TERMS(one, extra, etc_tx_details_flags);
     DEFINE_TERMS(one, extra, crypto::public_key);

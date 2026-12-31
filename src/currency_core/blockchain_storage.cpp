@@ -1194,7 +1194,7 @@ CHECK_AND_ASSERT_MES(b.miner_tx.vin[1].type() == typeid(txin_zc_input), false, "
   CHECK_AND_ASSERT_MES(b.miner_tx.attachment.empty(), false, "coinbase transaction has attachments; attachments are not allowed for coinbase transactions.");
 
   {
-    // TODO: consider moving these to hardfork specific validation
+
     CHECK_AND_ASSERT_MES(b.miner_tx.proofs.size() == 2 || b.miner_tx.proofs.size() == 3, false, "coinbase transaction has incorrect number of proofs (" << b.miner_tx.proofs.size() << "), expected 3");
     size_t asp_count = count_type_in_variant_container<zc_asset_surjection_proof>(b.miner_tx.proofs);
     CHECK_AND_ASSERT_MES(asp_count <= 1, false, "unexpected number of asset surjection proofs:" << asp_count);
@@ -1711,8 +1711,6 @@ bool blockchain_storage::handle_alternative_block(const block& b, const crypto::
     }
 
     bool pos_block = is_pos_block(abei.bl);
-    //check if PoS block allowed on this height
-    CHECK_AND_ASSERT_MES_CUSTOM(!(pos_block && abei.height < m_core_runtime_config.pos_minimum_heigh), false, bvc.m_verification_failed = true, "PoS block is not allowed on this height");
 
     // miner tx prevalidation (light checks)
     if (!prevalidate_miner_transaction(b, abei.height, pos_block))
@@ -1763,7 +1761,7 @@ bool blockchain_storage::handle_alternative_block(const block& b, const crypto::
     }
     
     size_t sequence_factor = get_current_sequence_factor_for_alt(alt_chain, pos_block, connection_height);
-    if (abei.height > BLOCKCHAIN_HEIGHT_FOR_POS_STRICT_SEQUENCE_LIMITATION && pos_block && sequence_factor > BLOCK_POS_STRICT_SEQUENCE_LIMIT)
+    if (pos_block && sequence_factor > BLOCK_POS_STRICT_SEQUENCE_LIMIT)
     {
       LOG_PRINT_RED_L0("Alternative block " << id << " @ " << abei.height << " has too big sequence factor: " << sequence_factor << ", rejected");
       bvc.m_verification_failed = true;
@@ -2123,12 +2121,12 @@ bool blockchain_storage::search_by_id(const crypto::hash& id, std::list<std::str
   return true;
 }
 //------------------------------------------------------------------
-bool blockchain_storage::get_global_index_details(const COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES_BY_AMOUNT::request& req, COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES_BY_AMOUNT::response & resp) const
+bool blockchain_storage::get_global_index_details(const COMMAND_RPC_GET_CONFIDENTIAL_OUTPUT::request& req, COMMAND_RPC_GET_CONFIDENTIAL_OUTPUT::response & resp) const
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
   try
   {
-    auto out_ptr = m_db_outputs.get_subitem(req.amount, req.i); // get_subitem can rise an out_of_range exception
+    auto out_ptr = m_db_outputs.get(req.index);
     if (!out_ptr)
       return false;
     resp.tx_id = out_ptr->tx_id;
@@ -2552,7 +2550,7 @@ bool blockchain_storage::get_confidential_decoys(const COMMAND_RPC_GET_CONFIDENT
               if (is_block_fit_for_strategy(bei_ptr->bl, strategy))
               {
                 std::vector<confidential_decoy_data::out_entry> oe;
-                collect_all_outs_in_block(0, *bei_ptr, oe);
+                collect_all_outs_in_block(*bei_ptr, oe);
                 ++total_collects;
                 picked_heights.insert(candidate_height);
 
@@ -2621,11 +2619,6 @@ boost::multiprecision::uint128_t blockchain_storage::total_coins() const
     return 0;
 
   return m_db_blocks.back()->already_generated_coins;
-}
-//------------------------------------------------------------------
-bool blockchain_storage::is_pos_allowed() const
-{
-  return get_top_block_height() >= m_core_runtime_config.pos_minimum_heigh;
 }
 //------------------------------------------------------------------
 bool blockchain_storage::find_blockchain_supplement(const std::list<crypto::hash>& qblock_ids, uint64_t& starter_offset)const
@@ -2970,12 +2963,12 @@ void blockchain_storage::print_blockchain_outs_stats() const
     uint64_t mixable = 0;
   };
 
-  std::map<uint64_t, output_stat_t> outputs_stats;
+  output_stat_t stat;
   
   const uint64_t subitems_cnt = m_db_outputs.size();
   uint64_t progress = 0;
 
-  auto lambda_handler = [&](uint64_t i, uint64_t amount, uint64_t index, const currency::global_output_entry& output_entry) -> bool
+  auto lambda_handler = [&](uint64_t i, uint64_t index, const currency::global_output_entry& output_entry) -> bool
   {
     uint64_t progress_current = 20 * i / subitems_cnt;
     if (progress_current != progress)
@@ -3005,7 +2998,6 @@ void blockchain_storage::print_blockchain_outs_stats() const
       return true; // continue
     }
 
-    auto& stat = outputs_stats[amount];
     ++stat.total;
       
     bool spent = p_tx->m_spent_flags[output_entry.out_no];
@@ -3023,57 +3015,13 @@ void blockchain_storage::print_blockchain_outs_stats() const
     return true;
   };
 
-  m_db_outputs.enumerate_subitems(lambda_handler);
+  m_db_outputs.enumerate_items(lambda_handler);
 
-  ss << std::right << std::setw(15) << "amount" << std::setw(10) << "total" << std::setw(10) << "unspent" << std::setw(10) << "mixable" << ENDL;
-  for(auto it = outputs_stats.begin(); it != outputs_stats.end(); ++it)
-    ss << std::setw(15) << print_money_brief(it->first) << std::setw(10) << it->second.total << std::setw(10) << it->second.unspent << std::setw(10) << it->second.mixable << ENDL;
+  ss << "confidential outputs: " << stat.total << ", unspent flags: " << stat.unspent << ", mixable: " << stat.mixable << ENDL;
 
   LOG_PRINT_L0("OUTS: " << ENDL << ss.str());
 }
 //------------------------------------------------------------------
-void blockchain_storage::print_blockchain_outs(const std::string& file) const
-{
-  LOG_ERROR("NOT IMPLEMENTED YET");
-//   std::stringstream ss;
-//   CRITICAL_REGION_LOCAL(m_blockchain_lock);
-//   BOOST_FOREACH(const outputs_container::value_type& v, m_db_outputs)
-//   {
-//     const std::vector<std::pair<crypto::hash, size_t> >& vals = v.second;
-//     if(vals.size())
-//     {
-//       ss << "amount: " << print_money(v.first) << ENDL;
-//       for (size_t i = 0; i != vals.size(); i++)
-//       {
-//         bool used = false;
-//         auto it_tx = m_db_transactions.find(vals[i].first);
-//         if (it_tx == m_db_transactions.end())
-//         {
-//           LOG_ERROR("Tx with id not found " << vals[i].first);
-//         }
-//         else
-//         {
-//           if (vals[i].second >= it_tx->second.m_spent_flags.size())
-//           {
-//             LOG_ERROR("Tx with id " << vals[i].first << " in global index have wrong entry in global index, offset in tx = " << vals[i].second 
-//               << ", it_tx->second.m_spent_flags.size()=" << it_tx->second.m_spent_flags.size() 
-//               << ", it_tx->second.tx.vin.size()=" << it_tx->second.tx.vin.size());
-//           }
-//           used = it_tx->second.m_spent_flags[vals[i].second];
-//         }
-//         
-//         ss << "\t" << vals[i].first << ": " << vals[i].second << ",used:" << used << ENDL;
-//       }
-//     }
-//   }
-//   if(file_io_utils::save_string_to_file(file, ss.str()))
-//   {
-//     LOG_PRINT_L0("Current outputs index writen to file: " << file);
-//   }else
-//   {
-//     LOG_PRINT_L0("Failed to write current outputs index to file: " << file);
-//   }
-}
 //------------------------------------------------------------------
 
 //------------------------------------------------------------------
@@ -3355,8 +3303,8 @@ bool blockchain_storage::push_transaction_to_global_outs_index(const transaction
     CHECK_AND_ASSERT_MES(out.type() == typeid(tx_out_zarcanum), false, "Non-native output in global index");
   for (size_t i = 0; i < tx.vout.size(); ++i)
   {
-    m_db_outputs.push_back_item(0, global_output_entry::construct(tx_id, i));
-    global_indexes.push_back(m_db_outputs.get_item_size(0) - 1);
+    m_db_outputs.push_back(global_output_entry::construct(tx_id, i));
+    global_indexes.push_back(m_db_outputs.size() - 1);
   }
   return true;
 }
@@ -3367,28 +3315,6 @@ size_t blockchain_storage::get_total_transactions()const
   return m_db_transactions.size();
 }
 //------------------------------------------------------------------
-bool blockchain_storage::get_outs(uint64_t amount, std::list<crypto::public_key>& pkeys)const
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-  uint64_t sz = m_db_outputs.get_item_size(amount);
-
-  if (!sz)
-    return true;
-
-  for (uint64_t i = 0; i != sz; i++)
-  {
-    auto out_entry_ptr = m_db_outputs.get_subitem(amount, i);
-
-    auto tx_ptr = m_db_transactions.find(out_entry_ptr->tx_id);
-    CHECK_AND_ASSERT_MES(tx_ptr, false, "transactions outs global index consistency broken: can't find tx " << out_entry_ptr->tx_id << " in DB, for amount: " << amount << ", gindex: " << i);
-    CHECK_AND_ASSERT_MES(tx_ptr->tx.vout.size() > out_entry_ptr->out_no, false, "transactions outs global index consistency broken: index in tx_outx == " << out_entry_ptr->out_no << " is greather than tx.vout size == " << tx_ptr->tx.vout.size() << ", for amount: " << amount << ", gindex: " << i);
-    const auto* out = boost::get<tx_out_zarcanum>(&tx_ptr->tx.vout[out_entry_ptr->out_no]);
-    CHECK_AND_ASSERT_MES(out, false, "Non-native output in global index");
-    pkeys.push_back(out->stealth_address);
-  }
-
-  return true;
-}
 //------------------------------------------------------------------
 bool blockchain_storage::pop_transaction_from_global_index(const transaction& tx, const crypto::hash& tx_id)
 {
@@ -3397,12 +3323,12 @@ bool blockchain_storage::pop_transaction_from_global_index(const transaction& tx
     CHECK_AND_ASSERT_MES(out.type() == typeid(tx_out_zarcanum), false, "Non-native output in global index");
   for (size_t i = tx.vout.size(); i > 0; --i)
   {
-    uint64_t sz = m_db_outputs.get_item_size(0);
+    uint64_t sz = m_db_outputs.size();
     CHECK_AND_ASSERT_MES(sz, false, "Empty native output index");
-    auto back_item = m_db_outputs.get_subitem(0, sz - 1);
+    auto back_item = m_db_outputs.get(sz - 1);
     CHECK_AND_ASSERT_MES(back_item && back_item->tx_id == tx_id && back_item->out_no == i - 1, false,
       "Native output index consistency broken");
-    m_db_outputs.pop_back_item(0);
+    m_db_outputs.pop_back();
   }
   return true;
 }
@@ -3871,7 +3797,7 @@ bool blockchain_storage::pop_asset_info(const asset_descriptor_operation& ado, c
   assets_container::t_value_type local_asset_hist = *asset_history_ptr;
 
   {
-    // NEW HF5 handling
+
     asset_descriptor_operation& last_ado = local_asset_hist.back(); // above we made sure that the history isn't empty
     CHECK_AND_ASSERT_MES(last_ado.opt_descriptor.has_value(), false, "opt_descriptor is missing during asset pop, op: " << (int)ado.operation_type);
     asset_descriptor_base& last_adb = last_ado.opt_descriptor.get();
@@ -3917,7 +3843,6 @@ bool blockchain_storage::pop_asset_info(const asset_descriptor_operation& ado, c
     }
   }
 
-  // both HF4 and HF5
   if (local_asset_hist.size())
     m_db_assets.set(asset_id, local_asset_hist);
   else
@@ -3980,7 +3905,7 @@ bool blockchain_storage::validate_native_asset_operation(asset_op_verification_c
     CHECK_AND_ASSERT_MES(!avc.asset_op_history, false, "asset with id " << avc.asset_id << " has already been registered");
     CHECK_AND_ASSERT_MES(ado.opt_descriptor.has_value(), false, "opt_descriptor is missing while registering asset " << avc.asset_id);
     avc.amount_to_validate = ado.opt_descriptor.get().current_supply;
-    // HF5 specific
+
     CHECK_AND_ASSERT_MES(validate_ado_initial(ado.opt_descriptor.get()), false, "validate_ado_initial failed!");
     CHECK_AND_ASSERT_MES(ado.opt_amount.has_value() && avc.amount_to_validate == ado.opt_amount.get(), false, "opt_amount is missing or incorrect");
   }
@@ -4057,7 +3982,7 @@ bool blockchain_storage::validate_native_asset_operation(asset_op_verification_c
 bool blockchain_storage::validate_asset_operation(asset_op_verification_context& avc, uint64_t height) const
 {
   {
-    return validate_native_asset_operation(avc); // HF5, HF6
+    return validate_native_asset_operation(avc);
   }
 }
 //------------------------------------------------------------------
@@ -4069,7 +3994,7 @@ bool blockchain_storage::put_asset_info(const transaction& tx, const crypto::has
   CHECK_AND_ASSERT_MES(validate_asset_operation(avc, height), false, "asset operation validation failed");
 
   {
-    // NEW HF5 handling here
+
 
     assets_container::t_value_type local_asset_history{};
     if (avc.asset_op_history)
@@ -4232,21 +4157,10 @@ bool blockchain_storage::process_blockchain_tx_extra(const transaction& tx, cons
 }
 //------------------------------------------------------------------
 //------------------------------------------------------------------
-bool blockchain_storage::get_outs_index_stat(outs_index_stat& outs_stat) const
+uint64_t blockchain_storage::get_confidential_outputs_count() const
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
-  outs_stat.amount_0        = m_db_outputs.get_item_size(0);
-  outs_stat.amount_0_001    = m_db_outputs.get_item_size(COIN / 1000);
-  outs_stat.amount_0_01     = m_db_outputs.get_item_size(COIN / 100);
-  outs_stat.amount_0_1      = m_db_outputs.get_item_size(COIN / 10);
-  outs_stat.amount_1        = m_db_outputs.get_item_size(COIN);
-  outs_stat.amount_10       = m_db_outputs.get_item_size(COIN * 10);
-  outs_stat.amount_100      = m_db_outputs.get_item_size(COIN * 100);
-  outs_stat.amount_1000     = m_db_outputs.get_item_size(COIN * 1000);
-  outs_stat.amount_10000    = m_db_outputs.get_item_size(COIN * 10000);
-  outs_stat.amount_100000   = m_db_outputs.get_item_size(COIN * 100000);
-  outs_stat.amount_1000000  = m_db_outputs.get_item_size(COIN * 1000000);
-  return true;
+  return m_db_outputs.size();
 }
 //------------------------------------------------------------------
 bool blockchain_storage::process_blockchain_tx_attachments(const transaction& tx, uint64_t h, const crypto::hash& bl_id, uint64_t timestamp)
@@ -4495,13 +4409,12 @@ bool blockchain_storage::rebuild_tx_fee_medians()
 
     //create callbacks 
 
-    bool is_pos_allowed_l = i >= m_core_runtime_config.pos_minimum_heigh;
-    uint64_t period = is_pos_allowed_l ? ALIAS_COAST_PERIOD : ALIAS_COAST_PERIOD / 2;
+    uint64_t period = ALIAS_COAST_PERIOD;
     if (period >= i+1)
       continue;
     uint64_t starter_block_index = i+1 - period;
 
-    uint64_t purge_recent_period = is_pos_allowed_l ? ALIAS_COAST_RECENT_PERIOD : ALIAS_COAST_RECENT_PERIOD / 2;
+    uint64_t purge_recent_period = ALIAS_COAST_RECENT_PERIOD;
     uint64_t purge_recent_block_index = 0;
     if (purge_recent_period >= i + 1)
       purge_recent_block_index = PERIOD_DISABLED;
@@ -5190,8 +5103,6 @@ void blockchain_storage::get_pos_mining_estimate(uint64_t amount_coins,
   std::vector<uint64_t>& days) const 
 {
   estimate_result = 0;
-  if (!is_pos_allowed())
-    return;
 
   // new algo
   // 1. get (CURRENCY_BLOCKS_PER_DAY / 2) PoS blocks (a day in case of PoS/PoW==50/50)
@@ -5504,8 +5415,6 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
   uint64_t pos_coinstake_amount = UINT64_MAX; 
   wide_difficulty_type this_coin_diff = 0;
   bool is_pos_bl = is_pos_block(bl);
-  //check if PoS allowed in this height
-  CHECK_AND_ASSERT_MES_CUSTOM(!(is_pos_bl && m_db_blocks.size() < m_core_runtime_config.pos_minimum_heigh), false, bvc.m_verification_failed = true, "PoS block not allowed on height " << m_db_blocks.size());
 
   if (!bvc.do_just_simulation)
   {
@@ -5559,7 +5468,7 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
       instead of complicated two-phase template construction and adjustment of cumulative size with block reward we
       use CURRENCY_COINBASE_BLOB_RESERVED_SIZE as penalty-free coinbase transaction reservation.
   */
-  {//HF6 zone
+  {
     if (coinbase_blob_size > CURRENCY_NATIVE_COINBASE_BLOB_RESERVED_SIZE)
     {
       LOG_PRINT_L0("Block with id: " << id << " has too big miner transaction blob size: " << coinbase_blob_size
@@ -5580,8 +5489,8 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
     return false;
   }
   //preserve extra data to support alt pos blocks validation
-  //amount = > gindex_increment; a map to store how many confidential outputs this block has in its transactions(including miner tx)
-  std::unordered_map<uint64_t, uint32_t> gindices;
+  // Number of confidential outputs added by this block, including coinbase.
+  uint64_t gindices = 0;
   append_per_block_increments_for_tx(bl.miner_tx, gindices);
 
 
@@ -5825,7 +5734,7 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
 
   size_t sequence_factor = get_current_sequence_factor(is_pos_bl);
 
-  if (bei.height > BLOCKCHAIN_HEIGHT_FOR_POS_STRICT_SEQUENCE_LIMITATION && is_pos_bl && sequence_factor > BLOCK_POS_STRICT_SEQUENCE_LIMIT)
+  if (is_pos_bl && sequence_factor > BLOCK_POS_STRICT_SEQUENCE_LIMIT)
   {
     LOG_PRINT_RED_L0("Block " << id << " @ " << bei.height << " has too big sequence factor: " << sequence_factor << ", rejected");
     purge_block_data_from_blockchain(bl, tx_processed_count);
@@ -6410,17 +6319,10 @@ bool blockchain_storage::validate_blockchain_prev_links(size_t last_n_blocks_to_
   CATCH_ENTRY2(false);
 }
 //------------------------------------------------------------------
-void blockchain_storage::push_block_to_per_block_increments(uint64_t height_, std::unordered_map<uint64_t, uint32_t>& gindices)
+void blockchain_storage::push_block_to_per_block_increments(uint64_t height_, uint64_t count)
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
-  uint32_t height = static_cast<uint32_t>(height_);
-
-  block_gindex_increments bgi = AUTO_VAL_INIT(bgi);
-  bgi.increments.reserve(gindices.size());
-  for (auto& v : gindices)
-      bgi.increments.push_back(gindex_increment::construct(v.first, v.second));
-
-  m_db_per_block_gindex_incs.set(height, bgi);
+  m_db_per_block_gindex_incs.set(static_cast<uint32_t>(height_), block_gindex_increments{count});
 }
 //------------------------------------------------------------------
 void blockchain_storage::pop_block_from_per_block_increments(uint64_t height_)
@@ -6430,37 +6332,18 @@ void blockchain_storage::pop_block_from_per_block_increments(uint64_t height_)
   m_db_per_block_gindex_incs.erase(height);
 }
 //------------------------------------------------------------------
-void blockchain_storage::calculate_local_gindex_lookup_table_for_height(uint64_t height, std::map<uint64_t, uint64_t>& gindexes) const
+uint64_t blockchain_storage::calculate_output_index_at_height(uint64_t height) const
 {
-  gindexes.clear();
-
-  CHECK_AND_ASSERT_THROW_MES(m_db_per_block_gindex_incs.size() == m_db_blocks.size(), "invariant failure: m_db_per_block_gindex_incs.size() == " << m_db_per_block_gindex_incs.size() << ", m_db_blocks.size() == " << m_db_blocks.size());
-
   CRITICAL_REGION_LOCAL(m_read_lock);
-
-  // Calculate total number of outputs for each amount in the main chain from given height
-  size_t top_block_height = static_cast<size_t>(m_db_blocks.size()) - 1;
-  uint64_t h = height;
-  while (h <= top_block_height)
+  CHECK_AND_ASSERT_THROW_MES(m_db_per_block_gindex_incs.size() == m_db_blocks.size(), "Output index count invariant failed");
+  uint64_t index = m_db_outputs.size();
+  for (uint64_t h = height; h < m_db_blocks.size(); ++h)
   {
-    auto p = m_db_per_block_gindex_incs.get(h);
-    CHECK_AND_ASSERT_THROW_MES(p, "null p for height " << h);
-    
-    for (auto& el : p->increments)
-      gindexes[el.amount] += el.increment;
-
-    ++h;
+    const auto increment = m_db_per_block_gindex_incs.get(h);
+    CHECK_AND_ASSERT_THROW_MES(increment && increment->count <= index, "Invalid output count at height " << h);
+    index -= increment->count;
   }
-
-  // Translate total number of outputs for each amount into global output indexes these amounts had at given height.
-  // (those amounts which are not present in the main chain after given height have the same gindexes at given height and at the most recent block)
-  for (auto it = gindexes.begin(); it != gindexes.end(); ++it)
-  {
-    uint64_t amount = it->first;
-    uint64_t gindexes_in_mainchain = m_db_outputs.get_item_size(amount);
-    CHECK_AND_ASSERT_THROW_MES(gindexes_in_mainchain >= it->second, "inconsistent gindex increments for amount " << amount << ": gindexes_in_mainchain == " << gindexes_in_mainchain << ", gindex increment for height " << height << " is " << it->second);
-    it->second = gindexes_in_mainchain - it->second;
-  }
+  return index;
 }
 //------------------------------------------------------------------
 bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
@@ -6514,7 +6397,6 @@ bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
   CHECK_AND_ASSERT_MES(zc, false, "Unexpected alt-chain input type");
   const crypto::key_image& input_key_image = zc->k_image;
   const std::vector<txout_ref_v>& input_key_offsets = zc->key_offsets;
-  constexpr uint64_t input_amount = 0;
 
   // check case b1: key_image spent status in main chain, should be either non-spent or has spent height >= split_height
   auto p = m_db_spent_keys.get(input_key_image);
@@ -6555,13 +6437,7 @@ bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
   //
   // let's try to resolve references and populate the ring for ring signature check
   //
-  uint64_t global_outs_for_amount = 0;
-  //figure out if this amount touched alt_chain amount's index and if it is, get 
-  bool amount_touched_altchain = false;
-  if (!alt_chain.empty() && alt_chain.back()->second.gindex_lookup_table.count(input_amount) != 0)
-    amount_touched_altchain = true; // local gindex lookup table contains last used gindex, so we can't get total number of outs, just skip setting global_outs_for_amount
-  else
-    global_outs_for_amount = m_db_outputs.get_item_size(input_amount);
+  const uint64_t main_outputs_count = m_db_outputs.size();
 
   bool pos_miner_tx = is_pos_miner_tx(input_tx);
 
@@ -6589,32 +6465,23 @@ bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
     uint64_t out_n = UINT64_MAX;
     auto &off = abs_key_offsets[pk_n];
     uint64_t offset_gindex = boost::get<uint64_t>(off);
-    CHECK_AND_ASSERT_MES(amount_touched_altchain || (offset_gindex < global_outs_for_amount), false,
-      "invalid global output index " << offset_gindex << " for amount " << print_money_brief(input_amount) << 
-      ", max is " << global_outs_for_amount << 
-      ", referred to by offset #" << pk_n << 
-      ", amount_touched_altchain = " << amount_touched_altchain);
-    if (amount_touched_altchain)
+    CHECK_AND_ASSERT_MES(!alt_chain.empty() || offset_gindex < main_outputs_count, false,
+      "Invalid confidential global output index " << offset_gindex);
+    if (!alt_chain.empty())
     {
       bool found = false;
-      for (auto alt_it = alt_chain.rbegin(); alt_it != alt_chain.rend(); alt_it++)
+      for (auto alt_it = alt_chain.rbegin(); alt_it != alt_chain.rend(); ++alt_it)
       {
-        auto it_aag = (*alt_it)->second.gindex_lookup_table.find(input_amount);
-        if (it_aag == (*alt_it)->second.gindex_lookup_table.end())
-        {
-          CHECK_AND_ASSERT_MES(alt_it != alt_chain.rbegin(), false, "internal error: was marked as amount_touched_altchain but unable to find on first entry");
-          //item supposed to be in main chain
-          break;
-        }
-        if (offset_gindex >= it_aag->second)
+        const uint64_t first = (*alt_it)->second.first_output_index;
+        if (offset_gindex >= first)
         {
           //source tx found in altchain
           //GOT IT!!
           //TODO: At the moment we ignore check of mix_attr against mixing to simplify alt chain check, but in future consider it for stronger validation
-          uint64_t local_offset = offset_gindex - it_aag->second;
+          uint64_t local_offset = offset_gindex - first;
           auto& alt_outputs = (*alt_it)->second.outputs;            
-          CHECK_AND_ASSERT_MES(local_offset < alt_outputs[input_amount].size(), false, "Internal error: local_offset=" << local_offset << " while alt_outputs[" << input_amount << " ].size()=" << alt_outputs.size());
-          const tx_out_v& out_in_alt = alt_outputs[input_amount][local_offset];
+          CHECK_AND_ASSERT_MES(local_offset < alt_outputs.size(), false, "Alternative global output index is out of range");
+          const tx_out_v& out_in_alt = alt_outputs[local_offset];
           
           uint64_t height_of_source_block = (*alt_it)->second.height;
           CHECK_AND_ASSERT_MES(height_of_current_alt_block > height_of_source_block, false, "Intenral error: height_of_current_alt_block > height_of_source_block failed");
@@ -6634,8 +6501,8 @@ bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
         continue;
       //otherwise lookup in main chain index
     }
-    auto out_ptr = m_db_outputs.get_subitem(input_amount, offset_gindex);
-    CHECK_AND_ASSERT_MES(out_ptr != nullptr, false, "global output was not found, amount: " << input_amount << ", gindex: " << offset_gindex << ", referred to by offset #" << pk_n);
+    auto out_ptr = m_db_outputs.get(offset_gindex);
+    CHECK_AND_ASSERT_MES(out_ptr != nullptr, false, "Global output was not found, gindex: " << offset_gindex << ", referred to by offset #" << pk_n);
     tx_id = out_ptr->tx_id;
     out_n = out_ptr->out_no;
 
@@ -6674,7 +6541,7 @@ bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
     // make sure it was actually found
 
     // let's disable this check due to missing equal check in main chain validation code
-    //TODO: implement more strict validation with next hard fork
+
     //CHECK_AND_ASSERT_MES(pk != null_pkey, false, "Can't determine output public key for offset " << pk_n << " in related tx: " << tx_id << ", out_n = " << out_n);
   }
 
@@ -6777,11 +6644,7 @@ bool blockchain_storage::update_alt_out_indexes_for_tx_in_block(const transactio
   for (const auto& ov : tx.vout)
     CHECK_AND_ASSERT_MES(ov.type() == typeid(tx_out_zarcanum), false, "Non-native alternative-chain output");
   for (const auto& ov : tx.vout)
-  {
-    if (abei.gindex_lookup_table.find(0) == abei.gindex_lookup_table.end())
-      abei.gindex_lookup_table[0] = m_db_outputs.get_item_size(0);
-    abei.outputs[0].emplace_back(boost::get<tx_out_zarcanum>(ov));
-  }
+    abei.outputs.emplace_back(boost::get<tx_out_zarcanum>(ov));
   return true;
 }
 //------------------------------------------------------------------
@@ -6796,18 +6659,9 @@ bool blockchain_storage::validate_alt_block_txs(const block& b, const crypto::ha
   // prepare data structure for output global indexes tracking within current alt chain
   if (alt_chain.size())
   {
-    //TODO: in this two lines we scarify memory to earn speed for algo, but need to be careful with RAM consuming on long switches
-    abei.gindex_lookup_table = alt_chain.back()->second.gindex_lookup_table;
-
-    //adjust indices for next alt block entry according to emount of pubkeys in txs of prev block
-    auto& prev_alt_outputs = alt_chain.back()->second.outputs;
-    for (auto it = prev_alt_outputs.cbegin(); it != prev_alt_outputs.cend(); it++)
-    {
-      auto it_amont_in_abs_ind = abei.gindex_lookup_table.find(it->first);
-      CHECK_AND_ASSERT_MES(it_amont_in_abs_ind != abei.gindex_lookup_table.end(), false, "internal error: not found amount " << it->first << "in gindex_lookup_table");
-      //increase index starter for amount of outputs in prev block
-      it_amont_in_abs_ind->second += it->second.size();
-    }
+    const auto& prev = alt_chain.back()->second;
+    CHECK_AND_ASSERT_MES(prev.outputs.size() <= std::numeric_limits<uint64_t>::max() - prev.first_output_index, false, "Alternative output index overflow");
+    abei.first_output_index = prev.first_output_index + prev.outputs.size();
     //generate set of alt block ids
     for (auto& ch : alt_chain)
     {
@@ -6818,7 +6672,7 @@ bool blockchain_storage::validate_alt_block_txs(const block& b, const crypto::ha
   else
   {
     // initialize alt chain entry with initial gindexes
-    calculate_local_gindex_lookup_table_for_height(split_height, abei.gindex_lookup_table);
+    abei.first_output_index = calculate_output_index_at_height(split_height);
   }
 
   if (is_pos_block(b))
@@ -6917,7 +6771,7 @@ bool blockchain_storage::is_block_fit_for_strategy(const block& blk, const std::
   }
 }
 //------------------------------------------------------------------
-bool blockchain_storage::collect_all_outs_in_block(uint64_t input_amount, uint64_t height, std::vector<confidential_decoy_data::out_entry>& outs) const
+bool blockchain_storage::collect_all_outs_in_block( uint64_t height, std::vector<confidential_decoy_data::out_entry>& outs) const
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
 
@@ -6926,15 +6780,13 @@ bool blockchain_storage::collect_all_outs_in_block(uint64_t input_amount, uint64
     return false;
   }
 
-  return collect_all_outs_in_block(input_amount, *m_db_blocks[height], outs);
+  return collect_all_outs_in_block(*m_db_blocks[height], outs);
 }
 //------------------------------------------------------------------
-bool blockchain_storage::collect_all_outs_in_block(uint64_t input_amount, const block_extended_info& bei, std::vector<confidential_decoy_data::out_entry>& outs) const
+bool blockchain_storage::collect_all_outs_in_block( const block_extended_info& bei, std::vector<confidential_decoy_data::out_entry>& outs) const
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
 
-  if (input_amount != 0)
-    return false;
   const uint64_t height = bei.height;
   const uint64_t mix_count = this->get_core_runtime_config().minimum_decoys;
 

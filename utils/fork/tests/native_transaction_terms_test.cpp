@@ -187,11 +187,12 @@ int main()
   if (!rejects_removed_tag<txin_v>(1) ||
       !rejects_removed_tag<txin_v>(2) ||
       !rejects_removed_tag<tx_out_v>(36) ||
+      !rejects_removed_tag<tx_out_v>(38) ||
       !rejects_removed_tag<signature_v>(42) ||
       !rejects_removed_tag<txout_ref_v>(25) ||
       !rejects_removed_tag<signature_v>(44))
     return 26;
-  for (unsigned char tag : {8, 14, 20, 29, 30, 31, 32, 73})
+  for (unsigned char tag : {8, 14, 20, 27, 29, 30, 31, 32, 73})
     if (!rejects_removed_tag<payload_items_v>(tag))
       return 27;
   if (!rejects_removed_tag<txin_v>(65) ||

@@ -26,7 +26,6 @@ DISABLE_VS_WARNINGS(4503)
   #include "core_fast_rpc_proxy.h"
 #endif
 //#include "daemon/daemon_commands_handler.h"
-//#include "common/miniupnp_helper.h"
 #include "view_iface.h"
 #include "wallet2.h"
 #include "wallet_id_adapter.h"

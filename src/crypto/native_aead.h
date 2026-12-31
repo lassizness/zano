@@ -12,6 +12,10 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <cstdint>
+#include <istream>
+#include <ostream>
+#include <limits>
 
 namespace crypto::native_aead
 {
@@ -23,7 +27,8 @@ inline constexpr size_t salt_size = 16;
 inline constexpr size_t max_payload = 64 * 1024 * 1024;
 
 enum class purpose { unsigned_tx, signed_tx, ionic_context, comment, service_body,
-                     isolated_body, isolated_sender_key, sender_derivation, seed_backup };
+                     isolated_body, isolated_sender_key, sender_derivation, seed_backup,
+                     wallet_keys, wallet_body, app_config, wallet_data };
 
 inline std::string_view label(purpose p)
 {
@@ -38,6 +43,10 @@ inline std::string_view label(purpose p)
     case purpose::isolated_sender_key: return "CryptoPlatform/v1/isolated-sender-key";
     case purpose::sender_derivation: return "CryptoPlatform/v1/sender-derivation";
     case purpose::seed_backup: return "CryptoPlatform/v1/seed-backup";
+    case purpose::wallet_keys: return "CryptoPlatform/v1/wallet-keys";
+    case purpose::wallet_body: return "CryptoPlatform/v1/wallet-body";
+    case purpose::app_config: return "CryptoPlatform/v1/app-config";
+    case purpose::wallet_data: return "CryptoPlatform/v1/wallet-data";
   }
   return {};
 }
@@ -155,9 +164,9 @@ inline bool open(std::string_view frame, std::string_view material, purpose p,
   return true;
 }
 
-inline bool password_key(std::string_view password, std::string_view salt, secret_key& key)
+inline bool password_key(std::string_view password, std::string_view salt, secret_key& key, bool allow_empty = false)
 {
-  return !password.empty() && salt.size() == salt_size
+  return (allow_empty || !password.empty()) && salt.size() == salt_size
     && EVP_PBE_scrypt(password.data(), password.size(),
       reinterpret_cast<const unsigned char*>(salt.data()), salt.size(),
       32768, 8, 1, 64ULL * 1024 * 1024, key.data.data(), key.data.size()) == 1;
@@ -185,4 +194,67 @@ inline bool open_seed(std::string_view encrypted, std::string_view password, std
   return password_key(password, encrypted.substr(0, salt_size), key)
     && open(encrypted.substr(salt_size), bytes(key.data), purpose::seed_backup, output, context);
 }
+
+// Archive records use independently authenticated CPA1 chunks. The record index
+// and length are bound to the encrypted wallet header; an authenticated empty
+// terminal record is mandatory. Chunks may not be reordered, spliced or truncated.
+inline constexpr size_t archive_chunk_size = 1024 * 1024;
+inline std::string archive_record_context(std::string_view header, uint64_t index, uint32_t length)
+{
+  std::string result(header);
+  for (unsigned i = 0; i < 8; ++i) result.push_back(static_cast<char>(index >> (8 * i)));
+  for (unsigned i = 0; i < 4; ++i) result.push_back(static_cast<char>(length >> (8 * i)));
+  return result;
+}
+
+inline bool seal_archive(std::string_view plaintext, std::string_view material,
+                         std::string_view header, std::ostream& out)
+{
+  uint64_t index = 0;
+  do
+  {
+    const uint32_t size = static_cast<uint32_t>(plaintext.size() < archive_chunk_size ? plaintext.size() : archive_chunk_size);
+    const auto context = archive_record_context(header, index, size);
+    std::string frame;
+    if (!seal(plaintext.substr(0, size), material, purpose::wallet_body, frame, context)) return false;
+    out.write(context.data() + context.size() - 4, 4);
+    out.write(frame.data(), static_cast<std::streamsize>(frame.size()));
+    if (!out) return false;
+    if (!size) return true;
+    plaintext.remove_prefix(size);
+    if (index == std::numeric_limits<uint64_t>::max()) return false;
+    ++index;
+  } while (true);
+}
+
+inline bool open_archive(std::istream& in, std::string_view material,
+                         std::string_view header, std::string& output)
+{
+  uint64_t index = 0;
+  std::string decoded;
+  struct wipe_on_exit { std::string& s; ~wipe_on_exit() { if (!s.empty()) OPENSSL_cleanse(s.data(), s.size()); } } wipe{decoded};
+  for (;;)
+  {
+    unsigned char length[4]{};
+    if (!in.read(reinterpret_cast<char*>(length), sizeof(length))) return false;
+    uint32_t size = 0;
+    for (unsigned i = 0; i < 4; ++i) size |= static_cast<uint32_t>(length[i]) << (8 * i);
+    if (size > archive_chunk_size) return false;
+    std::string frame(size + overhead, '\0'), chunk;
+    wipe_on_exit wipe_chunk{chunk};
+    if (!in.read(frame.data(), static_cast<std::streamsize>(frame.size())) ||
+        !open(frame, material, purpose::wallet_body, chunk, archive_record_context(header, index, size)) || chunk.size() != size)
+      return false;
+    if (!size)
+    {
+      if (in.peek() != std::char_traits<char>::eof() || in.bad()) return false;
+      output.swap(decoded);
+      return true;
+    }
+    if (size > decoded.max_size() - decoded.size() || index == std::numeric_limits<uint64_t>::max()) return false;
+    decoded.append(chunk);
+    ++index;
+  }
+}
+
 }

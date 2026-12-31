@@ -20,6 +20,13 @@ int main()
     assert(!accepts<decoys>(bad));
   }
   assert(!accepts<decoys>(R"({"batches":[{"heights":[1]}],"unknown":0})"));
+  using output = currency::COMMAND_RPC_GET_CONFIDENTIAL_OUTPUT::request;
+  assert(accepts<output>(R"({"index":0})"));
+  assert(!accepts<output>(R"({"amount":0,"i":0})"));
+  using submit = currency::COMMAND_RPC_SUBMITBLOCK::request;
+  assert(accepts<submit>(R"({"b":"00"})"));
+  assert(!accepts<submit>(R"({"b":"00","old_field":0})"));
+  assert(!accepts<submit>(R"(["00"])"));
   using transfer = tools::wallet_public::COMMAND_RPC_TRANSFER::request;
   assert(!accepts<transfer>(R"({"payment_id":""})"));
   assert(!accepts<transfer>(R"({"unlock_time":0})"));

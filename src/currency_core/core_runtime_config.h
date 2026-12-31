@@ -16,7 +16,6 @@ namespace currency
   struct core_runtime_config
   {
     uint64_t min_coinstake_age;
-    uint64_t pos_minimum_heigh; //height
     uint64_t tx_pool_min_fee;
     uint64_t tx_default_fee;
     uint64_t max_alt_blocks;
@@ -25,7 +24,6 @@ namespace currency
     uint64_t minimum_decoys;
     wide_difficulty_type max_pos_difficulty;
 
-    int minimum_peer_build = 600;
 
 
 
@@ -39,7 +37,6 @@ namespace currency
   {
     core_runtime_config pc{};
     pc.min_coinstake_age = POS_MINIMUM_COINSTAKE_AGE;
-    pc.pos_minimum_heigh = POS_START_HEIGHT;
     pc.tx_pool_min_fee = TX_MINIMUM_FEE;
     pc.tx_default_fee = TX_DEFAULT_FEE;
     pc.max_alt_blocks = CURRENCY_ALT_BLOCK_MAX_COUNT;

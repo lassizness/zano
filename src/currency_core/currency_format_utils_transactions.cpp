@@ -377,7 +377,7 @@ namespace currency
 
     //
     // outputs
-    // (all outputs are ZC outputs, because we require tx.version to be post-HF4)
+
     size_t tx_outs_count = tx.vout.size();
     CHECK_AND_ASSERT_EQ(tgc.asset_ids.size(),               tx_outs_count);
     CHECK_AND_ASSERT_EQ(tgc.blinded_asset_ids.size(),       tx_outs_count);

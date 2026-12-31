@@ -31,7 +31,6 @@
 #include "common/unordered_containers_boost_serialization.h"
 #include "common/atomics_boost_serialization.h"
 #include "storages/portable_storage_template_helper.h"
-#include "crypto/chacha.h"
 #include "crypto/hash.h"
 #include "i_core_rpc_proxy.h"
 #include "core_default_rpc_proxy.h"
@@ -130,7 +129,7 @@ namespace tools
   {
     block_chain_shortener m_chain;
     uint64_t m_minimum_height = WALLET_MINIMUM_HEIGHT_UNSET_CONST;
-    amount_gindex_to_transfer_id_container m_amount_gindex_to_transfer_id;
+    gindex_to_transfer_id_container m_gindex_to_transfer_id;
     transfer_container m_transfers;
     payment_container m_payments;
     std::unordered_map<crypto::key_image, size_t> m_key_images;
@@ -162,17 +161,8 @@ namespace tools
         LOG_PRINT_MAGENTA("Serializing file with ver: " << ver, LOG_LEVEL_0);
       }
 
-      // do not load wallet if data version is greather than the code version 
-      if (ver > WALLET_FILE_SERIALIZATION_VERSION)
-      {
-        LOG_PRINT_MAGENTA("Wallet file truncated due to WALLET_FILE_SERIALIZATION_VERSION is more then curren build", LOG_LEVEL_0);
-        return;
-      }
-      if (ver < WALLET_FILE_LAST_SUPPORTED_VERSION)
-      {
-        LOG_PRINT_MAGENTA("Wallet file truncated due to ver(" << ver << ") is less then WALLET_FILE_LAST_SUPPORTED_VERSION", LOG_LEVEL_0);
-        return;
-      }
+      if (ver != WALLET_FILE_SERIALIZATION_VERSION)
+        throw std::runtime_error("Unsupported wallet archive version");
 
       if (t_archive::is_saving::value)
       {
@@ -185,15 +175,13 @@ namespace tools
         a & formation_ver;
         if (formation_ver != CURRENCY_FORMATION_VERSION)
         {
-          LOG_PRINT_MAGENTA("Wallet file truncated due to mismatch CURRENCY_FORMATION_VERSION", LOG_LEVEL_0);
-          return;
+          throw std::runtime_error("Unsupported wallet network formation");
         }
       }
 
-      //convert from old version
       a & m_chain;
       a & m_minimum_height;
-      a & m_amount_gindex_to_transfer_id;
+      a & m_gindex_to_transfer_id;
       a & m_transfers;      
       a & m_key_images;
       a & m_unconfirmed_txs;
@@ -260,26 +248,16 @@ namespace tools
 
     struct keys_file_data
     {
-      uint8_t             version;
-      crypto::chacha_iv   iv;
-      std::string         account_data;
+      uint8_t version = 1;
+      std::string kdf_salt;
+      std::string account_data;
 
-      uint8_t             kdf_algo{0};
-      uint8_t             kdf_N_log2{0};
-      std::string         kdf_salt;
-      uint8_t             kdf_phase2_log2_reduction{0};
-
-
-      DEFINE_SERIALIZATION_VERSION(4)
+      DEFINE_SERIALIZATION_VERSION(1)
       BEGIN_SERIALIZE_OBJECT()
         VERSION_ENTRY(version)
-        FIELD(iv)
-        FIELD(account_data)
-        if (version != 4) return false;
-        FIELD(kdf_algo)
-        FIELD(kdf_N_log2)
+        if (version != 1) return false;
         FIELD(kdf_salt)
-        FIELD(kdf_phase2_log2_reduction)
+        FIELD(account_data)
       END_SERIALIZE()
     };
 
@@ -791,14 +769,14 @@ private:
     //void check_if_block_matched(uint64_t i, const crypto::hash& id, bool& block_found, bool& block_matched, bool& full_reset_needed);
     uint64_t detach_from_block_ids(uint64_t height);
     uint64_t get_wallet_minimum_height();
-    uint64_t get_directly_spent_transfer_index_by_input_in_tracking_wallet(uint64_t amount, const std::vector<currency::txout_ref_v> & key_offsets);
+    uint64_t get_directly_spent_transfer_index_by_input_in_tracking_wallet(const std::vector<currency::txout_ref_v> & key_offsets);
     uint64_t get_directly_spent_transfer_index_by_input_in_tracking_wallet(const currency::txin_zc_input& inzc);
     uint8_t out_get_mixin_attr(const currency::tx_out_v& out_t);
     const crypto::public_key& out_get_pub_key(const currency::tx_out_v& out_t);
-    bool expand_selection_with_zc_input(assets_selection_context& needed_money_map, uint64_t fake_outputs_count, std::vector<uint64_t>& selected_indexes);
+    bool add_required_native_input(assets_selection_context& needed_money_map, uint64_t fake_outputs_count, std::vector<uint64_t>& selected_indexes);
 
     void push_alias_info_to_extra_according_to_hf_status(const currency::extra_alias_entry& ai, std::vector<currency::extra_v>& extra);
-    void remove_transfer_from_amount_gindex_map(uint64_t tid);
+    void remove_transfer_from_gindex_map(uint64_t tid);
     uint64_t get_alias_cost(const std::string& alias);
     void append_heights_with_distribution(std::vector<uint64_t>& heights, size_t oversample, uint64_t preincluded_height, uint64_t min_height, decoy_selection_generator::dist_kind kind) const;
     void build_distribution_for_input(std::vector<uint64_t>& height_distrib, uint64_t own_height, uint64_t min_height, decoy_selection_generator::dist_kind kind) const;
@@ -951,7 +929,7 @@ namespace tools
 
       if (td.is_native_coin())
       {
-        WLT_LOG_L0("Spent native coins, transfer #" << tr_index << ", amount: " << currency::print_money_brief(td.amount()) << (td.is_zc() ? " (hidden), with tx: " : ", with tx: ") << get_transaction_hash(tx) << ", at height " << ptc.height <<
+        WLT_LOG_L0("Spent native coins, transfer #" << tr_index << ", amount: " << currency::print_money_brief(td.amount()) << " (hidden), with tx: " << get_transaction_hash(tx) << ", at height " << ptc.height <<
           "; flags: " << flags_before << " -> " << td.m_flags);
       }
       else

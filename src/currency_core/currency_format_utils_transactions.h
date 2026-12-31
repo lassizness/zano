@@ -63,7 +63,6 @@ namespace currency
       return real_output < outputs.size() && outputs[real_output].concealing_point != null_pkey;
     }
     bool is_native_coin() const { return asset_id == currency::native_coin_asset_id; }
-    uint64_t amount_for_global_output_index() const { return is_zc() ? 0 : amount; } // amount value for global outputs index, it's zero for outputs with hidden amounts
 
     BEGIN_SERIALIZE_OBJECT()
       FIELD(outputs)

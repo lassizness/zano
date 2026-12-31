@@ -158,11 +158,6 @@ namespace boost
       a & at.v;
     }
 
-    template <class Archive>
-    inline void serialize(Archive &a, currency::etc_tx_time &at, const boost::serialization::version_type ver)
-    {
-      a & at.v;
-    }
 
     template <class Archive>
     inline void serialize(Archive &a, currency::etc_tx_flags16_t&at, const boost::serialization::version_type ver)

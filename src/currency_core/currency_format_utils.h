@@ -292,40 +292,8 @@ namespace currency
   bool validate_password(const std::string& password); // validates allowed character set only
   bool validate_password(const std::string& password, size_t min_length, size_t max_length);
   void get_attachment_extra_info_details(const std::vector<attachment_v>& attachment, extra_attachment_info& eai);
-  bool construct_tx(const account_keys& sender_account_keys, 
-    const std::vector<tx_source_entry>& sources, 
-    const std::vector<tx_destination_entry>& destinations, 
-    const std::vector<attachment_v>& attachments,
-    transaction& tx, 
-    uint64_t tx_version,
-    uint8_t tx_outs_attr = CURRENCY_TO_KEY_OUT_RELAXED, 
-    bool shuffle = true);
 
-  bool construct_tx(const account_keys& sender_account_keys, 
-    const std::vector<tx_source_entry>& sources, 
-    const std::vector<tx_destination_entry>& destinations,
-    const std::vector<extra_v>& extra,
-    const std::vector<attachment_v>& attachments,
-    transaction& tx, 
-    uint64_t tx_version,
-    crypto::secret_key& one_time_secret_key,
-    uint8_t tx_outs_attr = CURRENCY_TO_KEY_OUT_RELAXED, 
-    bool shuffle = true,
-    uint64_t flags = 0);
 
-  bool construct_tx(const account_keys& sender_account_keys,
-    const std::vector<tx_source_entry>& sources,
-    const std::vector<tx_destination_entry>& destinations,
-    const std::vector<extra_v>& extra,
-    const std::vector<attachment_v>& attachments,
-    transaction& tx,
-    uint64_t tx_version,
-    crypto::secret_key& one_time_secret_key,
-    const account_public_address& crypt_account,
-    uint64_t expiration_time,
-    uint8_t tx_outs_attr = CURRENCY_TO_KEY_OUT_RELAXED,
-    bool shuffle = true,
-    uint64_t flags = 0);
 
   bool construct_tx(const account_keys& sender_account_keys,  const finalize_tx_param& param, finalized_tx& result);
   bool get_or_calculate_asset_id(const asset_descriptor_operation& ado, crypto::point_t* p_result_point, crypto::public_key* p_result_pub_key);
@@ -401,7 +369,6 @@ namespace currency
 
   // prints amount in format "3.14", "0.0"
   std::string print_money_brief(uint64_t amount, size_t decimal_point = CURRENCY_DISPLAY_DECIMAL_POINT);
-  uint64_t get_block_timestamp_from_miner_tx_extra(const block& b); // remove this function after HF4 -- sowle
   uint64_t get_block_datetime(const block& b);
   void set_block_datetime(uint64_t datetime, block& b);
 
@@ -428,7 +395,7 @@ namespace currency
   bool fill_tx_rpc_outputs(tx_rpc_extended_info& tei, const transaction& tx, const transaction_chain_entry* ptce);
 
   bool fill_block_rpc_details(block_rpc_extended_info& pei_rpc, const block_extended_info& bei_chain, const crypto::hash& h, uint64_t reward, bool reward_known);
-  void append_per_block_increments_for_tx(const transaction& tx, std::unordered_map<uint64_t, uint32_t>& gindices);
+  void append_per_block_increments_for_tx(const transaction& tx, uint64_t& count);
   std::string get_word_from_timestamp(uint64_t timestamp, bool use_password);
   uint64_t get_timestamp_from_word(std::string word, bool& password_used, const std::string& buff);
   uint64_t get_timestamp_from_word(std::string word, bool& password_used);
@@ -482,7 +449,7 @@ namespace currency
   size_t get_max_block_size();
   size_t get_max_tx_size();
   uint64_t get_block_reward(uint64_t height, size_t median_block_size, size_t current_block_size);
-  bool get_block_reward(bool is_pos, size_t median_size, size_t current_block_size, const boost::multiprecision::uint128_t& already_generated_coins, uint64_t &reward, uint64_t height);
+  bool get_block_reward(size_t median_size, size_t current_block_size, uint64_t &reward, uint64_t height);
   uint64_t get_base_block_reward(uint64_t height);
   bool is_native_payment_id(const payment_id_t& payment_id);
   payment_id_t generate_payment_id();
@@ -846,12 +813,6 @@ namespace currency
       tv.details_view = std::string("derivation_hash: ") + epee::string_tools::pod_to_hex(ee.derivation_hash) + "\n"
         + "encrypted_key_derivation: " + epee::string_tools::buff_to_hex_nodelimer(ee.encrypted_key_derivation);
 
-      return true;
-    }
-    bool operator()(const etc_tx_time& ee)
-    {
-      tv.type = "pos_time";
-      tv.short_view = std::string("timestamp: ") + std::to_string(ee.v) + " " + epee::misc_utils::get_internet_time_str(ee.v);
       return true;
     }
     bool operator()(const etc_tx_details_expiration_time& ee)

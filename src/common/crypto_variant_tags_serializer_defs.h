@@ -4,7 +4,6 @@
 #pragma once
 
 
-#include "crypto/chacha.h"
 #include "crypto/crypto.h"
 #include "crypto/hash.h"
 #include "crypto/crypto-sugar.h"

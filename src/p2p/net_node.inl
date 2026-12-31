@@ -378,63 +378,6 @@ namespace nodetool
     return true;
   }
   //-----------------------------------------------------------------------------------
-  namespace
-  {
-
-
-
-    template<typename T>
-    bool append_net_address(T& nodes, const std::string& addr)
-    {
-      using namespace boost::asio;
-
-      size_t pos = addr.find_last_of(':');
-      CHECK_AND_ASSERT_MES(std::string::npos != pos && addr.length() - 1 != pos && 0 != pos, false, "Failed to parse seed address from string: '" << addr << '\'');
-      std::string host = addr.substr(0, pos);
-      std::string port = addr.substr(pos + 1);
-      int iport = 0;
-      bool r = epee::string_tools::get_xtype_from_string(iport, port);
-      CHECK_AND_ASSERT_MES(r, false, "wrong port string format");
-      return append_net_address(nodes, host, iport);
-
-    }
-    template<typename T>
-    bool append_net_address(T& nodes, const std::string& host, int port)
-    {
-      using namespace boost::asio;
-
-      std::string portstr = std::to_string(port);
-
-      io_service io_srv;
-      ip::tcp::resolver resolver(io_srv);
-      ip::tcp::resolver::query query(host, portstr);
-      boost::system::error_code ec;
-      ip::tcp::resolver::iterator i = resolver.resolve(query, ec);
-      CHECK_AND_NO_ASSERT_MES(!ec, false, "Failed to resolve host name '" << host << "': " << ec.message() << ':' << ec.value());
-
-      ip::tcp::resolver::iterator iend;
-      for (; i != iend; ++i)
-      {
-        ip::tcp::endpoint endpoint = *i;
-        if (endpoint.address().is_v4())
-        {
-          nodetool::net_address na;
-          na.ip = boost::asio::detail::socket_ops::host_to_network_long(endpoint.address().to_v4().to_ulong());
-          na.port = endpoint.port();
-          nodes.push_back(na);
-          LOG_PRINT_L4("Added seed node: " << endpoint.address().to_v4().to_string(ec) << ':' << na.port);
-        }
-        else
-        {
-          LOG_PRINT_L2("IPv6 doesn't supported, skip '" << host << "' -> " << endpoint.address().to_v6().to_string(ec));
-        }
-      }
-
-      return true;
-    }
-  }
-
-  #define ADD_HARDCODED_SEED_NODE(host, port) append_net_address(m_seed_nodes, host, port);
   //-----------------------------------------------------------------------------------
   template<class t_payload_net_handler>
   bool node_server<t_payload_net_handler>::init(const boost::program_options::variables_map& vm)
@@ -581,11 +524,6 @@ namespace nodetool
         return;
       }
 
-      if (!m_payload_handler.is_remote_client_version_allowed(rsp.payload_data.client_version))
-      {
-        LOG_PRINT_CC_YELLOW(context, "COMMAND_HANDSHAKE Failed, wrong client version: " << rsp.payload_data.client_version << ", closing connection.", LOG_LEVEL_1);
-        return;
-      }
 
 
       if(!handle_remote_peerlist(rsp.local_peerlist, rsp.node_data.local_time, context))
@@ -1299,13 +1237,6 @@ namespace nodetool
       return 1;
     }
 
-    if (!m_payload_handler.is_remote_client_version_allowed(arg.payload_data.client_version))
-    {
-      LOG_PRINT_CCONTEXT_L2("COMMAND_HANDSHAKE: wrong client version: " << arg.payload_data.client_version << ", closing connection.");
-      drop_connection(context);
-      add_ip_fail(context.m_remote_ip);
-      return 1;
-    }
 
 
     if(!m_payload_handler.process_payload_sync_data(arg.payload_data, context, true))

@@ -1005,7 +1005,7 @@ bool simple_wallet::start_mining(const std::vector<std::string>& args)
   }
 
   COMMAND_RPC_START_MINING::response res;
-  bool r = net_utils::invoke_http_json_remote_command2(m_daemon_address + "/start_mining", req, res, m_http_client);
+  bool r = net_utils::invoke_http_json_rpc(m_daemon_address + "/json_rpc", "start_mining", req, res, m_http_client);
   std::string err = interpret_rpc_response(r, res.status);
   if (err.empty())
     success_msg_writer() << "Mining started in daemon";
@@ -1021,7 +1021,7 @@ bool simple_wallet::stop_mining(const std::vector<std::string>& args)
 
   COMMAND_RPC_STOP_MINING::request req;
   COMMAND_RPC_STOP_MINING::response res;
-  bool r = net_utils::invoke_http_json_remote_command2(m_daemon_address + "/stop_mining", req, res, m_http_client);
+  bool r = net_utils::invoke_http_json_rpc(m_daemon_address + "/json_rpc", "stop_mining", req, res, m_http_client);
   std::string err = interpret_rpc_response(r, res.status);
   if (err.empty())
     success_msg_writer() << "Mining stopped in daemon";
@@ -1736,7 +1736,7 @@ uint64_t simple_wallet::get_daemon_blockchain_height(std::string& err)
 {
   COMMAND_RPC_GET_HEIGHT::request req{};
   COMMAND_RPC_GET_HEIGHT::response res{};
-  bool r = net_utils::invoke_http_json_remote_command2(m_daemon_address + "/getheight", req, res, m_http_client);
+  bool r = net_utils::invoke_http_json_rpc(m_daemon_address + "/json_rpc", "getheight", req, res, m_http_client);
   err = interpret_rpc_response(r, res.status);
   return res.height;
 }
@@ -1745,7 +1745,7 @@ bool simple_wallet::check_whether_tx_send_possible()
 {
   COMMAND_RPC_GET_INFO::request req{};
   COMMAND_RPC_GET_INFO::response res{};
-  bool r = net_utils::invoke_http_json_remote_command2(m_daemon_address + "/getinfo", req, res, m_http_client);
+  bool r = net_utils::invoke_http_json_rpc(m_daemon_address + "/json_rpc", "getinfo", req, res, m_http_client);
   std::string err = interpret_rpc_response(r, res.status);
   if (!err.empty())
   {
@@ -3089,7 +3089,7 @@ bool check_if_file_looks_like_a_wallet(const std::wstring& wallet_)
     return false;
   }
 
-  if (wbh.m_signature != WALLET_FILE_SIGNATURE_V2 || wbh.m_ver != WALLET_FILE_BINARY_HEADER_VERSION_5)
+  if (wbh.m_signature != WALLET_FILE_SIGNATURE || wbh.m_ver != WALLET_FILE_BINARY_HEADER_VERSION)
   {
     return false;
   }

@@ -9,7 +9,7 @@
 Из корня клона:
 
 ```bash
-git submodule update --init --recursive -- contrib/miniupnp contrib/jwt-cpp
+git submodule update --init --recursive -- contrib/jwt-cpp
 export BOOST_ROOT=/path/to/boost
 export OPENSSL_ROOT_DIR=/path/to/openssl
 # Сборка подготовки genesis без отчёта:
@@ -81,7 +81,7 @@ build/fork-local/src/cryptoplatform-tool \
 В корне репозитория, после подготовки BOOST_ROOT и OPENSSL_ROOT_DIR:
 
 ```bash
-git submodule update --init --recursive -- contrib/miniupnp contrib/jwt-cpp
+git submodule update --init --recursive -- contrib/jwt-cpp
 python3 utils/fork/tests/configure_devnet_test.py
 check_dir=$(mktemp -d)
 python3 utils/fork/configure-devnet.py "$check_dir/fork_devnet_build_config.h" ''
@@ -138,7 +138,7 @@ FORK_DEVNET=1 FORK_DEVNET_GENESIS_REPORT="$HOME/cp-devnet-native/allocations.tsv
 
 ### Статус
 
-Для нативного профиля предусмотрены Python tests формата/отказа прежних отчётов, compile-time проверка версии 1 и bash syntax. Полная C++ сборка, сериализация с реальной криптографией и запуск сети на core-build остаются обязательным gate. Награда блока в RPC вычисляется по истории размеров блоков, а не по открытым суммам выходов или разнице эмиссии. `reward_known` / `last_block_reward_known` отличают неподтверждённое значение от известной награды; `amount_known` / `total_amount_known` обозначают скрытые суммы транзакций. Старый PoS-алгоритм и конструирование открытых, multisig и gateway входов удалены. Нативный codec использует allowlist входов, выходов, proof/signature/metadata и числовых ссылок на выходы. Запрещённые альтернативы удалены из реестра wire tags, чтение отклоняет их до разбора тела, запись отклоняет их до вывода тега. Разрешённые wire tags и порядок полей не изменены. Удалены старые sender/receiver payload structures, пустая legacy signature, типы старого multisig, escrow/HTLC, их wallet/RPC/GUI handlers, таблица multisig, устаревшие миграции БД и исторические исключения Zano, старый индекс genesis. Нативные wire tags актуальных входов, выходов и доказательств сохранены. Из production-типов, Boost-архивов, wire codec и helpers физически удалены открытые входы и выходы, NLSAG и вложенный тип цели открытого выхода; старые теги проверяются напрямую байтами. RPC больше не публикует transactions_volume_per_day: объёмы конфиденциальны. Количество транзакций сохранено. Нативный CTest включает 12 C++ регрессий и два запуска известных hash vectors, в том числе проверку криптографических доказательств, удалённых тегов и конфигурации версии 1. Исторические тестовые генераторы не перенесены, полная linked C++ проверка ещё не выполнена. Версии при formation=111: blockchain DB 126.3, wallet state 177, mempool archive 145, peer storage 127 (числа 117.3/136 в прежней записи были рассчитаны по другому formation).; несовместимая DB отклоняется без удаления данных. Для новой сборки используйте отдельные data-dir и новые шаблоны offline signing/Ionic Swap. Старые wallet-файлы не удаляйте: ключи следует сохранить, состояние пересинхронизировать. Устаревший Qt layout и WebChannel удалены; будущий интерфейс строится на нативном API.
+Для нативного профиля предусмотрены Python tests формата/отказа прежних отчётов, compile-time проверка версии 1 и bash syntax. Полная C++ сборка, сериализация с реальной криптографией и запуск сети на core-build остаются обязательным gate. Награда блока в RPC вычисляется по истории размеров блоков, а не по открытым суммам выходов или разнице эмиссии. `reward_known` / `last_block_reward_known` отличают неподтверждённое значение от известной награды; `amount_known` / `total_amount_known` обозначают скрытые суммы транзакций. Старый PoS-алгоритм и конструирование открытых, multisig и gateway входов удалены. Нативный codec использует allowlist входов, выходов, proof/signature/metadata и числовых ссылок на выходы. Запрещённые альтернативы удалены из реестра wire tags, чтение отклоняет их до разбора тела, запись отклоняет их до вывода тега. Разрешённые wire tags и порядок полей не изменены. Удалены старые sender/receiver payload structures, пустая legacy signature, типы старого multisig, escrow/HTLC, их wallet/RPC/GUI handlers, таблица multisig, устаревшие миграции БД и исторические исключения Zano, старый индекс genesis. Нативные wire tags актуальных входов, выходов и доказательств сохранены. Из production-типов, Boost-архивов, wire codec и helpers физически удалены открытые входы и выходы, NLSAG и вложенный тип цели открытого выхода; старые теги проверяются напрямую байтами. RPC больше не публикует transactions_volume_per_day: объёмы конфиденциальны. Количество транзакций сохранено. Нативный CTest включает 12 C++ регрессий и два запуска известных hash vectors, в том числе проверку криптографических доказательств, удалённых тегов и конфигурации версии 1. Исторические тестовые генераторы не перенесены, полная linked C++ проверка ещё не выполнена. Версии при formation=112: blockchain DB 127.3, wallet state 178, mempool archive 146, P2P archive 128 (числа 117.3/136 в прежней записи были рассчитаны по другому formation).; несовместимая DB отклоняется без удаления данных. Для новой сборки используйте отдельные data-dir и новые шаблоны offline signing/Ionic Swap. Старые wallet-файлы не удаляйте: новый формат не открывает их, восстановите ключи из seed или сохраните их предыдущей версией; состояние пересинхронизируется в новой сети. Устаревший Qt layout и WebChannel удалены; будущий интерфейс строится на нативном API.
 
 
 ## Proof Anchor v1 (native devnet)
@@ -202,7 +202,7 @@ the decoy RPC are retained solely for explicit rejection. The native variants no
 - Комментарии и private service attachments шифруются единым форматом. Изолированное вложение требует полноценного ключа траты; watch-only его не видит. Добавление изолированных вложений при доподписании не поддерживается. Обычное зашифрованное дополнение требует существующего конверта ключа.
 - Защищённый паролем seed: scrypt, случайная соль, AEAD, 62 слова. Незащищённый 26-словный seed сохраняет ключи и формат. Перед заменой бинарников экспортируйте незашифрованный seed старым кошельком в безопасной офлайн-среде; старый защищённый seed новый кошелёк не восстановит. Не удаляйте старый кошелёк, его ключи или данные.
 - Убраны устаревшие поля абсолютной блокировки и транзакционного payment ID. Созревание выходов, политика PoS и per-destination payment ID остаются.
-- Изменились сетевой идентификатор и форматы хранения (DB 126.3, wallet 177, pool 145): новая отдельная data-dir, без миграции старого devnet.
+- Изменились сетевой идентификатор и форматы хранения (DB 127.3, wallet 178, pool 146): новая отдельная data-dir, без миграции старого devnet.
 - Самостоятельные C++17 тесты (8, UBSan), Python (6) и bash syntax прошли. Новая linked проверка транзакционных payload, seed и прежние linked проверки ещё не запущены. Полная сборка и интеграционный devnet остаются gate; не готово для mainnet.
 
 ### Native release identity and wallet service API
@@ -228,3 +228,16 @@ Wallet RPC предназначен для server-to-server: запросы с �
 
 - [Инвентаризация зависимостей](DEPENDENCIES.md)
 - [Единый integration gate](NATIVE_INTEGRATION_GATE.md)
+
+
+### Финальный пакет очистки native v1
+
+PoS действует с genesis; активационные высоты и порог номера сборки Zano
+удалены. Сетевой идентификатор строится с доменом native-rules-v1.
+Выходы индексируются единым конфиденциальным индексом. JSON RPC использует
+/json_rpc, submitblock принимает объект b/explicit_txs, get_confidential_output
+принимает index. Для файлов кошелька, локального конфига и wallet-data RPC
+применяется CPA1; пароль локального файла обрабатывается scrypt и случайной
+солью, архив кошелька аутентифицируется целиком последовательностью записей.
+Не включайте старые данные в новую сеть. Все связанные проверки собраны
+в NATIVE_INTEGRATION_GATE.md.

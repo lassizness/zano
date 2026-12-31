@@ -23,9 +23,6 @@ namespace currency
     , m_core_inital_height(0)
     , m_want_stop(false)
     , m_last_median2local_time_difference(0)
-    , m_last_ntp2local_time_difference(0)
-    , m_debug_ip_address(0)
-    , m_disable_ntp(false)
   {
     if(!m_p2p)
       m_p2p = &m_p2p_stub;
@@ -41,7 +38,6 @@ namespace currency
   bool t_currency_protocol_handler<t_core>::init(const boost::program_options::variables_map& vm)
   {
     m_relay_que_thread = std::thread([this](){relay_que_worker();});
-    m_disable_ntp = true; // use the locally synchronized OS clock
     return true;
   }
   //------------------------------------------------------------------------------------------------------------------------  
@@ -272,9 +268,6 @@ namespace currency
     template<class t_core> 
     int t_currency_protocol_handler<t_core>::handle_notify_new_block(int command, NOTIFY_NEW_BLOCK::request& arg, currency_connection_context& context)
   {
-    //do not process requests if it comes from node wich is debugged
-    if (m_debug_ip_address != 0 && context.m_remote_ip == m_debug_ip_address)
-        return 1;
 
     if(context.m_state != currency_connection_context::state_normal)
       return 1;
@@ -418,12 +411,6 @@ namespace currency
   template<class t_core>
   int t_currency_protocol_handler<t_core>::handle_new_transaction_from_net(NOTIFY_OR_INVOKE_NEW_TRANSACTIONS::request& arg, NOTIFY_OR_INVOKE_NEW_TRANSACTIONS::response& rsp, currency_connection_context& context, bool is_notify)
   {
-    //do not process requests if it comes from node wich is debugged
-    if (m_debug_ip_address != 0 && context.m_remote_ip == m_debug_ip_address)
-    {
-      rsp.code = API_RETURN_CODE_ACCESS_DENIED;
-      return 1;
-    }
 
     //if(context.m_state != currency_connection_context::state_normal)
     //  return 1;
@@ -480,9 +467,6 @@ namespace currency
   template<class t_core> 
   int t_currency_protocol_handler<t_core>::handle_request_get_objects(int command, NOTIFY_REQUEST_GET_OBJECTS::request& arg, currency_connection_context& context)
   {
-    //do not process requests if it comes from node wich is debugged
-    if (m_debug_ip_address != 0 && context.m_remote_ip == m_debug_ip_address)
-      return 1;
 
     LOG_PRINT_L2("[HANDLE]NOTIFY_REQUEST_GET_OBJECTS: arg.blocks.size() = " << arg.blocks.size() << ", arg.txs.size()="<< arg.txs.size());
     LOG_PRINT_L3("[HANDLE]NOTIFY_REQUEST_GET_OBJECTS: " << ENDL << currency::print_kv_structure(arg));
@@ -542,9 +526,6 @@ namespace currency
     }
     --context.m_priv.m_expected_NOTIFY_RESPONSE_GET_OBJECTS_count;
 
-    //do not process requests if it comes from node wich is debugged
-    if (m_debug_ip_address != 0 && context.m_remote_ip == m_debug_ip_address)
-      return 1;    
 
     LOG_PRINT_L2("[HANDLE]NOTIFY_RESPONSE_GET_OBJECTS: arg.blocks.size()=" << arg.blocks.size() << ", arg.missed_ids.size()=" << arg.missed_ids.size() << ", arg.txs.size()=" << arg.txs.size());
     LOG_PRINT_L3("[HANDLE]NOTIFY_RESPONSE_GET_OBJECTS: " << ENDL << currency::print_kv_structure(arg));
@@ -737,9 +718,6 @@ namespace currency
   template<class t_core>
   int t_currency_protocol_handler<t_core>::handle_request_chain(int command, NOTIFY_REQUEST_CHAIN::request& arg, currency_connection_context& context)
   {
-    //do not process requests if it comes from node wich is debugged
-    if (m_debug_ip_address != 0 && context.m_remote_ip == m_debug_ip_address)
-      return 1;
 
     if (arg.block_ids.size() > CURRENCY_NOTIFY_REQUEST_CHAIN_MAX_BLOCKS_COUNT)
     {
@@ -957,14 +935,12 @@ namespace currency
   //------------------------------------------------------------------------------------------------------------------------
   #define TIME_SYNC_DELTA_RING_BUFFER_SIZE         8
   #define TIME_SYNC_DELTA_TO_LOCAL_MAX_DIFFERENCE  (60 * 5)               // max acceptable difference between time delta median among peers and local time (seconds)
-  #define TIME_SYNC_NTP_TO_LOCAL_MAX_DIFFERENCE    (60 * 5)               // max acceptable difference between NTP time and local time (seconds)
 
   template<class t_core>
   bool t_currency_protocol_handler<t_core>::add_time_delta_and_check_time_sync(int64_t time_delta)
   {
     CRITICAL_REGION_LOCAL(m_time_deltas_lock);
 
-    auto get_core_time = [this] { return m_core.get_blockchain_storage().get_core_runtime_config().get_core_time(); };
 
     m_time_deltas.push_back(time_delta);
     while (m_time_deltas.size() > TIME_SYNC_DELTA_RING_BUFFER_SIZE)
@@ -977,57 +953,15 @@ namespace currency
 
     m_last_median2local_time_difference = epee::misc_utils::median(time_deltas_copy);
     LOG_PRINT_MAGENTA("TIME: network time difference is " << m_last_median2local_time_difference << " (max is " << TIME_SYNC_DELTA_TO_LOCAL_MAX_DIFFERENCE << ")", ((m_last_median2local_time_difference >= 3) ? LOG_LEVEL_2 : LOG_LEVEL_3));
-    if (std::abs(m_last_median2local_time_difference) > TIME_SYNC_DELTA_TO_LOCAL_MAX_DIFFERENCE)
-    {
-      // treat as error getting ntp time
-      if (m_disable_ntp)
-      {
-        LOG_PRINT_RED("TIME: network time difference is " << m_last_median2local_time_difference << " (max is " << TIME_SYNC_DELTA_TO_LOCAL_MAX_DIFFERENCE << ") while NTP is disabled", LOG_LEVEL_0);
-        return false;
-      }
-      int64_t ntp_time = tools::get_ntp_time();
-      LOG_PRINT_L2("NTP: received time " << ntp_time << " (" << epee::misc_utils::get_time_str_v2(ntp_time) << "), diff: " << std::showpos << get_core_time() - ntp_time);
-      if (ntp_time == 0)
-      {
-        // error geting ntp time
-        LOG_PRINT_RED("TIME: network time difference is " << m_last_median2local_time_difference << " (max is " << TIME_SYNC_DELTA_TO_LOCAL_MAX_DIFFERENCE << ") but NTP servers did not respond", LOG_LEVEL_0);
-        return false;
-      }
-
-      // got ntp time correctly
-      // update local time, because getting ntp time could be time consuming
-      uint64_t local_time_2 = get_core_time();
-      m_last_ntp2local_time_difference = local_time_2 - ntp_time;
-      if (std::abs(m_last_ntp2local_time_difference) > TIME_SYNC_NTP_TO_LOCAL_MAX_DIFFERENCE)
-      {
-        // local time is out of sync
-        LOG_PRINT_RED("TIME: network time difference is " << m_last_median2local_time_difference << " (max is " << TIME_SYNC_DELTA_TO_LOCAL_MAX_DIFFERENCE << "), NTP time difference is " <<
-          m_last_ntp2local_time_difference << " (max is " << TIME_SYNC_NTP_TO_LOCAL_MAX_DIFFERENCE << ")", LOG_LEVEL_0);
-        return false;
-      }
-
-      // NTP time is OK
-      LOG_PRINT_YELLOW("TIME: network time difference is " << m_last_median2local_time_difference << " (max is " << TIME_SYNC_DELTA_TO_LOCAL_MAX_DIFFERENCE << "), NTP time difference is " <<
-        m_last_ntp2local_time_difference << " (max is " << TIME_SYNC_NTP_TO_LOCAL_MAX_DIFFERENCE << ")", LOG_LEVEL_1);
-    }
-
-    return true;
+    return std::abs(m_last_median2local_time_difference) <= TIME_SYNC_DELTA_TO_LOCAL_MAX_DIFFERENCE;
   }
   //------------------------------------------------------------------------------------------------------------------------
   template<class t_core>
-  bool t_currency_protocol_handler<t_core>::get_last_time_sync_difference(int64_t& last_median2local_time_difference, int64_t& last_ntp2local_time_difference)
+  bool t_currency_protocol_handler<t_core>::get_last_time_sync_difference(int64_t& difference)
   {
     CRITICAL_REGION_LOCAL(m_time_deltas_lock);
-    last_median2local_time_difference = m_last_median2local_time_difference;
-    last_ntp2local_time_difference = m_last_ntp2local_time_difference;
-
-    return !(std::abs(m_last_median2local_time_difference) > TIME_SYNC_DELTA_TO_LOCAL_MAX_DIFFERENCE && std::abs(m_last_ntp2local_time_difference) > TIME_SYNC_NTP_TO_LOCAL_MAX_DIFFERENCE);
-  }
-  template<class t_core>
-  void t_currency_protocol_handler<t_core>::set_to_debug_mode(uint32_t ip)
-  {
-    m_debug_ip_address = ip;
-    LOG_PRINT_L0("debug mode is set for IP " << epst::get_ip_string_from_int32(m_debug_ip_address));
+    difference = m_last_median2local_time_difference;
+    return std::abs(difference) <= TIME_SYNC_DELTA_TO_LOCAL_MAX_DIFFERENCE;
   }
   //------------------------------------------------------------------------------------------------------------------------
   template<class t_core> 
@@ -1044,9 +978,6 @@ namespace currency
     
 
 
-    //do not process requests if it comes from node wich is debugged
-    if (m_debug_ip_address != 0 && context.m_remote_ip == m_debug_ip_address)
-      return 1;
 
     LOG_PRINT_L2("[HANDLE]NOTIFY_RESPONSE_CHAIN_ENTRY: m_block_ids.size()=" << arg.m_block_ids.size() 
       << ", m_start_height=" << arg.start_height << ", m_total_height=" << arg.total_height);
@@ -1130,29 +1061,7 @@ namespace currency
   }
   //------------------------------------------------------------------------------------------------------------------------
   //------------------------------------------------------------------------------------------------------------------------
-  template<class t_core>
-  bool t_currency_protocol_handler<t_core>::is_remote_client_version_allowed(int build_number, size_t min_allowed_build_number /*= SIZE_MAX*/) const
-  {
-    if (min_allowed_build_number == SIZE_MAX)
-      min_allowed_build_number = m_core.get_blockchain_storage().get_core_runtime_config().minimum_peer_build;
-
-    if (build_number < static_cast<int>(min_allowed_build_number))
-      return false;
-
-    return true;
-  }
   //------------------------------------------------------------------------------------------------------------------------
-  template<class t_core>
-  bool t_currency_protocol_handler<t_core>::is_remote_client_version_allowed(const std::string& client_version) const
-  {
-    int major = -1, minor = -1, revision = -1, build_number = -1;
-    std::string commit_id;
-    bool dirty = false;
-    if (!tools::parse_client_version(client_version, major, minor, revision, build_number, commit_id, dirty))
-      return false;
-
-    return is_remote_client_version_allowed(build_number);
-  }
   //------------------------------------------------------------------------------------------------------------------------
   //------------------------------------------------------------------------------------------------------------------------
   //-----------------------------------------------------------------------------------------------------------------------  

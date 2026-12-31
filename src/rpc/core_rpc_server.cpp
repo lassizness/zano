@@ -165,7 +165,7 @@ namespace currency
     res.max_net_seen_height = std::max(m_p2p.get_payload_object().get_max_seen_height(), res.height);
     res.synchronization_start_height = std::min(m_p2p.get_payload_object().get_core_inital_height(), res.max_net_seen_height);
 
-    res.pos_allowed = m_core.get_blockchain_storage().is_pos_allowed();
+    res.pos_allowed = true;
     wide_difficulty_type pos_diff = m_core.get_blockchain_storage().get_cached_next_difficulty(true);
     res.pos_difficulty = pos_diff.convert_to<std::string>();
     res.pow_difficulty = m_core.get_blockchain_storage().get_cached_next_difficulty(false).convert_to<uint64_t>();
@@ -178,8 +178,8 @@ namespace currency
     //
     if (req.flags&COMMAND_RPC_GET_INFO_FLAG_NET_TIME_DELTA_MEDIAN)
     {
-      int64_t last_median2local_time_diff, last_ntp2local_time_diff;
-      if (!m_p2p.get_payload_object().get_last_time_sync_difference(last_median2local_time_diff, last_ntp2local_time_diff))
+      int64_t last_median2local_time_diff;
+      if (!m_p2p.get_payload_object().get_last_time_sync_difference(last_median2local_time_diff))
         res.net_time_delta_median = 1;
     }
     if (req.flags&COMMAND_RPC_GET_INFO_FLAG_CURRENT_NETWORK_HASHRATE_50)
@@ -244,8 +244,8 @@ namespace currency
       if (last_pos_block_ptr)
         res.pos_block_ts_shift_vs_actual = last_pos_block_ptr->bl.timestamp - get_block_datetime(last_pos_block_ptr->bl);
     }
-    if (req.flags&COMMAND_RPC_GET_INFO_FLAG_OUTS_STAT)
-      m_core.get_blockchain_storage().get_outs_index_stat(res.outs_stat);
+    if (req.flags&COMMAND_RPC_GET_INFO_FLAG_CONFIDENTIAL_OUTPUTS_COUNT)
+      res.confidential_outputs_count = m_core.get_blockchain_storage().get_confidential_outputs_count();
 
     if (req.flags&COMMAND_RPC_GET_INFO_FLAG_PERFORMANCE)
     {
@@ -626,17 +626,11 @@ namespace currency
       res.status = API_RETURN_CODE_DISCONNECTED;
       return true;
     }
-    res.pos_mining_allowed = m_core.get_blockchain_storage().is_pos_allowed();
-    if (!res.pos_mining_allowed)
-    {
-      res.status = API_RETURN_CODE_NOT_FOUND;
-      return true;
-    }
+    res.pos_mining_allowed = true;
 
     res.pos_sequence_factor_is_good = true;
-    uint64_t new_block_expected_height = m_core.get_blockchain_storage().get_top_block_height() + 1;
     size_t new_block_expected_sequence_factor = m_core.get_blockchain_storage().get_current_sequence_factor(true);
-    if (new_block_expected_height > BLOCKCHAIN_HEIGHT_FOR_POS_STRICT_SEQUENCE_LIMITATION && new_block_expected_sequence_factor > BLOCK_POS_STRICT_SEQUENCE_LIMIT)
+    if (new_block_expected_sequence_factor > BLOCK_POS_STRICT_SEQUENCE_LIMIT)
       res.pos_sequence_factor_is_good = false;
 
     res.pos_basic_difficulty = m_core.get_blockchain_storage().get_next_diff_conditional(true).convert_to<std::string>();
@@ -720,7 +714,7 @@ namespace currency
     return true;
   }
   //------------------------------------------------------------------------------------------------------------------------------
-  bool core_rpc_server::on_get_out_info(const COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES_BY_AMOUNT::request& req, COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES_BY_AMOUNT::response& res, connection_context& cntx)
+  bool core_rpc_server::on_get_confidential_output(const COMMAND_RPC_GET_CONFIDENTIAL_OUTPUT::request& req, COMMAND_RPC_GET_CONFIDENTIAL_OUTPUT::response& res, connection_context& cntx)
   {
     if (!m_core.get_blockchain_storage().get_global_index_details(req, res))
       res.status = API_RETURN_CODE_NOT_FOUND;
@@ -1293,52 +1287,8 @@ namespace currency
     return true;
   }
   //------------------------------------------------------------------------------------------------------------------------------
-  bool core_rpc_server::on_submitblock(const COMMAND_RPC_SUBMITBLOCK::request& req, COMMAND_RPC_SUBMITBLOCK::response& res, epee::json_rpc::error& error_resp, connection_context& cntx)
-  {
-    CHECK_CORE_READY_WE();
-    if(req.size()!=1)
-    {
-      error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
-      error_resp.message = "Wrong param";
-      return false;
-    }
-    blobdata blockblob;
-    if(!string_tools::parse_hexstr_to_binbuff(req[0], blockblob))
-    {
-      error_resp.code = CORE_RPC_ERROR_CODE_WRONG_BLOCKBLOB;
-      error_resp.message = "Wrong block blob";
-      return false;
-    }
-    
-    block b = AUTO_VAL_INIT(b);
-    if(!parse_and_validate_block_from_blob(blockblob, b))
-    {
-      error_resp.code = CORE_RPC_ERROR_CODE_WRONG_BLOCKBLOB;
-      error_resp.message = "Wrong block blob";
-      return false;
-    }
-
-    block_verification_context bvc = AUTO_VAL_INIT(bvc);
-    if(!m_core.handle_block_found(b, &bvc))
-    {
-      if (bvc.m_added_to_altchain)
-      {
-        error_resp.code = CORE_RPC_ERROR_CODE_BLOCK_ADDED_AS_ALTERNATIVE;
-        error_resp.message = "Block added as alternative";
-        return false;
-      }
-      error_resp.code = CORE_RPC_ERROR_CODE_BLOCK_NOT_ACCEPTED;
-      error_resp.message = "Block not accepted";
-
-      do_explicit_block_simulations();
-      return false;
-    }
-
-    res.status = "OK";
-    return true;
-  }  
   //------------------------------------------------------------------------------------------------------------------------------
-  bool core_rpc_server::on_submitblock2(const COMMAND_RPC_SUBMITBLOCK2::request& req, COMMAND_RPC_SUBMITBLOCK2::response& res, epee::json_rpc::error& error_resp, connection_context& cntx)
+  bool core_rpc_server::on_submitblock(const COMMAND_RPC_SUBMITBLOCK::request& req, COMMAND_RPC_SUBMITBLOCK::response& res, epee::json_rpc::error& error_resp, connection_context& cntx)
   {
     CHECK_CORE_READY_WE();
 

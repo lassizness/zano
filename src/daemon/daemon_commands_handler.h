@@ -40,7 +40,6 @@ public:
     m_cmd_binder.set_handler("print_bc", boost::bind(&daemon_commands_handler::print_bc, this, ph::_1), "Print blockchain info in a given blocks range, print_bc <begin_height> [<end_height>]");
     m_cmd_binder.set_handler("print_bc_tx", boost::bind(&daemon_commands_handler::print_bc_tx, this, ph::_1), "Print blockchain info with trnsactions in a given blocks range, print_bc <begin_height> [<end_height>]");
     //m_cmd_binder.set_handler("print_bci", boost::bind(&daemon_commands_handler::print_bci, this, ph::_1));
-    m_cmd_binder.set_handler("print_bc_outs", boost::bind(&daemon_commands_handler::print_bc_outs, this, ph::_1));
     m_cmd_binder.set_handler("print_market", boost::bind(&daemon_commands_handler::print_market, this, ph::_1));
     m_cmd_binder.set_handler("print_bc_outs_stats", boost::bind(&daemon_commands_handler::print_bc_outs_stats, this, ph::_1));
     m_cmd_binder.set_handler("print_block", boost::bind(&daemon_commands_handler::print_block, this, ph::_1), "Print block, print_block <block_hash> | <block_height>");
@@ -78,7 +77,6 @@ public:
     m_cmd_binder.set_handler("print_tx_from_hex_blob", boost::bind(&daemon_commands_handler::print_tx_from_hex_blob, this, ph::_1), "Unserialize transaction from hex binary data to json-like representation");
     m_cmd_binder.set_handler("print_tx_outputs_usage", boost::bind(&daemon_commands_handler::print_tx_outputs_usage, this, ph::_1), "Analyse if tx outputs for involved in subsequent transactions");
     m_cmd_binder.set_handler("print_difficulties_of_last_n_blocks", boost::bind(&daemon_commands_handler::print_difficulties_of_last_n_blocks, this, ph::_1), "Print difficulties of last n blocks");
-    m_cmd_binder.set_handler("debug_remote_node_mode", boost::bind(&daemon_commands_handler::debug_remote_node_mode, this, ph::_1), "<ip-address> - If node got connected put node into 'debug mode' i.e. no sync process of other communication except ping responses, maintenance secrete key will be requested"); 
     m_cmd_binder.set_handler("full_db_cache_warmup", boost::bind(&daemon_commands_handler::full_db_cache_warmup, this, ph::_1), "(Experimental) Perform full DB loading to RAM cache(make sense only with big numbers passed to --db-cache-l2 option)");
     m_cmd_binder.set_handler("print_cache_state", boost::bind(&daemon_commands_handler::print_cache_state, this, ph::_1), "Print db l2 cache state");
     m_cmd_binder.set_handler("reload_p2p_manual_config", boost::bind(&daemon_commands_handler::reload_p2p_manual_config, this, ph::_1), "Reload manual p2p config from '" P2P_MANUAL_CONFIG_FILENAME "'");
@@ -191,16 +189,6 @@ private:
   }
 
   //--------------------------------------------------------------------------------
-  bool print_bc_outs(const std::vector<std::string>& args)
-  {
-    if (args.size() != 1)
-    {
-      std::cout << "need file path as parameter" << ENDL;
-      return true;
-    }
-    m_srv.get_payload_object().get_core().print_blockchain_outs(args[0]);
-    return true;
-  }
   //--------------------------------------------------------------------------------
   bool print_market(const std::vector<std::string>& args)
   {
@@ -869,23 +857,6 @@ private:
     return true;
   }
   //--------------------------------------------------------------------------------
-  bool debug_remote_node_mode(const std::vector<std::string>& args)
-  {
-    if (args.empty())
-    {
-      std::cout << "expected: ip address" << std::endl;
-      return true;
-    }
-    uint32_t ip = AUTO_VAL_INIT(ip);
-    if (!string_tools::get_ip_int32_from_string(ip, args.front()))
-    {
-      std::cout << "expected: ip address" << std::endl;
-      return true;
-    }
-    m_srv.get_payload_object().set_to_debug_mode(ip);
-
-    return true;
-  }
   //--------------------------------------------------------------------------------
   bool full_db_cache_warmup(const std::vector<std::string>& args)
   {

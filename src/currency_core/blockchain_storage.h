@@ -165,27 +165,13 @@ namespace currency
       bool all_tx_ins_have_explicit_native_asset_ids = true;   // output
     };
 
-    // == Output indexes local lookup table conception ==
-    // Main chain gindex table (outputs_container) contains data which is valid only for the most recent block.
-    // Thus it can't be used to get output's global index for any arbitrary height because there's no height data.
-    // Having local gindex lookup table for a given height one could retrieve global output index table as it was
-    // at the given height using the following algorithm:
-    //
-    // local_gindex_lookup_table = calculate_local_gindex_lookup_table_for_height(height)
-    // if amount exists in local_gindex_lookup_table:
-    //   retrieve gindex from local_gindex_lookup_table   # there are outputs having given amount after the given height
-    // else:
-    //   retrieve gindex from main chain gindex table     # not outputs having given amount are present after the given height
-    //
-
     struct alt_block_extended_info: public block_extended_info
     {
-      // {amount -> gindex } output global index lookup table for this altblock (if an amount isn't present -- it's retreived from main outputs_container)
-      std::map<uint64_t, uint64_t> gindex_lookup_table; 
-      
-      // {amount -> outs} map of outputs' appeared in this alt block ( index_in_vector == output_gindex - gindex_lookup_table[output_amount] )
-      std::map<uint64_t, std::vector<tx_out_v> > outputs;
-      
+      // All outputs share one global index space. Each alternative block owns
+      // a contiguous range beginning at first_output_index.
+      uint64_t first_output_index = 0;
+      std::vector<tx_out_v> outputs;
+
       //date added to alt chain storage
       uint64_t timestamp; 
       
@@ -197,7 +183,7 @@ namespace currency
 
     typedef std::unordered_map<crypto::hash, block_extended_info> blocks_ext_by_hash;
 
-    typedef tools::db::basic_key_to_array_accessor<uint64_t, global_output_entry, false>  outputs_container; // out_amount => ['global_output', ...]
+    typedef tools::db::array_accessor<global_output_entry, false> outputs_container;
     typedef tools::db::cached_key_value_accessor<crypto::key_image, uint64_t, false, false> key_images_container;
     typedef std::list<epee::misc_utils::triple<std::shared_ptr<const block_extended_info>, std::list<std::shared_ptr<const transaction_chain_entry> >, std::shared_ptr<const transaction_chain_entry> > > blocks_direct_container;
 
@@ -240,7 +226,7 @@ namespace currency
     bool get_proof_anchor(const crypto::hash& tx_id, std::string& root, uint64_t& height,
       crypto::hash& block_id, uint64_t& confirmations, crypto::hash& genesis_id) const;
     bool search_by_id(const crypto::hash& id, std::list<std::string>& res) const;
-    bool get_global_index_details(const COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES_BY_AMOUNT::request& req, COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES_BY_AMOUNT::response & resp) const;
+    bool get_global_index_details(const COMMAND_RPC_GET_CONFIDENTIAL_OUTPUT::request& req, COMMAND_RPC_GET_CONFIDENTIAL_OUTPUT::response & resp) const;
     bool get_alternative_blocks(std::list<block>& blocks) const;
     size_t get_alternative_blocks_count() const;
     crypto::hash get_block_id_by_height(uint64_t height) const;
@@ -254,8 +240,8 @@ namespace currency
     //void get_all_known_block_ids(std::list<crypto::hash> &main, std::list<crypto::hash> &alt, std::list<crypto::hash> &invalid) const;
     bool is_block_fit_for_strategy(uint64_t h, const std::string& strategy) const;
     bool is_block_fit_for_strategy(const block& blk, const std::string& strategy) const;
-    bool collect_all_outs_in_block(uint64_t input_amount, uint64_t height, std::vector<confidential_decoy_data::out_entry>& outs) const;
-    bool collect_all_outs_in_block(uint64_t input_amount, const block_extended_info& bei, std::vector<confidential_decoy_data::out_entry>& outs) const;
+    bool collect_all_outs_in_block( uint64_t height, std::vector<confidential_decoy_data::out_entry>& outs) const;
+    bool collect_all_outs_in_block( const block_extended_info& bei, std::vector<confidential_decoy_data::out_entry>& outs) const;
 
 
     bc_attachment_services_manager& get_attachment_services_manager(){ return m_services_mgr; }
@@ -299,7 +285,6 @@ namespace currency
     bool have_block_main(const crypto::hash& id) const;
     bool have_block_alt(const crypto::hash& id) const;
     size_t get_total_transactions()const;
-    bool get_outs(uint64_t amount, std::list<crypto::public_key>& pkeys)const;
     bool get_short_chain_history(std::list<crypto::hash>& ids)const;
     bool find_blockchain_supplement(const std::list<crypto::hash>& qblock_ids, NOTIFY_RESPONSE_CHAIN_ENTRY::request& resp)const;
     bool find_blockchain_supplement(const std::list<crypto::hash>& qblock_ids, uint64_t& starter_offset)const;
@@ -338,7 +323,6 @@ namespace currency
     uint64_t get_current_hashrate(size_t aprox_count)const;
     uint64_t get_seconds_between_last_n_block(size_t n)const;
     boost::multiprecision::uint128_t total_coins()const;
-    bool is_pos_allowed()const;
     bool is_non_pruning_mode_enabled() const { return m_non_pruning_mode_enabled; }
     void override_non_pruning_mode_state_after_init(bool enabled) { m_non_pruning_mode_enabled = enabled; } // primarally for tests, consider moving into core runtime config in future
     uint64_t get_tx_fee_median()const;
@@ -358,7 +342,6 @@ namespace currency
     bool is_tx_expired(const transaction& tx) const;
     std::shared_ptr<const transaction_chain_entry> find_key_image_and_related_tx(const crypto::key_image& ki, crypto::hash& id_result) const;
 
-    // returns true as soon as the hardfork is active for the NEXT upcoming block (not for the top block in the blockchain storage)
 
 
     bool fill_tx_rpc_inputs(tx_rpc_extended_info& tei, const transaction& tx) const;
@@ -497,13 +480,12 @@ namespace currency
     std::string get_blockchain_string(uint64_t start_index, uint64_t end_index) const;
     void print_blockchain_with_tx(uint64_t start_index, uint64_t end_index) const;
     void print_blockchain_index() const;
-    void print_blockchain_outs(const std::string& file) const;
     void print_blockchain_outs_stats() const;
     void print_db_cache_perfeormance_data() const;
     void measure_db_performance() const;
     void print_last_n_difficulty_numbers(uint64_t n) const;
     bool calc_tx_cummulative_blob(const block& bl)const;
-    bool get_outs_index_stat(outs_index_stat& outs_stat)const;
+    uint64_t get_confidential_outputs_count() const;
     bool print_lookup_key_image(const crypto::key_image& ki) const;
     void reset_db_cache() const;
     void clear_altblocks();
@@ -531,7 +513,7 @@ namespace currency
     typedef tools::db::cached_key_value_accessor<account_public_address, std::list<default_alias_entry>, true, false> address_to_default_alias_container;
 
     typedef tools::db::cached_key_value_accessor<uint64_t, uint64_t, false, true> solo_options_container;
-    typedef tools::db::basic_key_value_accessor<uint32_t, block_gindex_increments, true> per_block_gindex_increments_container; // height => [(amount, gindex_increment), ...]
+    typedef tools::db::basic_key_value_accessor<uint32_t, block_gindex_increments, true> per_block_gindex_increments_container; // height => confidential output count
     
     typedef tools::db::cached_key_value_accessor<crypto::public_key, std::list<asset_descriptor_operation>, true, false> assets_container; // TODO @#@# consider storing tx_id as well for reference -- sowle 
 
@@ -706,9 +688,9 @@ namespace currency
     bool enum_blockchain(visitor_t& v, const alt_chain_type& alt_chain = alt_chain_type(), uint64_t split_height = 0) const;
 
 
-    void push_block_to_per_block_increments(uint64_t height_, std::unordered_map<uint64_t, uint32_t>& gindices);
+    void push_block_to_per_block_increments(uint64_t height_, uint64_t count);
     void pop_block_from_per_block_increments(uint64_t height_);
-    void calculate_local_gindex_lookup_table_for_height(uint64_t split_height, std::map<uint64_t, uint64_t>& increments) const;
+    uint64_t calculate_output_index_at_height(uint64_t split_height) const;
     void do_erase_altblock(alt_chain_container::iterator it);
     uint64_t get_blockchain_launch_timestamp()const;
     bool is_output_allowed_for_input(const tx_out_v& out_v, const txin_v& in_v, uint64_t top_minus_source_height) const;
@@ -757,15 +739,14 @@ namespace currency
   bool blockchain_storage::scan_outputkeys_for_indexes(const transaction &validated_tx, const txin_v& verified_input, visitor_t& vis, uint64_t& max_related_block_height, scan_for_keys_context& scan_context) const
   {
     CHECK_AND_ASSERT_MES(verified_input.type() == typeid(txin_zc_input), false, "Native ring inputs must be confidential");
-    const uint64_t amount = 0;
     const std::vector<txout_ref_v>& key_offsets = get_key_offsets_from_txin_v(verified_input);
 
     CRITICAL_REGION_LOCAL(m_read_lock);
     TIME_MEASURE_START_PD(tx_check_inputs_loop_scan_outputkeys_get_item_size);
 
-    uint64_t outs_count_for_amount = m_db_outputs.get_item_size(amount);
+    uint64_t outputs_count = m_db_outputs.size();
     TIME_MEASURE_FINISH_PD(tx_check_inputs_loop_scan_outputkeys_get_item_size);
-    if (!outs_count_for_amount)
+    if (!outputs_count)
       return false;
     TIME_MEASURE_START_PD(tx_check_inputs_loop_scan_outputkeys_relative_to_absolute);
     std::vector<txout_ref_v> absolute_offsets = relative_output_offsets_to_absolute(key_offsets);
@@ -776,12 +757,12 @@ namespace currency
     {
       TIME_MEASURE_START_PD(tx_check_inputs_loop_scan_outputkeys_loop_get_subitem);
       const uint64_t i = boost::get<uint64_t>(o);
-      if (i >= outs_count_for_amount)
+      if (i >= outputs_count)
       {
-        LOG_ERROR("Wrong index in transaction inputs: " << i << ", expected maximum " << outs_count_for_amount - 1);
+        LOG_ERROR("Wrong index in transaction inputs: " << i << ", expected maximum " << outputs_count - 1);
         return false;
       }
-      auto out_ptr = m_db_outputs.get_subitem(amount, i);
+      auto out_ptr = m_db_outputs.get(i);
       CHECK_AND_ASSERT_MES(out_ptr, false, "Missing global output " << i);
       const crypto::hash tx_id = out_ptr->tx_id;
       const size_t n = out_ptr->out_no;
@@ -831,7 +812,7 @@ namespace currency
 
     if (scan_context.check_coinage_rule)
     { 
-      //with hard fork 4 make it network rule to have at least 10 confirmations
+
       
       if (this->get_current_blockchain_size() - max_related_block_height < CURRENCY_NATIVE_MIN_COINAGE)
       {

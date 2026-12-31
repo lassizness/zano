@@ -88,7 +88,7 @@ namespace tools
   //------------------------------------------------------------------------------------------------------------------------------
   bool default_http_core_proxy::call_COMMAND_RPC_GET_INFO(const currency::COMMAND_RPC_GET_INFO::request& req, currency::COMMAND_RPC_GET_INFO::response& res)
   {
-    return invoke_http_json_remote_command2_update_is_disconnect("/getinfo", req, res);
+    return invoke_http_json_rpc_update_is_disconnect("getinfo", req, res);
   }
   //------------------------------------------------------------------------------------------------------------------------------
   bool default_http_core_proxy::call_COMMAND_RPC_GET_TX_POOL(const currency::COMMAND_RPC_GET_TX_POOL::request& req, currency::COMMAND_RPC_GET_TX_POOL::response& res)
@@ -108,17 +108,17 @@ namespace tools
   //------------------------------------------------------------------------------------------------------------------------------
   bool default_http_core_proxy::call_COMMAND_RPC_SEND_RAW_TX(const currency::COMMAND_RPC_SEND_RAW_TX::request& req, currency::COMMAND_RPC_SEND_RAW_TX::response& res)
   {
-    return invoke_http_json_remote_command2_update_is_disconnect("/sendrawtransaction", req, res);
+    return invoke_http_json_rpc_update_is_disconnect("sendrawtransaction", req, res);
   }
   //------------------------------------------------------------------------------------------------------------------------------
   bool default_http_core_proxy::call_COMMAND_RPC_FORCE_RELAY_RAW_TXS(const currency::COMMAND_RPC_FORCE_RELAY_RAW_TXS::request& req, currency::COMMAND_RPC_FORCE_RELAY_RAW_TXS::response& res)
   {
-    return invoke_http_json_remote_command2_update_is_disconnect("/force_relay", req, res);
+    return invoke_http_json_rpc_update_is_disconnect("force_relay", req, res);
   }
   //------------------------------------------------------------------------------------------------------------------------------
   bool default_http_core_proxy::call_COMMAND_RPC_GET_TRANSACTIONS(const currency::COMMAND_RPC_GET_TRANSACTIONS::request& req, currency::COMMAND_RPC_GET_TRANSACTIONS::response& rsp)
   {
-    return invoke_http_json_remote_command2_update_is_disconnect("/gettransactions", req, rsp);
+    return invoke_http_json_rpc_update_is_disconnect("gettransactions", req, rsp);
   }
   //------------------------------------------------------------------------------------------------------------------------------
   bool default_http_core_proxy::call_COMMAND_RPC_COMMAND_RPC_CHECK_KEYIMAGES(const currency::COMMAND_RPC_CHECK_KEYIMAGES::request& req, currency::COMMAND_RPC_CHECK_KEYIMAGES::response& rsp)
@@ -147,14 +147,10 @@ namespace tools
     return invoke_http_json_rpc_update_is_disconnect("getblocktemplate", req, rsp);
   }
   //------------------------------------------------------------------------------------------------------------------------------
+  //------------------------------------------------------------------------------------------------------------------------------
   bool default_http_core_proxy::call_COMMAND_RPC_SUBMITBLOCK(const currency::COMMAND_RPC_SUBMITBLOCK::request& req, currency::COMMAND_RPC_SUBMITBLOCK::response& rsp)
   {
     return invoke_http_json_rpc_update_is_disconnect("submitblock", req, rsp);
-  }
-  //------------------------------------------------------------------------------------------------------------------------------
-  bool default_http_core_proxy::call_COMMAND_RPC_SUBMITBLOCK2(const currency::COMMAND_RPC_SUBMITBLOCK2::request& req, currency::COMMAND_RPC_SUBMITBLOCK2::response& rsp)
-  {
-    return invoke_http_json_rpc_update_is_disconnect("submitblock2", req, rsp);
   }
   //------------------------------------------------------------------------------------------------------------------------------
   bool default_http_core_proxy::check_connection()

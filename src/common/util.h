@@ -18,7 +18,6 @@
 #include "crypto/hash.h"
 #include "misc_language.h"
 #include "p2p/p2p_protocol_defs.h"
-#include "ntp.h"
 
 #if defined(WIN32) 
 #include <dbghelp.h>

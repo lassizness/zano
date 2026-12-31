@@ -6,16 +6,16 @@ The native branch is an independent development network, not a released mainnet.
 
 | Boundary | Current code status |
 |---|---|
-| Protocol | One native block/transaction version (1); no Zano activation schedule or historical transaction variants. Modern confidential proofs and hybrid PoW/PoS remain. |
-| Network | Independent genesis/configuration, no foreign seed/maintainer identity, old predownload, debug P2P, checkpoints or foreign storage auto-deletion. |
-| Wallet | No external wrap/custody W, whitelist or old payment service P. Current per-destination payment ID, assets, marketplace, alias, swap and maturity remain. No absolute-lock API. |
-| Encryption | Active payload/swap/offline signing/seed uses CPA1 with OpenSSL AEAD and purpose separation. ChaCha8 and its stream/wrappers removed. Protected legacy seeds rejected; unprotected 26-word backups preserved. |
-| RPC | One confidential decoy method, fixed native sync protocol, strict request fields for changed request types. JWT HS256 with native access-token header and standard JWT encoding; no browser-origin authorization on wallet RPC. |
-| Storage | DB 126.3, wallet 177, pool 145, peer 127 from the AEAD package. Prior data not removed or upgraded. Current cleanup does not change archive/network identifiers. |
-| Branding | Software version 1.0.0.1; cryptoplatformd, cryptoplatform-wallet, cryptoplatform-tool. Compact and full/auditable addresses use original native prefixes and bytes; transaction-type numeric values retained. |
-| UI / build | Upstream Qt/WebChannel, layout submodule, app assets, packaging, third-party GUI options, Cake Wallet branches, old CI and examples removed. Native CLI, wallet RPC, embedded wallet manager/plain API remain. |
-| Tests | Historical core/functional/performance/gtest generators and old hash/crypto references retired from this tree; active fast/tree vectors retained, new native fixtures cover current protocol. Previous complete coverage not yet demonstrated. |
-| Dependency inventory | See DEPENDENCIES.md: compiled vendors distinguished from optional backend and removed UI/test dependencies. Security/version review remains open. |
+| Consensus | Native wire version 1; PoS is enabled from genesis, without activation heights or height-dependent alias windows. The same strict consecutive PoS limit applies to main/alternative chains and staking RPC. PoW, Zarcanum and uncapped issuance (10M initial + ordinary block rewards) remain. |
+| Wire types | Retired confidential output tag 38 and transaction-extra timestamp tag 27 removed from wire/Boost/type registries; block timestamps use the header. |
+| Encryption | CPA1/OpenSSL is the sole active encryption format. Removed internal ChaCha stream, legacy KDF and its bypass, encrypted wallet files/archives, local app config and wallet-data RPC replaced by authenticated, domain-separated AEAD; mandatory scrypt for password-protected local storage. |
+| Wallet | Only current archive accepted; previous wallet files deliberately not auto-migrated. Current confidential output indexes and selection only; removed old transparent amount buckets and mixed-input fallback. Seed format itself unchanged. |
+| RPC | Canonical JSON-RPC endpoint, one submitblock object request, confidential output lookup by index, one binary confidential decoy method; no old duplicate JSON routes or amount-specific output statistics. Binary synchronization remains. |
+| Storage | Formation 112, DB 127.3, wallet cache 178, pool 146, P2P archive 128, peerlist 119. Flat output index; per-block counts and alternative-chain ranges replace amount-keyed data. New network ID derived from genesis and native-rules-v1. |
+| Network | Removed inherited minimum peer build 600, debug peer bypass, UPnP and NTP code/options; explicit peers and peer median time remain. No remote build-number schedule; network ID and native validation determine compatibility. |
+| Dead code / builds | Removed obsolete overloads, reward parameters, seed helpers, retired crypto and network source files and miniupnp gitlink. |
+| Native functionality retained | Assets, proof anchors, alias, marketplace, swap, payment IDs, maturity, confidential proofs, hybrid consensus, native CLI and wallet RPC. |
+| Verification | Source cleanup completed in one package; full linked build and fresh-chain acceptance still required. See NATIVE_INTEGRATION_GATE.md. |
 
 ## Non-legacy elements deliberately preserved
 
@@ -29,19 +29,19 @@ The native branch is an independent development network, not a released mainnet.
 
 ## Verification
 
-- Nine standalone C++17 native regression programs with UBSan; known-answer
-  fast/tree vectors (337 cases) with UBSan and no-recovery passed in isolated
-  C/C++ compilation using the actual hash source and extracted vendor warning
-  header plus a minimal local preprocessor stringize shim (Boost not installed).
-- Empty Keccak input no longer calls memcpy with nullptr and zero count.
-- Four Python native-boundary tests, three genesis-configuration tests,
-  Bash syntax and diff check passed.
-- Native CTest also contains linked transaction/proof/payload/seed, real
-  RPC serializer and fork-choice tests; full native build/link and runtime
-  have not been executed because core-build is unavailable.
+- Current Python native-boundary and genesis-format tests and shell syntax
+  checks passed. The native AEAD standalone executable covers all domains,
+  multi-record wallet archives, mutation, wrong context/password, truncation,
+  reordering, and empty archives.
+- Native CTest includes linked proof/wire, RPC serializer and fork-choice tests.
+  These, full build and runtime were not executed here: the builder is
+  unavailable and the local source mirror lacks the required Boost/vendor tree.
+- The complete wallet archive is authenticated before Boost parsing; although
+  individual records are bounded to 1 MiB, the decoded archive is held in memory.
+- Keep prior binaries, wallet files, seeds and data directories. Use a fresh
+  directory and restore keys from seed/previous software where necessary.
+  The previous native network is deliberately incompatible.
 
-Do not mark D-026 closed based on static removal or standalone tests alone.
-The remaining work is the single [native integration gate](NATIVE_INTEGRATION_GATE.md)
-and dependency security review; futures are recorded there, rather than further
-piecemeal scans of code already retired. Old fixtures are recoverable from Git,
+Do not mark D-026 closed before the single [native integration gate](NATIVE_INTEGRATION_GATE.md)
+passes. Dependency security review remains open. Old fixtures remain in Git,
 but deletion is not equivalent to porting all their useful assertions.
