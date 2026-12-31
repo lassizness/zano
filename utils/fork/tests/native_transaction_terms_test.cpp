@@ -11,7 +11,6 @@ using namespace currency::native_transaction_terms;
 static_assert(type_terms_traits<tx_out_zarcanum>::permitted == many);
 static_assert(type_terms_traits<tx_out_bare>::permitted == no);
 static_assert(type_terms_traits<txin_to_key>::permitted == no);
-static_assert(type_terms_traits<txin_multisig>::permitted == no);
 static_assert(type_terms_traits<NLSAG_sig>::permitted == no);
 static_assert(type_terms_traits<zc_balance_proof>::permitted == one);
 static_assert(type_terms_traits<zc_outs_range_proof>::permitted == one);
@@ -204,9 +203,10 @@ int main()
 {
   // Disallowed variants must fail both codec directions before semantic checks.
   if (!rejects_wire_alternative<txin_v>(1, txin_to_key{}) ||
-      !rejects_wire_alternative<txin_v>(2, txin_multisig{}) ||
+      !rejects_removed_tag<txin_v>(2) ||
       !rejects_wire_alternative<tx_out_v>(36, tx_out_bare{}) ||
       !rejects_wire_alternative<signature_v>(42, NLSAG_sig{}) ||
+      !rejects_removed_tag<txout_target_v>(4) ||
       !rejects_removed_tag<txout_ref_v>(25) ||
       !rejects_removed_tag<signature_v>(44))
     return 26;

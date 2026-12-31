@@ -61,38 +61,6 @@ namespace currency
 
   }
 
-  bool tx_memory_pool::is_valid_contract_finalization_tx(const transaction &tx)const
-  {
-    if (tx.vin.size() != 1 || tx.vin[0].type() != typeid(txin_multisig))
-    {
-      return false;
-    }
-
-    const txin_multisig& ms_in = boost::get<const txin_multisig>(tx.vin[0]);
-    crypto::hash related_tx_id = null_hash; uint64_t out_no = 0;    
-    if (!m_blockchain.get_multisig_id_details(ms_in.multisig_out_id, related_tx_id, out_no))
-    {
-      LOG_ERROR("Related multisig tx not found, multisig_out_id=" << ms_in.multisig_out_id);
-      return false;
-    }
-    
-    auto related_tx_ptr = m_blockchain.get_tx_chain_entry(related_tx_id);
-    if (!related_tx_ptr)
-    {
-      LOG_ERROR("Tx "  << related_tx_id << " related to multisig id " << ms_in.multisig_out_id
-        << "(discovered by reviewing tx " << get_transaction_hash(tx) <<") tx not found in blockchain, multisig_out_id=" << ms_in.multisig_out_id);
-      return false;
-    }
-    
-    if (get_tx_fee(tx) < get_tx_fee(related_tx_ptr->tx))
-    {
-      LOG_ERROR("Tx " << get_transaction_hash(tx) << " fee=" << get_tx_fee(tx) << " less then parent multisig tx " << related_tx_id << " fee= " << get_tx_fee(related_tx_ptr->tx));
-      return false;
-    }
-
-    return true;
-  }
-  //---------------------------------------------------------------------------------
   bool tx_memory_pool::check_tx_fee(const transaction &tx, uint64_t amount_fee) const
   {
     if (amount_fee < m_blockchain.get_core_runtime_config().tx_pool_min_fee)
@@ -205,29 +173,13 @@ namespace currency
       //transaction spam protection, soft rule
       if (!check_tx_fee(tx, tx_fee))
       {
-        //if (is_valid_contract_finalization_tx(tx))
-        //{
-          // that means tx has less fee then allowed by current tx pull rules, but this transaction is actually 
-          // a finalization of contract, and template of this contract finalization tx was prepared actually before 
-          // fee rules had been changed, so it's ok, let it in.
-        //}
-        //else
-        {
-          // this tx has no fee 
           LOG_PRINT_RED_L0("Transaction " << id << " has too small fee: " << print_money_brief(tx_fee) << ", minimum fee: " << print_money_brief(m_blockchain.get_core_runtime_config().tx_pool_min_fee));
           tvc.m_verification_failed = false;
           tvc.m_should_be_relayed = false;
           tvc.m_added_to_pool = false;
           return true;
-        }
       }
 
-      // check tx multisig inputs/output against tx in the pool and in the blockchain
-      if (!check_tx_multisig_ins_and_outs(tx, true))
-      {
-        tvc.m_verification_failed = true;
-        return false;
-      }
     }
     TIME_MEASURE_FINISH_PD(check_keyimages_ws_ms_time);
 
@@ -997,8 +949,6 @@ namespace currency
     }
       
 
-    if (!check_tx_multisig_ins_and_outs(txd.tx, false))
-      return false;
 
     //transaction is ok.
     return true;
@@ -1424,100 +1374,6 @@ namespace currency
     return m_blockchain.get_core_runtime_config().get_core_time();
   }
   //---------------------------------------------------------------------------------
-  namespace
-  {
-    struct ms_out_info
-    {
-      crypto::hash multisig_id;
-      size_t input_output_index;
-      bool is_input;
-    };
-  }
-  //---------------------------------------------------------------------------------
-  void collect_multisig_ids_from_tx(const transaction& tx, std::vector<ms_out_info>& result)
-  {
-    result.reserve(tx.vin.size() + tx.vout.size());
-
-    size_t idx = 0;
-    for (const auto& in : tx.vin)
-    {
-      if (in.type() == typeid(txin_multisig))
-        result.push_back(ms_out_info({ boost::get<txin_multisig>(in).multisig_out_id, idx, true }));
-      ++idx;
-    }
-
-    idx = 0;
-    for (const auto& out : tx.vout)
-    {
-      VARIANT_SWITCH_BEGIN(out);
-      VARIANT_CASE_CONST(tx_out_bare, o)
-        if (o.target.type() == typeid(txout_multisig))
-          result.push_back(ms_out_info({ get_multisig_out_id(tx, idx), idx, false }));
-      VARIANT_SWITCH_END();
-      ++idx;
-    }
-  }
-  //---------------------------------------------------------------------------------
-  bool does_tx_have_given_multisig_id(const transaction& tx, const crypto::hash& multisig_id)
-  {
-    for (const auto& in : tx.vin)
-    {
-      if (in.type() == typeid(txin_multisig) && boost::get<txin_multisig>(in).multisig_out_id == multisig_id)
-        return true;
-    }
-
-    size_t idx = 0;
-    for (const auto& out : tx.vout)
-    {
-      VARIANT_SWITCH_BEGIN(out);
-      VARIANT_CASE_CONST(tx_out_bare, o)
-        if (o.target.type() == typeid(txout_multisig) && get_multisig_out_id(tx, idx) == multisig_id)
-          return true;
-      VARIANT_SWITCH_END();
-      ++idx;
-    }
-
-    return false;
-  }
-  //---------------------------------------------------------------------------------
-  bool tx_memory_pool::check_tx_multisig_ins_and_outs(const transaction& tx, bool check_against_pool_txs) const 
-  {
-    
-    LOCAL_READONLY_TRANSACTION();
-    std::vector<ms_out_info> ms_ids;
-    collect_multisig_ids_from_tx(tx, ms_ids);
-
-    for (auto& el : ms_ids)
-    {
-      // check given multisig output against all blockchain's multisig outputs
-      if (!el.is_input && m_blockchain.has_multisig_output(el.multisig_id))
-      {
-        LOG_PRINT_L0("Transaction " << get_transaction_hash(tx) << " : output #" << el.input_output_index << " has multisig id " << el.multisig_id << " that is already in the blockchain");
-        return false;
-      }
-
-      // check given multisig input/output against all transactions in the pool
-      if (check_against_pool_txs)
-      {
-        bool has_found = false;
-        m_db_transactions.enumerate_items([&](uint64_t i, const crypto::hash& h, const tx_details &tx_entry)
-        {
-          if (does_tx_have_given_multisig_id(tx_entry.tx, el.multisig_id))
-          {
-            has_found = true;
-            LOG_PRINT_L0("Transaction " << get_transaction_hash(tx) << (el.is_input ? " : input #" : " : output #") << el.input_output_index << " has multisig id " << el.multisig_id <<
-              " that is already in the pool in tx " << get_transaction_hash(tx_entry.tx));
-            return false;
-          }  
-          return true;
-        });
-        if (has_found)
-          return false;
-      }
-    }
-
-    return true;
-  }
 }
 
 #undef LOG_DEFAULT_CHANNEL 

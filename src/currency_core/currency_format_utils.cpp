@@ -27,11 +27,9 @@ using namespace epee;
 #include "common/base58.h"
 #include "bc_offers_service_basic.h"
 #include "bc_payments_id_service.h"
-#include "bc_escrow_service.h"
 #include "bc_attachments_helpers.h"
 #include "bc_block_datetime_service.h"
 #include "genesis.h"
-#include "genesis_acc.h"
 #include "common/mnemonic-encoding.h"
 #include "crypto/bitcoin/sha256_helper.h"
 #include "crypto_config.h"
@@ -891,30 +889,6 @@ namespace currency
   //---------------------------------------------------------------
   //---------------------------------------------------------------
 
-  struct multisig_id_generator
-  {
-    //std::vector<txin_v> vin;
-    crypto::public_key onetime_key;
-    std::vector<tx_out_bare> vout;
-
-    BEGIN_SERIALIZE()
-      //FIELD(vin)
-      FIELD(onetime_key)
-      FIELD(vout)
-    END_SERIALIZE()
-  };
-  crypto::hash get_multisig_out_id(const transaction& tx, size_t n)
-  {
-    multisig_id_generator msg = AUTO_VAL_INIT(msg);
-    //msg.vin = tx.vin;
-    msg.onetime_key = get_tx_pub_key_from_extra(tx);
-    CHECK_AND_ASSERT_MES(tx.vout.size() > n, null_hash, "tx.vout.size() > n condition failed ");
-    CHECK_AND_ASSERT_MES(tx.vout[n].type() == typeid(tx_out_bare), null_hash, "Unexpected type of out:" << tx.vout[n].type().name());
-    CHECK_AND_ASSERT_MES(boost::get<tx_out_bare>(tx.vout[n]).target.type() == typeid(txout_multisig), null_hash, "tx.vout[n].target.type() == typeid(txout_multisig) condition failed");
-    msg.vout.push_back(boost::get<tx_out_bare>(tx.vout[n]));
-    return get_object_hash(msg);
-  }
-  //---------------------------------------------------------------
   bool add_tx_extra_userdata(transaction& tx, const blobdata& extra_nonce)
   {
     CHECK_AND_ASSERT_MES(extra_nonce.size() <= 255, false, "extra nonce size exceeded (255 bytes max)");
@@ -1773,49 +1747,7 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
       }
     }
 
-    // escrow
-    tx_service_attachment tsa = AUTO_VAL_INIT(tsa);
-    if (bc_services::get_first_service_attachment_by_id(tx, BC_ESCROW_SERVICE_ID, BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_TEMPLATES, tsa))
-      return GUI_TX_TYPE_ESCROW_TRANSFER;
-    if (bc_services::get_first_service_attachment_by_id(tx, BC_ESCROW_SERVICE_ID, BC_ESCROW_SERVICE_INSTRUCTION_PROPOSAL, tsa))
-      return GUI_TX_TYPE_ESCROW_PROPOSAL;
-    if (bc_services::get_first_service_attachment_by_id(tx, BC_ESCROW_SERVICE_ID, BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_NORMAL, tsa))
-      return GUI_TX_TYPE_ESCROW_RELEASE_NORMAL;
-    if (bc_services::get_first_service_attachment_by_id(tx, BC_ESCROW_SERVICE_ID, BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_BURN, tsa))
-      return GUI_TX_TYPE_ESCROW_RELEASE_BURN;
-    if (bc_services::get_first_service_attachment_by_id(tx, BC_ESCROW_SERVICE_ID, BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_CANCEL, tsa))
-      return GUI_TX_TYPE_ESCROW_RELEASE_CANCEL;
-    if (bc_services::get_first_service_attachment_by_id(tx, BC_ESCROW_SERVICE_ID, BC_ESCROW_SERVICE_INSTRUCTION_CANCEL_PROPOSAL, tsa))
-      return GUI_TX_TYPE_ESCROW_CANCEL_PROPOSAL;
-
     return GUI_TX_TYPE_NORMAL;
-  }
-  //---------------------------------------------------------------
-  size_t get_multisig_out_index(const std::vector<tx_out_v>& outs)
-  {
-    size_t n = 0;
-    for (; n != outs.size(); n++)
-    {
-      VARIANT_SWITCH_BEGIN(outs[n]);
-      VARIANT_CASE_CONST(tx_out_bare, o)
-        if (o.target.type() == typeid(txout_multisig))
-          break;
-      VARIANT_CASE_CONST(tx_out_zarcanum, o)
-        //@#@
-      VARIANT_SWITCH_END();
-    }
-    return n;
-  }
-  //---------------------------------------------------------------
-  size_t get_multisig_in_index(const std::vector<txin_v>& inputs)
-  {
-    size_t n = 0;
-    for (; n != inputs.size(); n++)
-    {
-      if (inputs[n].type() == typeid(txin_multisig))
-        break;
-    }
-    return n;
   }
   //---------------------------------------------------------------
   bool copy_all_derivation_hints_from_tx_to_container(transaction& tx, std::set<uint16_t>& derivation_hints)
@@ -2250,7 +2182,7 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     bool all_inputs_are_obviously_native_coins = true;
     for (const tx_source_entry& src_entr : sources)
     {
-      CHECK_AND_ASSERT_MES(src_entr.is_zc() && !src_entr.is_multisig(),
+      CHECK_AND_ASSERT_MES(src_entr.is_zc(),
         false, "Native transactions require confidential sources");
       inputs_mapping[current_index] = current_index;
       current_index++;
@@ -2613,76 +2545,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
 
   }
   //---------------------------------------------------------------
-  bool sign_multisig_input_in_tx(currency::transaction& tx, size_t ms_input_index, const currency::account_keys& keys, const currency::transaction& source_tx, bool *p_is_input_fully_signed /* = nullptr */)
-  {
-#define LOC_CHK(cond, msg) CHECK_AND_ASSERT_MES(cond, false, msg << ", ms input index: " << ms_input_index << ", tx: " << get_transaction_hash(tx) << ", source tx: " << get_transaction_hash(source_tx))
-    if (p_is_input_fully_signed != nullptr)
-      *p_is_input_fully_signed = false;
-
-    LOC_CHK(ms_input_index < tx.vin.size(), "ms input index is out of bounds, vin.size() = " << tx.vin.size());
-    LOC_CHK(tx.vin[ms_input_index].type() == typeid(txin_multisig), "ms input has wrong type, txin_multisig expected");
-    const txin_multisig& ms_in = boost::get<txin_multisig>(tx.vin[ms_input_index]);
-
-    // search ms output in source tx by ms_in.multisig_out_id
-    size_t ms_out_index = SIZE_MAX;
-    for (size_t i = 0; i < source_tx.vout.size(); ++i)
-    {
-      VARIANT_SWITCH_BEGIN(source_tx.vout[i]);
-      VARIANT_CASE_CONST(tx_out_bare, o)
-        if (o.target.type() == typeid(txout_multisig) && ms_in.multisig_out_id == get_multisig_out_id(source_tx, i))
-        {
-          ms_out_index = i;
-          break;
-        }
-      VARIANT_SWITCH_END();
-    }
-    LOC_CHK(ms_out_index != SIZE_MAX, "failed to find ms output in source tx " << get_transaction_hash(source_tx) << " by ms id " << ms_in.multisig_out_id);
-    const txout_multisig& out_ms = boost::get<txout_multisig>( boost::get<tx_out_bare>(source_tx.vout[ms_out_index]).target);
-
-    crypto::public_key source_tx_pub_key = get_tx_pub_key_from_extra(source_tx);
-
-    keypair ms_in_ephemeral_key = AUTO_VAL_INIT(ms_in_ephemeral_key);
-    bool r = currency::derive_ephemeral_key_helper(keys, source_tx_pub_key, ms_out_index, ms_in_ephemeral_key);
-    LOC_CHK(r, "derive_ephemeral_key_helper failed");
-
-    size_t participant_index = std::find(out_ms.keys.begin(), out_ms.keys.end(), ms_in_ephemeral_key.pub) - out_ms.keys.begin();
-    LOC_CHK(participant_index < out_ms.keys.size(), "Can't find given participant's ms key in ms output keys list");
-    LOC_CHK(ms_input_index <  tx.signatures.size(), "transaction does not have signatures vector entry for ms input #" << ms_input_index);
-    
-    LOC_CHK(tx.signatures[ms_input_index].type() == typeid(NLSAG_sig), "Wrong type of signature");
-    auto& sigs = boost::get<NLSAG_sig>(tx.signatures[ms_input_index]).s;
-    LOC_CHK(!sigs.empty(), "empty signatures container");
-
-    bool extra_signature_expected = (get_tx_flags(tx) & TX_FLAG_SIGNATURE_MODE_SEPARATE) && ms_input_index == tx.vin.size() - 1;
-    size_t allocated_sigs_for_participants = extra_signature_expected ? sigs.size() - 1 : sigs.size();
-    LOC_CHK(participant_index < allocated_sigs_for_participants, "participant index (" << participant_index << ") is out of bound: " << allocated_sigs_for_participants); // NOTE: this may fail if the input has already been fully signed and 'sigs' was compacted
-  
-    crypto::hash tx_hash_for_signature = prepare_prefix_hash_for_sign(tx, ms_input_index, get_transaction_hash(tx));
-    LOC_CHK(tx_hash_for_signature != null_hash, "failed to  prepare_prefix_hash_for_sign");
-
-    crypto::generate_signature(tx_hash_for_signature, ms_in_ephemeral_key.pub, ms_in_ephemeral_key.sec, sigs[participant_index]);
-
-    // check whether the input is fully signed
-    size_t non_null_sigs_count = 0;
-    for (size_t i = 0; i < allocated_sigs_for_participants; ++i)
-    {
-      if (sigs[i] != null_sig)
-        ++non_null_sigs_count;
-    }
-    LOC_CHK(non_null_sigs_count <= out_ms.minimum_sigs, "somehow there are too many non-null signatures for this input: " << non_null_sigs_count << ", minimum_sigs: " << out_ms.minimum_sigs);
-    if (non_null_sigs_count == out_ms.minimum_sigs)
-    {
-      // this input is fully signed, now we gonna compact sigs container by removing null signatures
-      sigs.erase(std::remove(sigs.begin(), sigs.end(), null_sig), sigs.end());
-
-      if (p_is_input_fully_signed != nullptr)
-        *p_is_input_fully_signed = true;
-    }
-
-    return true;
-#undef LOC_CHK
-  }
-  //---------------------------------------------------------------
   uint64_t get_inputs_money_amount(const transaction& tx)
   {
     uint64_t r = 0;
@@ -2859,16 +2721,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     return pk == out_key.key;
   }
   //---------------------------------------------------------------
-  bool is_out_to_acc(const account_public_address& addr, const txout_multisig& out_multisig, const crypto::key_derivation& derivation, size_t output_index)
-  {
-    crypto::public_key pk;
-    if (!derive_public_key(derivation, output_index, addr.spend_public_key, pk))
-      return false;
-    auto it = std::find(out_multisig.keys.begin(), out_multisig.keys.end(), pk);
-    if (out_multisig.keys.end() == it)
-      return false;
-    return true;
-  }
   //---------------------------------------------------------------
   bool decode_output_data(const tx_out_zarcanum& zo, const crypto::key_derivation& derivation, const size_t output_index, uint64_t& decoded_amount, crypto::public_key& decoded_asset_id,
     crypto::scalar_t& amount_blinding_mask, crypto::scalar_t& asset_id_blinding_mask, uint64_t& decoded_payment_id, crypto::scalar_t* derived_h_ptr /* = nullptr */)
@@ -2965,69 +2817,18 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     return false;
   }
   //---------------------------------------------------------------
-  bool lookup_acc_outs_genesis(const account_keys& acc, const transaction& tx, const crypto::public_key& tx_pub_key, std::vector<wallet_out_info>& outs, crypto::key_derivation& derivation)
-  {
-    uint64_t offset = 0;
-    bool r = get_account_genesis_offset_by_address(get_account_address_as_str(acc.account_address), offset);
-    if (!r)
-      return true;
-
-    CHECK_AND_ASSERT_MES(offset < tx.vout.size(), false, "condition failed: offset(" << offset << ") < tx.vout.size() (" << tx.vout.size() << ")");
-    auto& ov = tx.vout[offset];
-    CHECK_AND_ASSERT_MES(ov.type() == typeid(tx_out_bare), false, "unexpected type id in lookup_acc_outs_genesis:" << ov.type().name());
-    const tx_out_bare& o = boost::get<tx_out_bare>(ov);
-
-    CHECK_AND_ASSERT_MES(o.target.type() == typeid(txout_to_key), false, "condition failed: o.target.type() == typeid(txout_to_key)");
-    if (is_out_to_acc(acc.account_address, boost::get<txout_to_key>(o.target), derivation, offset))
-    {
-      outs.emplace_back(offset, o.amount);
-    }
-    return true;
-  }
-  //---------------------------------------------------------------
   bool lookup_acc_outs(const account_keys& acc, const transaction& tx, const crypto::public_key& tx_pub_key, std::vector<wallet_out_info>& outs, crypto::key_derivation& derivation)
   {
     bool r = generate_key_derivation(tx_pub_key, acc.view_secret_key, derivation);
     CHECK_AND_ASSERT_MES(r, false, "unable to generate derivation from tx_pub = " << tx_pub_key << " * view_sec, invalid tx_pub?");
 
-#ifndef FORK_DEVNET
-    if (is_coinbase(tx) && get_block_height(tx) == 0 &&  tx_pub_key == ggenesis_tx_pub_key)
-    {
-      //genesis coinbase
-      return lookup_acc_outs_genesis(acc, tx, tx_pub_key, outs, derivation);
-    }
-
-    if (!check_tx_derivation_hint(tx, derivation))
-      return true;
-#else
-    // The upstream genesis lookup table belongs to a different blockchain.
     if (!(is_coinbase(tx) && get_block_height(tx) == 0) && !check_tx_derivation_hint(tx, derivation))
       return true;
-#endif
 
     size_t output_index = 0;
     for(const auto& ov : tx.vout)
     {
       VARIANT_SWITCH_BEGIN(ov);
-      VARIANT_CASE_CONST(tx_out_bare, o)
-      {
-        VARIANT_SWITCH_BEGIN(o.target);
-        VARIANT_CASE_CONST(txout_to_key, t)
-          if (is_out_to_acc(acc.account_address, t, derivation, output_index))
-          {
-            outs.emplace_back(output_index, o.amount);
-          }
-        VARIANT_CASE_CONST(txout_multisig, t)
-          if (is_out_to_acc(acc.account_address, t, derivation, output_index))
-          {
-            outs.emplace_back(output_index, o.amount); // TODO: @#@# consider this
-            //don't cout this money in sum_of_native_outs
-          }
-        VARIANT_CASE_OTHER()
-          LOG_ERROR("Wrong type at lookup_acc_outs, unexpected type is: " << o.target.type().name());
-          return false;
-        VARIANT_SWITCH_END();
-      }
       VARIANT_CASE_CONST(tx_out_zarcanum, zo)
       {
         uint64_t amount = 0, payment_id = 0;
@@ -3602,7 +3403,7 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
       {
         const auto* zc = boost::get<txin_zc_input>(&in);
         CHECK_AND_ASSERT_MES(zc, false, "Non-native input in RPC transaction");
-        entry.kimage_or_ms_id = epee::string_tools::pod_to_hex(zc->k_image);
+        entry.key_image = epee::string_tools::pod_to_hex(zc->k_image);
         for (const auto& offset : relative_output_offsets_to_absolute(zc->key_offsets))
           entry.global_indexes.push_back(boost::get<uint64_t>(offset));
       }
@@ -3647,12 +3448,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     for (size_t n = 0; n < tx.vout.size(); ++n)
     {
       VARIANT_SWITCH_BEGIN(tx.vout[n]);
-      VARIANT_CASE_CONST(tx_out_bare, o)
-        if (o.target.type() == typeid(txout_to_key))
-        {
-          uint64_t amount = o.amount;
-          gindices[amount] += 1;
-        }
       VARIANT_CASE_CONST(tx_out_zarcanum, o)
         gindices[0] += 1;    
       VARIANT_SWITCH_END();
@@ -4202,14 +3997,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
       a.etc_details == b.etc_details &&
       a.key_offsets == b.key_offsets &&
       a.k_image     == b.k_image;
-  }
-  bool operator ==(const currency::txin_multisig& a, const currency::txin_multisig& b)
-  {
-    return
-      a.amount          == b.amount &&
-      a.etc_details     == b.etc_details &&
-      a.multisig_out_id == b.multisig_out_id &&
-      a.sigs_count      == b.sigs_count;
   }
   bool operator ==(const currency::txin_zc_input& a, const currency::txin_zc_input& b)
   {

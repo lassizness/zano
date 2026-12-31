@@ -2079,10 +2079,6 @@ bool tx_pool_semantic_validation::generate(std::vector<test_event_entry>& events
           return sum + boost::get<txin_to_key>(input).amount;
         }
 
-        if (input.type() == typeid(txin_multisig))
-        {
-          return sum + boost::get<txin_multisig>(input).amount;
-        }
 
         return sum;
       }

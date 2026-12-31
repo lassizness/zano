@@ -1729,16 +1729,15 @@ bool fill_tx_sources_and_destinations(const std::vector<test_event_entry>& event
   std::vector<tx_destination_entry>& destinations,
   bool check_for_spends,
   bool check_for_unlocktime,
-  size_t minimum_sigs,
+  size_t /*unused*/,
   bool unsupported_reference_mode,
   const mixins_per_input* nmix_map
 )
 {
-  CHECK_AND_ASSERT_MES(!to.empty(), false, "destination addresses vector is empty");
+  CHECK_AND_ASSERT_MES(to.size() == 1, false, "native transaction output requires exactly one destination address");
   CHECK_AND_ASSERT_MES(amount + fee > amount, false, "amount + fee overflow!");
   sources.clear();
   destinations.clear();
-  bool b_multisig = to.size() > 1;
 
   uint64_t source_amount_found = 0;
   bool r = fill_tx_sources(sources, events, blk_head, from, amount + fee, nmix, std::vector<currency::tx_source_entry>(), check_for_spends, check_for_unlocktime, unsupported_reference_mode, &source_amount_found, nmix_map);
@@ -1752,15 +1751,6 @@ bool fill_tx_sources_and_destinations(const std::vector<test_event_entry>& event
   CHECK_AND_ASSERT_MES(inputs_amount >= amount + fee, false, "Pre-condition fail: inputs_amount is less than amount + fee");
   uint64_t change_amount = inputs_amount - (amount + fee);
 
-  if (b_multisig)
-  {
-    destinations.push_back(tx_destination_entry(amount, to));
-    if (minimum_sigs != SIZE_MAX)
-      destinations.back().minimum_sigs = minimum_sigs; // set custom minimum_sigs only if != SIZE_MAX, use default in tx_destination_entry::ctor() otherwise
-    if (change_amount > 0)
-      destinations.push_back(tx_destination_entry(change_amount, from.account_address));
-  }
-  else
   {
     tx_destination_entry change_dst = AUTO_VAL_INIT(change_dst);
     if (change_amount > 0)
@@ -2442,162 +2432,6 @@ size_t get_tx_out_index_by_amount(const currency::transaction& tx, const uint64_
 }
 
 // test-oriented version of currency_format_utils function -- less checks for more negative tests-cases
-bool sign_multisig_input_in_tx_custom(currency::transaction& tx, size_t ms_input_index, const currency::account_keys& keys, const currency::transaction& source_tx, bool *p_is_input_fully_signed /* = nullptr */, bool compact_sigs /* = true */)
-{
-#define LOC_CHK(cond, msg) CHECK_AND_ASSERT_MES(cond, false, msg << ", ms input index: " << ms_input_index << ", tx: " << get_transaction_hash(tx) << ", source tx: " << get_transaction_hash(source_tx))
-  if (p_is_input_fully_signed != nullptr)
-    *p_is_input_fully_signed = false;
-
-  LOC_CHK(ms_input_index < tx.vin.size(), "ms input index is out of bounds, vin.size() = " << tx.vin.size());
-  LOC_CHK(tx.vin[ms_input_index].type() == typeid(txin_multisig), "ms input has wrong type, txin_multisig expected");
-  const txin_multisig& ms_in = boost::get<txin_multisig>(tx.vin[ms_input_index]);
-
-  // search ms output in source tx by ms_in.multisig_out_id
-  size_t ms_out_index = SIZE_MAX;
-  for (size_t i = 0; i < source_tx.vout.size(); ++i)
-  {
-    if (boost::get<currency::tx_out_bare>(source_tx.vout[i]).target.type() == typeid(txout_multisig) && ms_in.multisig_out_id == get_multisig_out_id(source_tx, i))
-    {
-      ms_out_index = i;
-      break;
-    }
-  }
-  LOC_CHK(ms_out_index != SIZE_MAX, "failed to find ms output in source tx " << get_transaction_hash(source_tx) << " by ms id " << ms_in.multisig_out_id);
-  const txout_multisig& out_ms = boost::get<txout_multisig>(boost::get<currency::tx_out_bare>(source_tx.vout[ms_out_index]).target);
-
-  crypto::public_key source_tx_pub_key = get_tx_pub_key_from_extra(source_tx);
-
-  keypair ms_in_ephemeral_key = AUTO_VAL_INIT(ms_in_ephemeral_key);
-  bool r = currency::derive_ephemeral_key_helper(keys, source_tx_pub_key, ms_out_index, ms_in_ephemeral_key);
-  LOC_CHK(r, "derive_ephemeral_key_helper failed");
-
-  LOC_CHK(ms_input_index < tx.signatures.size(), "transaction does not have signatures vectory entry for ms input #" << ms_input_index);
-
-  auto& sigs = boost::get<currency::NLSAG_sig>(tx.signatures[ms_input_index]).s;
-  LOC_CHK(!sigs.empty(), "empty signatures container");
-  bool extra_signature_expected = (get_tx_flags(tx) & TX_FLAG_SIGNATURE_MODE_SEPARATE) && ms_input_index == tx.vin.size() - 1;
-  size_t allocated_sigs_for_participants = extra_signature_expected ? sigs.size() - 1 : sigs.size();
-
-  LOC_CHK(sigs.size() >= out_ms.keys.size(), "too little signatures: " << sigs.size() << " for ms out key size: " << out_ms.keys.size());
-
-  // determine participant index, taking into account the fact it could be similar keys
-  size_t participant_index = SIZE_MAX;
-  for (size_t i = 0; i < out_ms.keys.size(); ++i)
-  {
-    if (out_ms.keys[i] == ms_in_ephemeral_key.pub && sigs[i] == null_sig)
-    {
-      participant_index = i;
-      break;
-    }
-  }
-  LOC_CHK(participant_index < out_ms.keys.size(), "Can't find given participant's ms key in ms output keys list OR corresponding signature is already present");
-  LOC_CHK(participant_index < allocated_sigs_for_participants, "participant index (" << participant_index << ") is out of bound: " << allocated_sigs_for_participants); // NOTE: this may fail if the input has already been fully signed and 'sigs' was compacted
-  
-  crypto::hash tx_hash_for_signature = prepare_prefix_hash_for_sign(tx, ms_input_index, get_transaction_hash(tx));
-  LOC_CHK(tx_hash_for_signature != null_hash, "failed to  prepare_prefix_hash_for_sign");
-
-  crypto::generate_signature(tx_hash_for_signature, ms_in_ephemeral_key.pub, ms_in_ephemeral_key.sec, sigs[participant_index]);
-
-  // check whether the input is fully signed
-  size_t non_null_sigs_count = 0;
-  for (size_t i = 0; i < allocated_sigs_for_participants; ++i)
-  {
-    if (sigs[i] != null_sig)
-      ++non_null_sigs_count;
-  }
-
-  if (compact_sigs && non_null_sigs_count >= out_ms.minimum_sigs) // in normal case it's always '<='
-  {
-    // this input is fully signed, now we gonna compact sigs container by removing null signatures
-    sigs.erase(std::remove(sigs.begin(), sigs.end(), null_sig), sigs.end());
-
-    if (p_is_input_fully_signed != nullptr)
-      *p_is_input_fully_signed = true;
-  }
-
-  return true;
-#undef LOC_CHK
-}
-
-bool make_tx_multisig_to_key(const currency::transaction& source_tx,
-  size_t source_tx_out_idx,
-  const std::list<currency::account_keys>& participants,
-  const currency::account_public_address& target_address,
-  currency::transaction& tx,
-  uint64_t fee /* = TX_POOL_MINIMUM_FEE */,
-  const std::vector<currency::attachment_v>& attachments /* = empty_attachment */,
-  const std::vector<currency::extra_v>& extra /* = empty_extra */)
-{
-  tx_source_entry se = AUTO_VAL_INIT(se);
-  se.real_out_tx_key = get_tx_pub_key_from_extra(source_tx);
-  CHECK_AND_ASSERT_MES(source_tx_out_idx < source_tx.vout.size(), false, "tx " << se.real_output << " has " << source_tx.vout.size() << " outputs, #" << source_tx_out_idx << " specified");
-  se.real_output_in_tx_index = source_tx_out_idx;
-  se.multisig_id = get_multisig_out_id(source_tx, se.real_output_in_tx_index);
-  CHECK_AND_ASSERT_MES(boost::get<currency::tx_out_bare>(source_tx.vout[se.real_output_in_tx_index]).target.type() == typeid(txout_multisig), false, "tx " << se.real_output << " output #" << source_tx_out_idx << " is not a txout_multisig");
-  const txout_multisig& ms_out = boost::get<txout_multisig>(boost::get<currency::tx_out_bare>(source_tx.vout[se.real_output_in_tx_index]).target);
-  se.ms_keys_count = ms_out.keys.size();
-  se.ms_sigs_count = ms_out.minimum_sigs;
-  se.amount =boost::get<currency::tx_out_bare>( source_tx.vout[se.real_output_in_tx_index]).amount;
-
-  tx_destination_entry de(se.amount - fee, target_address);
-
-  currency::account_keys keys = AUTO_VAL_INIT(keys);
-  bool r = construct_tx(keys, std::vector<tx_source_entry>({ se }), std::vector<tx_destination_entry>({ de }), empty_attachment, tx, 0, 0, 0);
-  CHECK_AND_ASSERT_MES(r, false, "construct_tx failed");
-
-  bool tx_fully_signed = false;
-  for(auto& key : participants)
-  {
-    r = sign_multisig_input_in_tx_custom(tx, 0, key, source_tx, &tx_fully_signed, true);
-    CHECK_AND_ASSERT_MES(r, false, "sign_multisig_input_in_tx_custom failed");
-  }
-  CHECK_AND_ASSERT_MES(tx_fully_signed, false, "sign_multisig_input_in_tx_custom failed: tx_fully_signed is " << tx_fully_signed);
-
-  return true;
-}
-
-bool estimate_wallet_balance_blocked_for_escrow(const tools::wallet2& w, uint64_t& result, bool substruct_change_from_result /* = true */)
-{
-  tools::transfer_container transfers;
-  w.get_transfers(transfers);
-
-  result = 0;
-  for (const auto& tr : transfers)
-  {
-    const tools::transfer_details& td = tr.second;
-    if (td.m_flags == (WALLET_TRANSFER_DETAIL_FLAG_BLOCKED | WALLET_TRANSFER_DETAIL_FLAG_ESCROW_PROPOSAL_RESERVATION))
-      result += td.amount();
-  }
-  if (substruct_change_from_result)
-  {
-    const std::list<tools::expiration_entry_info>& ee = w.get_expiration_entries();
-    for (auto &e : ee)
-    {
-      uint64_t change_amount_native = 0;
-      for (const auto rd : e.receved)
-      {
-        if (rd.asset_id == currency::native_coin_asset_id)
-          change_amount_native += rd.amount;
-      }
-
-      CHECK_AND_ASSERT_MES(result >= change_amount_native, false, "wrong transfers: result: " << print_money(result) << " is expected to be NOT LESS than change_amount: " << print_money(change_amount_native));
-      result -= change_amount_native;
-    }
-  }
-
-
-  return true;
-}
-
-bool check_wallet_balance_blocked_for_escrow(const tools::wallet2& w, const char* wallet_name, uint64_t expected_amount)
-{
-  uint64_t actual_amount = 0;
-  bool r = estimate_wallet_balance_blocked_for_escrow(w, actual_amount);
-  CHECK_AND_ASSERT_MES(r, false, "estimate_wallet_balance_blocked_for_escrow failed");
-  CHECK_AND_ASSERT_MES(actual_amount == expected_amount, false, std::string(wallet_name) << "'s wallet has incorrect money amount blocked for escrow: " << print_money(actual_amount) << ", expected: " << print_money(expected_amount));
-  return true;
-}
-
 bool refresh_wallet_and_check_balance(const char* intro_log_message, const char* wallet_name, std::shared_ptr<tools::wallet2> wallet, uint64_t expected_total,
   bool print_transfers /*= false */,
   size_t block_to_be_fetched /* = SIZE_MAX */,

@@ -51,15 +51,11 @@ namespace currency
     size_t real_output_in_tx_index = 0;                       //index in transaction outputs vector
     uint64_t amount = 0;                                      //money
     uint64_t transfer_index = 0;                              //index in m_transfers
-    crypto::hash multisig_id = currency::null_hash;           //if txin_multisig: multisig output id
-    size_t ms_sigs_count = 0;                                 //if txin_multisig: must be equal to output's minimum_sigs
-    size_t ms_keys_count = 0;                                 //if txin_multisig: must be equal to size of output's keys container
     bool separately_signed_tx_complete = false;               //for separately signed tx only: denotes the last source entry in complete tx to explicitly mark the final step of tx creation
     crypto::public_key asset_id = currency::native_coin_asset_id; //asset id (not blinded, not premultiplied by 1/8) TODO @#@# consider changing to crypto::point_t
     
 
 
-    bool is_multisig() const    { return ms_sigs_count > 0; }
     // A confidential output can intentionally have a zero amount blinding mask.
     // Identify its format by the real ring member, not the secret mask.
     bool is_zc() const
@@ -78,9 +74,6 @@ namespace currency
       FIELD(real_output_in_tx_index)
       FIELD(amount)
       FIELD(transfer_index)
-      FIELD(multisig_id)
-      FIELD(ms_sigs_count)
-      FIELD(ms_keys_count)
       FIELD(separately_signed_tx_complete)
       FIELD(asset_id)
     END_SERIALIZE()
@@ -100,8 +93,7 @@ namespace currency
   struct tx_destination_entry
   {
     uint64_t amount = 0;                                // money
-    std::list<address_v>   addr;                        // destination address, in case of 1 address - txout_to_key, in case of more - txout_multisig
-    size_t   minimum_sigs = 0;                          // if txout_multisig: minimum signatures that are required to spend this output (minimum_sigs <= addr.size())  IF txout_to_key - not used
+    std::list<address_v>   addr;                        // destination address (one per output)
     uint64_t amount_to_provide = 0;                     // amount money that provided by initial creator of tx, used with partially created transactions
     uint64_t unlock_time = 0;
     crypto::public_key asset_id = currency::native_coin_asset_id; // not blinded, not premultiplied
@@ -115,11 +107,11 @@ namespace currency
     tx_destination_entry(uint64_t a, const address_v& addr) : amount(a), addr(1, addr) {}
     tx_destination_entry(uint64_t a, const address_v& addr, const crypto::public_key& aid) : amount(a), addr(1, addr), asset_id(aid) {}
 
-    tx_destination_entry(uint64_t a, const std::list<address_v>& addr) : amount(a), addr(addr), minimum_sigs(addr.size()) {}
-    tx_destination_entry(uint64_t a, const std::list<address_v>& addr, const crypto::public_key& aid) : amount(a), addr(addr), minimum_sigs(addr.size()), asset_id(aid) {}
+    tx_destination_entry(uint64_t a, const std::list<address_v>& addr) : amount(a), addr(addr) {}
+    tx_destination_entry(uint64_t a, const std::list<address_v>& addr, const crypto::public_key& aid) : amount(a), addr(addr), asset_id(aid) {}
 
-    tx_destination_entry(uint64_t a, const std::list<account_public_address>& addr);// : amount(a), addr(addr), minimum_sigs(addr.size()){}
-    tx_destination_entry(uint64_t a, const std::list<account_public_address>& addr, const crypto::public_key& aid);// : amount(a), addr(addr), minimum_sigs(addr.size()), asset_id(aid) {}
+    tx_destination_entry(uint64_t a, const std::list<account_public_address>& addr);// : amount(a), addr(addr){}
+    tx_destination_entry(uint64_t a, const std::list<account_public_address>& addr, const crypto::public_key& aid);// : amount(a), addr(addr), asset_id(aid) {}
 
     bool is_native_coin() const { return asset_id == currency::native_coin_asset_id; }
 
@@ -127,7 +119,6 @@ namespace currency
     BEGIN_SERIALIZE_OBJECT()
       FIELD(amount)
       FIELD(addr)
-      FIELD(minimum_sigs)
       FIELD(amount_to_provide)
       FIELD(unlock_time)
       FIELD(asset_id)

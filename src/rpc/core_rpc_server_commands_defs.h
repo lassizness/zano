@@ -546,32 +546,6 @@ namespace currency
   };
 
 
-  struct COMMAND_RPC_GET_MULTISIG_INFO
-  {
-    DOC_COMMAND("Retrieve basic information about a multisig output using its unique identifier (hash).");
-
-    struct request
-    {
-      crypto::hash ms_id;
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE_POD_AS_HEX_STRING(ms_id)    DOC_DSCR("The multisig output's unique identifier (hash).") DOC_EXMP("a6e8da986858e6825fce7a192097e6afae4e889cabe853a9c29b964985b23da8") DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-
-    struct response
-    {
-      std::string status;
-      crypto::hash tx_id;
-      uint64_t out_no;
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE_POD_AS_HEX_STRING(tx_id)    DOC_DSCR("Transaction ID where the multisig output is present, if found.") DOC_EXMP("a88541e38d64f87c41b9153412d1d7667f6e4337fe429ed1374722355fa7b423") DOC_END
-        KV_SERIALIZE(out_no)                     DOC_DSCR("Local output index within the transaction.") DOC_EXMP(11) DOC_END
-        KV_SERIALIZE(status)                     DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-  };
   //-----------------------------------------------
   struct COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS
   {
@@ -1708,14 +1682,12 @@ namespace currency
   {
     uint64_t amount;
     std::list<std::string> pub_keys;
-    uint64_t minimum_sigs;
     bool is_spent;
     uint64_t global_index;
     uint64_t payment_id;
     BEGIN_KV_SERIALIZE_MAP()
       KV_SERIALIZE(amount)                       DOC_DSCR("The output's amount, 0 for ZC outputs.") DOC_EXMP(9000000000) DOC_END
       KV_SERIALIZE(pub_keys)                     DOC_DSCR("List of public keys associated with the output.") DOC_EXMP_AGGR("7d0c755e7e24a241847176c9a3cf4c970bcd6377018068abe6fe4535b23f5323") DOC_END
-      KV_SERIALIZE(minimum_sigs)                 DOC_DSCR("Minimum number of signatures required to spend the output, for multisig outputs only.") DOC_EXMP(0) DOC_END
       KV_SERIALIZE(is_spent)                     DOC_DSCR("Indicates whether the output has been spent.") DOC_EXMP(false) DOC_END
       KV_SERIALIZE(global_index)                 DOC_DSCR("Global index of the output for this specific amount.") DOC_EXMP(0) DOC_END
       KV_SERIALIZE(payment_id)                   DOC_DSCR("[optional] Intrinsic per-output 8 byte long payment id") DOC_EXMP(0) DOC_END
@@ -1725,15 +1697,13 @@ namespace currency
   struct tx_in_rpc_entry
   {
     uint64_t amount;
-    uint64_t multisig_count;
-    std::string kimage_or_ms_id;
+    std::string key_image;
     std::vector<uint64_t> global_indexes;
     std::vector<std::string> etc_options;
     BEGIN_KV_SERIALIZE_MAP()
       KV_SERIALIZE(amount)                       DOC_DSCR("The amount of coins being transacted.") DOC_EXMP(1000000000000) DOC_END
-      KV_SERIALIZE(kimage_or_ms_id)              DOC_DSCR("Contains the key image for a confidential input.") DOC_EXMP("2540e0544b1fed3b104976f803dbd83681335c427f9d601d9d5aecf86ef276d2") DOC_END
+      KV_SERIALIZE(key_image)              DOC_DSCR("Contains the key image for a confidential input.") DOC_EXMP("2540e0544b1fed3b104976f803dbd83681335c427f9d601d9d5aecf86ef276d2") DOC_END
       KV_SERIALIZE(global_indexes)               DOC_DSCR("List of global indexes indicating the outputs referenced by this input, where only one is actually being spent (only for txin_zc_input).") DOC_EXMP_AGGR(0,2,12,27) DOC_END
-      KV_SERIALIZE(multisig_count)               DOC_DSCR("Number of multisig signatures used, relevant only for multisig outputs.") DOC_EXMP(0) DOC_END
       KV_SERIALIZE(etc_options)                  DOC_DSCR("Auxiliary options associated with the input, containing additional configuration or data.") DOC_END
     END_KV_SERIALIZE_MAP()
   };
@@ -2125,7 +2095,7 @@ namespace currency
 
   struct COMMAND_RPC_SERARCH_BY_ID
   {
-    DOC_COMMAND("Searches for a given ID across various entity types such as blocks, transactions, key images, multisig outputs, and alternative blocks, useful when the entity type is unknown or unspecified.");
+    DOC_COMMAND("Searches for a given ID across various entity types such as blocks, transactions, key images, and alternative blocks, useful when the entity type is unknown or unspecified.");
 
     struct request
     {

@@ -24,7 +24,6 @@ using namespace epee;
 #include "crypto/crypto.h"
 #include "storages/http_abstract_invoke.h"
 #include "net/http_client.h"
-#include "currency_core/genesis_acc.h"
 #include "common/db_backend_lmdb.h"
 #include <cstdlib>
 #include <filesystem>

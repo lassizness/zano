@@ -98,7 +98,6 @@ namespace currency
     const performnce_data& get_performnce_data() const { return m_performance_data; }
 
 
-    bool check_tx_multisig_ins_and_outs(const transaction& tx, bool check_against_pool_txs)const;
 
     bool on_blockchain_inc(uint64_t new_block_height, const crypto::hash& top_block_id, const std::list<crypto::key_image>& bsk);
     bool on_blockchain_dec(uint64_t new_block_height, const crypto::hash& top_block_id);
@@ -158,7 +157,6 @@ namespace currency
     bool check_tx_fee(const transaction &tx, uint64_t amount_fee) const;
     std::string get_blacklisted_txs_string() const;
 
-    bool is_valid_contract_finalization_tx(const transaction &tx)const;
     void store_db_solo_options_values();
     bool is_transaction_ready_to_go(tx_details& txd, const crypto::hash& id)const;
     bool validate_alias_info(const transaction& tx, bool is_in_block)const;

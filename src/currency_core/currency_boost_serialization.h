@@ -49,12 +49,6 @@ namespace boost
       a & x.mix_attr;
     }
 
-    template <class Archive>
-    inline void serialize(Archive &a, currency::txout_multisig &x, const boost::serialization::version_type ver)
-    {
-      a & x.minimum_sigs;
-      a & x.keys;
-    }
 
     template <class Archive>
     inline void serialize(Archive &a, currency::txin_gen &x, const boost::serialization::version_type ver)
@@ -63,15 +57,6 @@ namespace boost
     }
 
 
-    template <class Archive>
-    inline void serialize(Archive &a, currency::txin_multisig &x, const boost::serialization::version_type ver)
-    {
-
-      a & x.amount;
-      a & x.multisig_out_id;
-      a & x.sigs_count;
-      a & x.etc_details;
-    }
 
 
     template <class Archive>

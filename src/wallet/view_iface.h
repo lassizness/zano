@@ -685,58 +685,6 @@ public:
 
   };
 
-  struct wallet_and_contract_id_param
-  {
-    uint64_t wallet_id;
-    crypto::hash contract_id;
-
-    BEGIN_KV_SERIALIZE_MAP()
-      KV_SERIALIZE(wallet_id)
-      KV_SERIALIZE_POD_AS_HEX_STRING(contract_id)
-    END_KV_SERIALIZE_MAP()
-  };
-
-  struct release_contract_param : public wallet_and_contract_id_param
-  {
-    std::string release_type;
-
-    BEGIN_KV_SERIALIZE_MAP()
-      KV_SERIALIZE(release_type)
-      KV_CHAIN_BASE(wallet_and_contract_id_param)
-    END_KV_SERIALIZE_MAP()
-
-  };
-
-  struct contract_and_fee_param : public wallet_and_contract_id_param
-  {
-    uint64_t fee;
-
-    BEGIN_KV_SERIALIZE_MAP()
-      KV_SERIALIZE(fee)
-      KV_CHAIN_BASE(wallet_and_contract_id_param)
-    END_KV_SERIALIZE_MAP()
-
-  };
-
-  struct crequest_cancel_contract_param : public contract_and_fee_param
-  {
-    uint64_t expiration_period;
-
-    BEGIN_KV_SERIALIZE_MAP()
-      KV_SERIALIZE(expiration_period)
-      KV_CHAIN_BASE(contract_and_fee_param)
-    END_KV_SERIALIZE_MAP()
-  };
-
-  struct create_proposal_param_gui : public tools::wallet_public::create_proposal_param
-  {
-    uint64_t wallet_id;
-
-    BEGIN_KV_SERIALIZE_MAP()
-      KV_SERIALIZE(wallet_id)
-      KV_CHAIN_BASE(tools::wallet_public::create_proposal_param)
-    END_KV_SERIALIZE_MAP()
-  };
 
 
   typedef tools::wallet_public::asset_funds asset_funds;

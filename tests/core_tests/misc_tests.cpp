@@ -214,36 +214,17 @@ bool block_template_vs_invalid_txs_from_pool::generate(std::vector<test_event_en
   // 1) create a case when tx pool contains invalid tx (which inputs are already spend in the blockchain)
   // 2) make sure such tx won't get into block template
 
-  bool r = false;
-
   GENERATE_ACCOUNT(miner_acc);
   GENERATE_ACCOUNT(alice_acc);
-  GENERATE_ACCOUNT(bob_acc);
 
   MAKE_GENESIS_BLOCK(events, blk_0, miner_acc, test_core_time::get_time());
   REWIND_BLOCKS_N(events, blk_0r, blk_0, miner_acc, CURRENCY_MINED_MONEY_UNLOCK_WINDOW);
 
   uint64_t test_amount_alice = MK_TEST_COINS(100);
-  uint64_t test_amount_bob = MK_TEST_COINS(20);
   
   MAKE_TX(events, tx_1, miner_acc, alice_acc, test_amount_alice + TESTS_DEFAULT_FEE, blk_0r);
 
-  // tx_1m, txin_to_key -> txout_multisig (miner_acc -> bob_acc + miner_acc)
-  tx_destination_entry de = AUTO_VAL_INIT(de);
-  de.amount = test_amount_bob + TESTS_DEFAULT_FEE;
-  de.addr.push_back(bob_acc.get_public_address());
-  de.addr.push_back(miner_acc.get_public_address());
-  de.minimum_sigs = 1;
-  std::vector<tx_source_entry> sources;
-  r = fill_tx_sources(sources, events, blk_0r, miner_acc.get_keys(), de.amount + TESTS_DEFAULT_FEE, 0);
-  CHECK_AND_ASSERT_MES(r, false, "fill_tx_sources failed");
-  transaction tx_1m{};
-  r = construct_tx(miner_acc.get_keys(), sources, std::vector<tx_destination_entry>({ de }), events, this, tx_1m);
-  CHECK_AND_ASSERT_MES(r, false, "construct_tx failed");
-  events.push_back(tx_1m);
-
-  // blk_1 contains tx_1 and tx_1m
-  MAKE_NEXT_BLOCK_TX_LIST(events, blk_1, blk_0r, miner_acc, std::list<transaction>({ tx_1, tx_1m }));
+  MAKE_NEXT_BLOCK_TX1(events, blk_1, blk_0r, miner_acc, tx_1);
   MAKE_NEXT_BLOCK(events, blk_2, blk_1, miner_acc);
 
   // make sure Alice got the money
@@ -251,49 +232,16 @@ bool block_template_vs_invalid_txs_from_pool::generate(std::vector<test_event_en
   REFRESH_TEST_WALLET_AT_GEN_TIME(events, alice_wlt, blk_2, CURRENCY_MINED_MONEY_UNLOCK_WINDOW + 2);
   CHECK_TEST_WALLET_BALANCE_AT_GEN_TIME(alice_wlt, test_amount_alice + TESTS_DEFAULT_FEE);
 
-  // make sure Bob got the money (from ms output)
-  //CREATE_TEST_WALLET(bob_wlt, bob_acc, blk_0);
-  //REFRESH_TEST_WALLET_AT_GEN_TIME(events, bob_wlt, blk_2, CURRENCY_MINED_MONEY_UNLOCK_WINDOW + 2);
-  //CHECK_TEST_WALLET_BALANCE_AT_GEN_TIME(bob_wlt, test_amount_bob + TESTS_DEFAULT_FEE);
-
   // tx_2 and tx_2a spend the same outputs of tx_1
   MAKE_TX(events, tx_2a, alice_acc, miner_acc, test_amount_alice, blk_2);
   events.pop_back(); // pop_back tx_2a
   MAKE_TX(events, tx_2, alice_acc, miner_acc, test_amount_alice, blk_2);
 
-  // tx_2m and tx_2ma spend the same ms output of tx_1m
-  tx_source_entry se = AUTO_VAL_INIT(se);
-  se.amount = de.amount;
-  se.multisig_id = get_multisig_out_id(tx_1m, 0);
-  se.real_output_in_tx_index = 0;
-  se.real_out_tx_key = get_tx_pub_key_from_extra(tx_1m);
-  se.ms_keys_count = boost::get<txout_multisig>(boost::get<currency::tx_out_bare>(tx_1m.vout[se.real_output_in_tx_index]).target).keys.size();
-  se.ms_sigs_count = 1;
-  transaction tx_2m{};
-  r = construct_tx(bob_acc.get_keys(), std::vector<tx_source_entry>({ se }), std::vector<tx_destination_entry>({ tx_destination_entry(se.amount - TESTS_DEFAULT_FEE, miner_acc.get_public_address()) }),
-    events, this, tx_2m);
-  CHECK_AND_ASSERT_MES(r, false, "construct_tx failed");
-  bool input_fully_signed = false;
-  r = sign_multisig_input_in_tx(tx_2m, 0, bob_acc.get_keys(), tx_1m, &input_fully_signed);
-  CHECK_AND_ASSERT_MES(r && input_fully_signed, false, "sign_multisig_input_in_tx failed, input_fully_signed=" << input_fully_signed);
-  events.push_back(tx_2m);
-
-  transaction tx_2ma{};
-  r = construct_tx(bob_acc.get_keys(), std::vector<tx_source_entry>({ se }), std::vector<tx_destination_entry>({ tx_destination_entry(se.amount - TESTS_DEFAULT_FEE, miner_acc.get_public_address()) }),
-    events, this, tx_2ma);
-  CHECK_AND_ASSERT_MES(r, false, "construct_tx failed");
-  input_fully_signed = false;
-  r = sign_multisig_input_in_tx(tx_2ma, 0, bob_acc.get_keys(), tx_1m, &input_fully_signed);
-  CHECK_AND_ASSERT_MES(r && input_fully_signed, false, "sign_multisig_input_in_tx failed, input_fully_signed=" << input_fully_signed);
-  // don't add tx_2ma to events
-
-  // create block blk_3 containing tx_2 and tx_2m
-  MAKE_NEXT_BLOCK_TX_LIST(events, blk_3, blk_2, miner_acc, std::list<transaction>({ tx_2, tx_2m }));
+  MAKE_NEXT_BLOCK_TX1(events, blk_3, blk_2, miner_acc, tx_2);
 
   //  0      10     11     12     13                           <- blockchain height (assuming CURRENCY_MINED_MONEY_UNLOCK_WINDOW == 10)
   // (0 ).. (0r)-  (1 )-  (2 )-  (3 )-                         <- main chain
   //               tx_1          tx_2                          <- txs
-  //               tx_1m         tx_2m
 
   // make sure Alice spend all the money with tx_2
   REFRESH_TEST_WALLET_AT_GEN_TIME(events, alice_wlt, blk_3, 1);
@@ -310,29 +258,25 @@ bool block_template_vs_invalid_txs_from_pool::generate(std::vector<test_event_en
   //  0      10     11     12     13     14                    <- blockchain height (assuming CURRENCY_MINED_MONEY_UNLOCK_WINDOW == 10)
   // (0 ).. (0r)-  (1 )-  (2 )-  (3 )-                         <- alt chain
   //               tx_1          tx_2                          <- txs
-  //               tx_1m         tx_2m
   //                         \-  (3a)-  (4a)-                  <- main chain
-  // tx pool: tx_2, tx_2m
+  // tx pool: tx_2
 
   // simulate behaviour of handle_notify_new_block -- add tx with kept_by_block == true, then add block itself
   events.push_back(event_visitor_settings(event_visitor_settings::set_txs_kept_by_block, true));
   events.push_back(tx_2a);
-  events.push_back(tx_2ma);
-  MAKE_NEXT_BLOCK_TX_LIST(events, blk_5a, blk_4a, miner_acc, std::list<transaction>({ tx_2a, tx_2ma }));
+  MAKE_NEXT_BLOCK_TX1(events, blk_5a, blk_4a, miner_acc, tx_2a);
   events.push_back(event_visitor_settings(event_visitor_settings::set_txs_kept_by_block, false));
 
   //  0      10     11     12     13     14     15             <- blockchain height (assuming CURRENCY_MINED_MONEY_UNLOCK_WINDOW == 10)
   // (0 ).. (0r)-  (1 )-  (2 )-  (3 )-                         <- alt chain
   //               tx_1          tx_2                          <- txs
-  //               tx_1m         tx_2m
   //                         \-  (3a)-  (4a)-  (5a)-           <- main chain
   //                                           tx_2a
-  //                                           tx_2ma
-  // tx pool: tx_2, tx_2m
+  // tx pool: tx_2
 
   DO_CALLBACK(events, "print_tx_pool");
 
-  // now tx_2, tx_2m are in tx_pool and their inputs are already spent in blockchain (block blk_5a)
+  // now tx_2 are in tx_pool and their inputs are already spent in blockchain (block blk_5a)
   // thus, they're invalid transactions and can't be added to the blockchain, unless chain switching happens
 
   // make sure invalid txs won't get into block template
@@ -398,9 +342,9 @@ bool test_blockchain_vs_spent_keyimges::check(currency::core& c, size_t ev_index
   // check have_tx_keyimg_as_spent()
   for (const currency::txin_v& in : m_tx_1.vin)
   {
-    if (in.type() == typeid(currency::txin_to_key))
+    if (in.type() == typeid(currency::txin_zc_input))
     {
-      spent = bcs.have_tx_keyimg_as_spent(boost::get<currency::txin_to_key>(in).k_image);
+      spent = bcs.have_tx_keyimg_as_spent(boost::get<currency::txin_zc_input>(in).k_image);
       CHECK_AND_ASSERT_MES(spent, false, "have_tx_keyimg_as_spent returned false for spent key image!");
     }
   }
@@ -409,86 +353,3 @@ bool test_blockchain_vs_spent_keyimges::check(currency::core& c, size_t ev_index
 }
 
 //------------------------------------------------------------------------------
-
-test_blockchain_vs_spent_multisig_outs::test_blockchain_vs_spent_multisig_outs()
-{
-  REGISTER_CALLBACK_METHOD(test_blockchain_vs_spent_multisig_outs, check);
-}
-
-bool test_blockchain_vs_spent_multisig_outs::generate(std::vector<test_event_entry>& events) const
-{
-  // Test idea: make sure blockchain_storage::have_tx_keyimges_as_spent() and blockchain_storage::is_multisig_output_spent()
-  // work correctly for ms outputs, known to be spent
-
-  GENERATE_ACCOUNT(miner_acc);
-  GENERATE_ACCOUNT(alice_acc);
-  std::list<account_public_address> ms_addr_list({ miner_acc.get_public_address(), alice_acc.get_public_address() });
-
-  MAKE_GENESIS_BLOCK(events, blk_0, miner_acc, test_core_time::get_time());
-  REWIND_BLOCKS_N(events, blk_0r, blk_0, miner_acc, CURRENCY_MINED_MONEY_UNLOCK_WINDOW);
-
-  std::vector<tx_source_entry> sources;
-  std::vector<tx_destination_entry> destinations;
-  bool r = false;
-
-  // make a multisig output
-  // tx_0: txin_to_key -> txout_multisig
-  r = fill_tx_sources_and_destinations(events, blk_0r, miner_acc.get_keys(), ms_addr_list, MK_TEST_COINS(2), TESTS_DEFAULT_FEE, 0,
-    sources, destinations, true, true, 1);
-  CHECK_AND_ASSERT_MES(r, false, "fill_tx_sources_and_destinations failed");
-  transaction tx_0{};
-  r = currency::construct_tx(miner_acc.get_keys(), sources, destinations, empty_attachment, tx_0, 0, 0, 0, CURRENCY_TO_KEY_OUT_RELAXED, false /* no shuffle */);
-  CHECK_AND_ASSERT_MES(r, false, "construct_tx failed");
-  events.push_back(tx_0);
-
-  MAKE_NEXT_BLOCK_TX1(events, blk_1, blk_0r, miner_acc, tx_0);
-
-  // spend a multisig output from tx_0
-  // tx_1: txin_multisig -> txout_to_key
-  size_t ms_out_idx = 0;
-  tx_source_entry se = AUTO_VAL_INIT(se);
-  se.amount =boost::get<currency::tx_out_bare>( tx_0.vout[ms_out_idx]).amount;
-  se.ms_keys_count = boost::get<txout_multisig>(boost::get<currency::tx_out_bare>(tx_0.vout[ms_out_idx]).target).keys.size();
-  se.ms_sigs_count = 1;
-  se.multisig_id = get_multisig_out_id(tx_0, ms_out_idx);
-  se.real_output_in_tx_index = ms_out_idx;
-  se.real_out_tx_key = get_tx_pub_key_from_extra(tx_0);
-  sources.clear();
-  sources.push_back(se);
-  destinations.clear();
-  destinations.push_back(tx_destination_entry(se.amount - TESTS_DEFAULT_FEE, miner_acc.get_public_address()));
-  transaction tx_1{};
-  r = construct_tx(miner_acc.get_keys(), sources, destinations, events, this, tx_1);
-  CHECK_AND_ASSERT_MES(r, false, "construct_tx failed");
-  bool is_fully_signed = false;
-  r = sign_multisig_input_in_tx(tx_1, 0, miner_acc.get_keys(), tx_0, &is_fully_signed);
-  CHECK_AND_ASSERT_MES(r && is_fully_signed, false, "sign_multisig_input_in_tx failed, is_fully_signed=" << is_fully_signed);
-  events.push_back(tx_1);
-  
-  MAKE_NEXT_BLOCK_TX1(events, blk_2, blk_1, miner_acc, tx_1);
-
-  m_tx_1 = tx_1;
-  DO_CALLBACK(events, "check");
-
-  return true;
-}
-
-bool test_blockchain_vs_spent_multisig_outs::check(currency::core& c, size_t ev_index, const std::vector<test_event_entry>& events)
-{
-  // check have_tx_keyimges_as_spent()
-  currency::blockchain_storage &bcs = c.get_blockchain_storage();
-  bool spent = bcs.have_tx_keyimges_as_spent(m_tx_1);
-  CHECK_AND_ASSERT_MES(spent, false, "have_tx_keyimges_as_spent returned false for spent ms output!");
-
-  // check is_multisig_output_spent()
-  for (const currency::txin_v& in : m_tx_1.vin)
-  {
-    if (in.type() == typeid(currency::txin_multisig))
-    {
-      spent = bcs.is_multisig_output_spent(boost::get<currency::txin_multisig>(in).multisig_out_id);
-      CHECK_AND_ASSERT_MES(spent, false, "is_multisig_output_spent returned false for spent ms output!");
-    }
-  }
-
-  return true;
-}

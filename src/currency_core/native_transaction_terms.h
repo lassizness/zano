@@ -96,7 +96,6 @@ namespace currency
     DEFINE_TERMS(one, extra, etc_coinbase_block_cumulative_size);
     DEFINE_TERMS(one, input, txin_gen);
     DEFINE_TERMS(no, input, txin_to_key);
-    DEFINE_TERMS(no, input, txin_multisig);
     DEFINE_TERMS(many, input, txin_zc_input);
     DEFINE_TERMS(no, output, tx_out_bare);
     DEFINE_TERMS(many, output, tx_out_zarcanum);

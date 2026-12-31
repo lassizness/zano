@@ -4638,29 +4638,3 @@ bool wallet_compact_sync::check_sync(currency::core& c, size_t ev_index, const s
   CHECK_AND_ASSERT_MES(compare_wallet_sync_state(*full, *compact), false, "incoming compact reconfirmation mismatch");
   return true;
 }
-
-wallet_compact_sync_escrow::wallet_compact_sync_escrow()
-{
-  REGISTER_CALLBACK_METHOD(wallet_compact_sync_escrow, check_transport);
-}
-
-bool wallet_compact_sync_escrow::generate(std::vector<test_event_entry>& events) const
-{
-  CHECK_AND_ASSERT_MES(escrow_wallet_test::generate(events), false, "escrow fixture generation failed");
-  DO_CALLBACK(events, "check_transport");
-  return true;
-}
-
-bool wallet_compact_sync_escrow::check_transport(currency::core&, size_t, const std::vector<test_event_entry>&)
-{
-  const auto* proxy = dynamic_cast<const compact_sync_test_proxy*>(m_core_proxy.get());
-  CHECK_AND_ASSERT_MES(proxy && proxy->compact_transactions && proxy->compact_tip_blocks && proxy->compact_genesis_blocks,
-    false, "escrow fixture did not exercise the compact wire path");
-  return true;
-}
-
-void wallet_compact_sync_escrow::set_core_proxy(std::shared_ptr<tools::i_core_proxy> proxy)
-{
-  // the reused legacy fixture creates its own wallets; force every confirmed transaction through Compact, preserving signed nested templates
-  wallet_test::set_core_proxy(proxy ? std::make_shared<compact_sync_test_proxy>(std::move(proxy), true) : nullptr);
-}

@@ -95,25 +95,6 @@ namespace tools
     // do nothing
   }
   //---------------------------------------------------------------
-  void wallet2_base_state::migrate_unconfirmed_payments_171()
-  {
-    size_t removed_count = 0;
-    for (auto it = m_payments.begin(); it != m_payments.end(); )
-    {
-      if (it->second.m_block_height == 0)
-      {
-        it = m_payments.erase(it);
-        ++removed_count;
-      }
-      else
-      {
-        ++it;
-      }
-    }
-
-    if (removed_count != 0)
-      LOG_PRINT_L0("Wallet migration: removed " << removed_count << " legacy unconfirmed payment entries");
-  }
   //---------------------------------------------------------------
   //---------------------------------------------------------------
 //----------------------------------------------------------------------------------------------------
@@ -124,8 +105,6 @@ std::string wallet2::transfer_flags_to_str(uint32_t flags)
     result[0] = 's';
   if (flags & WALLET_TRANSFER_DETAIL_FLAG_BLOCKED)
     result[1] = 'b';
-  if (flags & WALLET_TRANSFER_DETAIL_FLAG_ESCROW_PROPOSAL_RESERVATION)
-    result[2] = 'e';
   if (flags & WALLET_TRANSFER_DETAIL_FLAG_MINED_TRANSFER)
     result[3] = 'm';
   if (flags & WALLET_TRANSFER_DETAIL_FLAG_COLD_SIG_RESERVATION)
@@ -322,24 +301,6 @@ void wallet2::fetch_tx_global_indixes(const std::list<std::reference_wrapper<con
   }
 }
 
-bool out_is_to_key(const currency::tx_out_v& out_t)
-{
-  if (out_t.type() == typeid(currency::tx_out_bare))
-  {
-    return boost::get<currency::tx_out_bare>(out_t).target.type() == typeid(currency::txout_to_key);
-  }
-  return false;
-}
-
-bool out_is_multisig(const currency::tx_out_v& out_t)
-{
-  if (out_t.type() == typeid(currency::tx_out_bare))
-  {
-    return boost::get<currency::tx_out_bare>(out_t).target.type() == typeid(currency::txout_multisig);
-  }
-  return false;
-}
-
 bool out_is_zc(const currency::tx_out_v& out_t)
 {
   return out_t.type() == typeid(currency::tx_out_zarcanum);
@@ -347,21 +308,8 @@ bool out_is_zc(const currency::tx_out_v& out_t)
 
 const crypto::public_key& wallet2::out_get_pub_key(const currency::tx_out_v& out_t)
 {
-  if (out_t.type() == typeid(tx_out_bare))
-  {
-    const currency::tx_out_bare& out = boost::get<currency::tx_out_bare>(out_t);
-    if (out.target.type() == typeid(currency::txout_to_key))
-    {
-      return boost::get<currency::txout_to_key>(out.target).key;
-    }
-    THROW_IF_FALSE_WALLET_INT_ERR_EX(false, "Unexpected out type in target wallet: " << out.target.type().name());
-    return null_pkey; //this line just to avoid warning C4715: not all control paths return a value
-  }
-  else
-  {
-    THROW_IF_FALSE_WALLET_INT_ERR_EX(out_t.type() == typeid(currency::tx_out_zarcanum), "Unexpected out type im wallet: " << out_t.type().name());
-    return boost::get<currency::tx_out_zarcanum>(out_t).stealth_address;
-  }
+  THROW_IF_FALSE_WALLET_INT_ERR_EX(out_t.type() == typeid(currency::tx_out_zarcanum), "Unexpected output type");
+  return boost::get<currency::tx_out_zarcanum>(out_t).stealth_address;
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::process_ado_in_new_transaction(const currency::asset_descriptor_operation& ado, process_transaction_context& ptc)
@@ -596,25 +544,9 @@ void wallet2::process_new_transaction(const currency::transaction& tx_from_block
   for (auto& in : tx.vin)
   {
     VARIANT_SWITCH_BEGIN(in);
-    VARIANT_CASE_CONST(currency::txin_to_key, intk)
-    {
-      process_input_t(intk, ptc, tx);
-    }
     VARIANT_CASE_CONST(currency::txin_zc_input, in_zc)
     {
       process_input_t(in_zc, ptc, tx);
-    }
-    VARIANT_CASE_CONST(currency::txin_multisig, inms)
-    {
-      crypto::hash multisig_id = inms.multisig_out_id;
-      auto it = m_multisig_transfers.find(multisig_id);
-      if (it != m_multisig_transfers.end())
-      {
-        it->second.m_flags |= WALLET_TRANSFER_DETAIL_FLAG_SPENT;
-        it->second.m_spent_height = height;
-        WLT_LOG_L0("Spent multisig out: " << multisig_id << ", amount: " << print_money(currency::get_amount_from_variant(in)) << ", with tx: " << ptc.tx_hash() << ", at height " << height);
-        ptc.employed_entries.spent.push_back(wallet_public::employed_tx_entry{ ptc.i });
-      }
     }
     VARIANT_SWITCH_END();
     ptc.i++;
@@ -687,10 +619,8 @@ void wallet2::process_new_transaction(const currency::transaction& tx_from_block
       {
         const currency::tx_out_v& out_v = tx.vout[o];
         bool out_type_zc = out_is_zc(out_v);
-        bool out_type_to_key = out_is_to_key(out_v);
-        bool out_type_multisig = out_is_multisig(out_v);
 
-        if (out_type_zc || out_type_to_key)
+        if (out_type_zc)
         {
           crypto::public_key out_key = out_get_pub_key(out_v);
 
@@ -766,7 +696,7 @@ void wallet2::process_new_transaction(const currency::transaction& tx_from_block
 
           uint8_t mix_attr = CURRENCY_TO_KEY_OUT_RELAXED;
           [[maybe_unused]] bool mix_attr_r = get_mix_attr_from_tx_out_v(out_v, mix_attr);
-          if (is_auditable() && (out_type_to_key || out_type_zc) && mix_attr != CURRENCY_TO_KEY_OUT_FORCED_NO_MIX)
+          if (is_auditable() && out_type_zc && mix_attr != CURRENCY_TO_KEY_OUT_FORCED_NO_MIX)
           {
             std::stringstream ss;
             ss << "output #" << o << " from tx " << ptc.tx_hash();
@@ -836,7 +766,7 @@ void wallet2::process_new_transaction(const currency::transaction& tx_from_block
             m_amount_gindex_to_transfer_id[amount_gindex_pair] = transfer_index;
           }
 
-          if (out_type_to_key || out_type_zc)
+          if (out_type_zc)
           {
             if (td.is_native_coin())
             {
@@ -849,16 +779,6 @@ void wallet2::process_new_transaction(const currency::transaction& tx_from_block
                 << (out_type_zc ? " (hidden)" : "") << ", with tx: " << ptc.tx_hash() << ", at height " << height);
             }
           }
-        }
-        else if (out_type_multisig)
-        {
-          crypto::hash multisig_id = currency::get_multisig_out_id(tx, o);
-          WLT_CHECK_AND_ASSERT_MES_NO_RET(m_multisig_transfers.count(multisig_id) == 0, "multisig_id = " << multisig_id << " already in multisig container");
-          transfer_details_base& tdb = m_multisig_transfers[multisig_id];
-          tdb.m_ptx_wallet_info = pwallet_info;
-          tdb.m_internal_output_index = o;
-          tdb.m_amount = outs[i_in_outs].amount;
-          WLT_LOG_L0("Received multisig, multisig out id: " << multisig_id << ", amount: " << tdb.amount() << ", with tx: " << ptc.tx_hash());
         }
         else
         {
@@ -901,39 +821,7 @@ void wallet2::process_new_transaction(const currency::transaction& tx_from_block
     handle_money(b, ptc);
   }
 
-  /*
-  if (ptc.sum_of_own_native_inputs)
-  {//this actually is transfer transaction, notify about spend
-    if (ptc.sum_of_own_native_inputs > sum_of_native_outs)
-    {//usual transfer
-      handle_money_spent2(b, tx, ptc.sum_of_own_native_inputs - (sum_of_native_outs + get_tx_fee(tx)), ptc.mtd, recipients, remote_aliases);
-    }
-    else
-    {//strange transfer, seems that in one transaction have transfers from different wallets.
-      if (!is_coinbase(tx))
-      {
-        WLT_LOG_RED("Unusual transaction " << ptc.tx_hash() << ", sum_of_native_inputs: " << ptc.sum_of_own_native_inputs << ", sum_of_native_outs: " << sum_of_native_outs, LOG_LEVEL_0);
-      }
-      handle_money_received2(b, tx, (sum_of_native_outs - (ptc.sum_of_own_native_inputs - get_tx_fee(tx))), ptc.mtd);
-    }
-  }
-  else
-  {
-    if (sum_of_native_outs != 0)
-    {
-      handle_money_received2(b, tx, sum_of_native_outs, ptc.mtd);
-    }
-    else if (currency::is_derivation_used_to_encrypt(tx, derivation))
-    {
-      //transaction doesn't transfer actually money, but bring some information
-      handle_money_received2(b, tx, 0, ptc.mtd);
-    }
-    else if (ptc.mtd.spent_indices.size())
-    {
-      // multisig spend detected
-      handle_money_spent2(b, tx, 0, ptc.mtd, recipients, remote_aliases);
-    }
-  }*/
+
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::process_transaction_context::handle_incoming_tx_input(size_t transfer_index, const transfer_details& td, size_t input_index)
@@ -987,503 +875,6 @@ void wallet2::resend_unconfirmed()
   WLT_LOG_GREEN("Relayed " << req.txs_as_hex.size() << " txs", LOG_LEVEL_0);
 }
 //-----------------------------------------------------------------------------------------------------
-void wallet2::accept_proposal(const crypto::hash& contract_id, uint64_t b_acceptance_fee, currency::transaction* p_acceptance_tx /* = nullptr */)
-{
-  auto contr_it = m_contracts.find(contract_id);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(contr_it != m_contracts.end(), "Unknow contract id: " << contract_id);
-
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(!contr_it->second.is_a, "contr_it->second.is_a supposed to be false, but it is " << contr_it->second.is_a);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(contr_it->second.state == tools::wallet_public::escrow_contract_details_basic::proposal_sent, "contr_it->second.state supposed to be proposal_sent(" << tools::wallet_public::escrow_contract_details_basic::proposal_sent << ") but it is: " << tools::wallet_public::get_escrow_contract_state_name(contr_it->second.state));
-
-  construct_tx_param construct_param = AUTO_VAL_INIT(construct_param);
-  construct_param.fee = b_acceptance_fee;
-  mode_separate_context msc = AUTO_VAL_INIT(msc);
-  msc.escrow = true;
-  msc.tx_for_mode_separate = contr_it->second.proposal.tx_template;
-  currency::transaction& tx = msc.tx_for_mode_separate;
-  crypto::secret_key one_time_key = contr_it->second.proposal.tx_onetime_secret_key;
-  construct_param.crypt_address = m_account.get_public_address();
-  construct_param.flags = TX_FLAG_SIGNATURE_MODE_SEPARATE;
-  construct_param.mark_tx_as_complete = true;
-  construct_param.split_strategy_id = get_current_split_strategy();
-
-  //little hack for now, we add multisig_entry before transaction actually get to blockchain
-  //to let prepare_transaction (which is called from build_escrow_release_templates) work correct 
-  //this code definitely need to be rewritten later (very bad design)
-  size_t n = get_multisig_out_index(tx.vout);
-  THROW_IF_FALSE_WALLET_EX(n != tx.vout.size(), error::wallet_internal_error, "Multisig out not found in tx template in proposal");
-
-  transfer_details_base& tdb = m_multisig_transfers[contract_id];
-  //create once instance of tx for all entries
-  std::shared_ptr<transaction_wallet_info> pwallet_info(new transaction_wallet_info());
-  pwallet_info->m_tx = tx;
-  pwallet_info->m_block_height = 0;
-  pwallet_info->m_block_timestamp = 0;
-  tdb.m_ptx_wallet_info = pwallet_info;
-  tdb.m_internal_output_index = n;
-  tdb.m_flags &= ~(WALLET_TRANSFER_DETAIL_FLAG_SPENT);
-  //---------------------------------
-  //@#@ todo: proper handling with zarcanum_based stuff
-  //figure out fee that was left for release contract 
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(tx.vout[n].type() == typeid(tx_out_bare), "Unexpected output type in accept proposal");
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(boost::get<tx_out_bare>(tx.vout[n]).amount > (contr_it->second.private_detailes.amount_to_pay +
-    contr_it->second.private_detailes.amount_b_pledge +
-    contr_it->second.private_detailes.amount_a_pledge), "THere is no left money for fee, contract_id: " << contract_id);
-  uint64_t left_for_fee_in_multisig = boost::get<tx_out_bare>(tx.vout[n]).amount - (contr_it->second.private_detailes.amount_to_pay +
-    contr_it->second.private_detailes.amount_b_pledge +
-    contr_it->second.private_detailes.amount_a_pledge);
-
-  //prepare templates to let buyer release or burn escrow
-  bc_services::escrow_relese_templates_body artb = AUTO_VAL_INIT(artb);
-  build_escrow_release_templates(contract_id,
-    left_for_fee_in_multisig,
-    artb.tx_normal_template,
-    artb.tx_burn_template,
-    contr_it->second.private_detailes);
-
-
-  //---second part of bad design ---
-  auto it = m_multisig_transfers.find(contract_id);
-  THROW_IF_FALSE_WALLET_EX(it != m_multisig_transfers.end(), error::wallet_internal_error, "Internal error");
-  m_multisig_transfers.erase(it);
-  //---------------------------------
-
-  tx_service_attachment tsa = AUTO_VAL_INIT(tsa);
-  bc_services::pack_attachment_as_gzipped_bin(artb, tsa);
-  tsa.service_id = BC_ESCROW_SERVICE_ID;
-  tsa.instruction = BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_TEMPLATES;
-  tsa.flags |= TX_SERVICE_ATTACHMENT_ENCRYPT_BODY;
-  construct_param.extra.push_back(tsa);
-
-  //build transaction
-  currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
-  ftp.tx_version = CURRENT_TRANSACTION_VERSION;
-  prepare_transaction(construct_param, ftp, msc);
-  mark_transfers_as_spent(ftp.selected_transfers, std::string("contract <") + epee::string_tools::pod_to_hex(contract_id) + "> has been accepted with tx <" + epee::string_tools::pod_to_hex(get_transaction_hash(tx)) + ">");
-
-  try
-  {
-    finalize_transaction(ftp, tx, one_time_key, true);
-  }
-  catch (...)
-  {
-    clear_transfers_from_flag(ftp.selected_transfers, WALLET_TRANSFER_DETAIL_FLAG_SPENT, std::string("exception in finalize_transaction, tx: ") + epee::string_tools::pod_to_hex(get_transaction_hash(tx)));
-    throw;
-  }
-
-  print_tx_sent_message(tx, "contract <" + epee::string_tools::pod_to_hex(contract_id) + ">", true, construct_param.fee);
-
-  if (p_acceptance_tx != nullptr)
-    *p_acceptance_tx = tx;
-}
-//---------------------------------------------------------------------------------
-//---------------------------------------------------------------------------------
-void wallet2::finish_contract(const crypto::hash& contract_id, const std::string& release_type, currency::transaction* p_release_tx /* = nullptr */)
-{
-  auto contr_it = m_contracts.find(contract_id);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(contr_it != m_contracts.end(), "Unknow contract id: " << contract_id);
-
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(contr_it->second.is_a, "contr_it->second.is_a is supposed to be true, but it is " << contr_it->second.is_a);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(contr_it->second.state == tools::wallet_public::escrow_contract_details_basic::contract_accepted
-    || contr_it->second.state == tools::wallet_public::escrow_contract_details_basic::contract_cancel_proposal_sent,
-    "incorrect contract state at finish_contract(): (" << contr_it->second.state << "), expected states: contract_accepted (" << tools::wallet_public::escrow_contract_details_basic::contract_accepted << "), " <<
-    "contract_cancel_proposal_sent (" << tools::wallet_public::escrow_contract_details_basic::contract_cancel_proposal_sent << ")");
-
-  auto multisig_it = m_multisig_transfers.find(contract_id);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(multisig_it != m_multisig_transfers.end(), "Unknow multisig id: " << contract_id);
-
-  transaction tx = AUTO_VAL_INIT(tx);
-  if (release_type == BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_NORMAL)
-  {
-    tx = contr_it->second.release_body.tx_normal_template;
-  }
-  else if (release_type == BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_BURN)
-  {
-    tx = contr_it->second.release_body.tx_burn_template;
-  }
-  else
-  {
-    THROW_IF_FALSE_WALLET_INT_ERR_EX(false, "Unknow release_type = " << release_type);
-  }
-
-  bool is_input_fully_signed = false;
-  bool r = sign_multisig_input_in_tx(tx, 0, m_account.get_keys(), multisig_it->second.m_ptx_wallet_info->m_tx, &is_input_fully_signed);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(r, "sign_multisig_input_in_tx failed");
-  // There's a two-party multisig input in tx and B-party had to already sign it upon template creation, so adding A-party sign here should make the tx fully signed. Make sure it does:
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(is_input_fully_signed, "sign_multisig_input_in_tx returned is_input_fully_signed == false");
-
-  send_transaction_to_network(tx);
-
-  if (p_release_tx != nullptr)
-    *p_release_tx = tx;
-}
-//-----------------------------------------------------------------------------------------------------
-void wallet2::accept_cancel_contract(const crypto::hash& contract_id, currency::transaction* p_cancellation_acceptance_tx /* = nullptr */)
-{
-  TIME_MEASURE_START_MS(timing1);
-  auto contr_it = m_contracts.find(contract_id);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(contr_it != m_contracts.end(), "Unknow contract id");
-  TIME_MEASURE_FINISH_MS(timing1);
-
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(!contr_it->second.is_a, "contr_it->second.is_a is supposed to be false, but it is " << contr_it->second.is_a);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(contr_it->second.state == tools::wallet_public::escrow_contract_details_basic::contract_cancel_proposal_sent,
-    "incorrect contract state: (" << contr_it->second.state << "), expected state: contract_cancel_proposal_sent (" << tools::wallet_public::escrow_contract_details_basic::contract_cancel_proposal_sent << ")");
-
-  TIME_MEASURE_START_MS(timing2);
-  auto multisig_it = m_multisig_transfers.find(contract_id);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(multisig_it != m_multisig_transfers.end(), "Can't find multisig transfer by id: " << contract_id);
-  TIME_MEASURE_FINISH_MS(timing2);
-
-  transaction tx = contr_it->second.cancel_body.tx_cancel_template;
-
-  TIME_MEASURE_START_MS(timing3);
-  bool is_input_fully_signed = false;
-  bool r = sign_multisig_input_in_tx(tx, 0, m_account.get_keys(), multisig_it->second.m_ptx_wallet_info->m_tx, &is_input_fully_signed);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(r, "sign_multisig_input_in_tx failed");
-  // There's a two-party multisig input in tx and A-party had to already sign it upon template creation, so adding B-party sign here should make the tx fully signed. Make sure it does:
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(is_input_fully_signed, "sign_multisig_input_in_tx returned is_input_fully_signed == false");
-
-  send_transaction_to_network(tx);
-  TIME_MEASURE_FINISH_MS(timing3);
-  if (timing1 + timing2 + timing1 > 500)
-    WLT_LOG_RED("[wallet2::accept_cancel_contract] LOW PERFORMANCE: " << timing1 << "," << timing2 << "," << timing1, LOG_LEVEL_0);
-
-  if (p_cancellation_acceptance_tx != nullptr)
-    *p_cancellation_acceptance_tx = tx;
-}
-//-----------------------------------------------------------------------------------------------------
-void wallet2::request_cancel_contract(const crypto::hash& contract_id, uint64_t fee, uint64_t expiration_period, currency::transaction* p_cancellation_proposal_tx /* = nullptr */)
-{
-  auto contr_it = m_contracts.find(contract_id);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(contr_it != m_contracts.end(), "Unknow contract id: " << contract_id);
-
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(contr_it->second.is_a, "contr_it->second.is_a supposed to be true at request_cancel_contract");
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(contr_it->second.state == tools::wallet_public::escrow_contract_details_basic::contract_accepted
-    || contr_it->second.state == tools::wallet_public::escrow_contract_details_basic::contract_cancel_proposal_sent,
-    "incorrect contract state at request_cancel_contract(): " << tools::wallet_public::get_escrow_contract_state_name(contr_it->second.state) << ", expected states: contract_accepted (" << tools::wallet_public::escrow_contract_details_basic::contract_accepted << "), " <<
-    "contract_cancel_proposal_sent (" << tools::wallet_public::escrow_contract_details_basic::contract_cancel_proposal_sent << ")");
-
-  auto multisig_it = m_multisig_transfers.find(contract_id);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(multisig_it != m_multisig_transfers.end(), "Unknow multisig id: " << contract_id);
-
-
-  //////////////////////////////////////////////////////////////////////////
-  construct_tx_param construct_param = AUTO_VAL_INIT(construct_param);
-  construct_param.fee = fee;
-
-  //-------
-  //prepare templates to let seller cancel escrow
-  bc_services::escrow_cancel_templates_body ectb = AUTO_VAL_INIT(ectb);
-  build_escrow_cancel_template(contract_id,
-    expiration_period,
-    ectb.tx_cancel_template,
-    contr_it->second.private_detailes);
-
-  tx_service_attachment tsa = AUTO_VAL_INIT(tsa);
-  bc_services::pack_attachment_as_gzipped_bin(ectb, tsa);
-  tsa.service_id = BC_ESCROW_SERVICE_ID;
-  tsa.instruction = BC_ESCROW_SERVICE_INSTRUCTION_CANCEL_PROPOSAL;
-  tsa.flags |= TX_SERVICE_ATTACHMENT_ENCRYPT_BODY;
-  construct_param.extra.push_back(tsa);
-  construct_param.crypt_address = contr_it->second.private_detailes.b_addr;
-  construct_param.split_strategy_id = get_current_split_strategy();
-
-  currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
-  ftp.tx_version = CURRENT_TRANSACTION_VERSION;
-  prepare_transaction(construct_param, ftp);
-  currency::transaction tx = AUTO_VAL_INIT(tx);
-  crypto::secret_key sk = AUTO_VAL_INIT(sk);
-  mark_transfers_as_spent(ftp.selected_transfers, std::string("contract <") + epee::string_tools::pod_to_hex(contract_id) + "> has been requested for cancellaton with tx <" + epee::string_tools::pod_to_hex(get_transaction_hash(tx)) + ">");
-
-  try
-  {
-    finalize_transaction(ftp, tx, sk, true);
-  }
-  catch (...)
-  {
-    clear_transfers_from_flag(ftp.selected_transfers, WALLET_TRANSFER_DETAIL_FLAG_SPENT, std::string("exception in finalize_transaction, tx: ") + epee::string_tools::pod_to_hex(get_transaction_hash(tx)));
-    throw;
-  }
-
-  print_tx_sent_message(tx, "transport for cancel proposal", true, fee);
-
-  if (p_cancellation_proposal_tx != nullptr)
-    *p_cancellation_proposal_tx = tx;
-}
-//-----------------------------------------------------------------------------------------------------
-void wallet2::scan_tx_to_key_inputs(std::vector<uint64_t>& found_transfers, const currency::transaction& tx)
-{
-  for (auto& in : tx.vin)
-  {
-    if (in.type() == typeid(currency::txin_to_key))
-    {
-
-      auto it = m_key_images.find(boost::get<currency::txin_to_key>(in).k_image);
-      if (it != m_key_images.end())
-        found_transfers.push_back(it->second);
-    }
-  }
-}
-//-----------------------------------------------------------------------------------------------------
-void wallet2::change_contract_state(wallet_public::escrow_contract_details_basic& contract, uint32_t new_state, const crypto::hash& contract_id, const wallet_public::wallet_transfer_info& wti) const
-{
-  WLT_LOG_YELLOW("escrow contract STATE CHANGE (" << (contract.is_a ? "A," : "B,") << contract_id << " via tx " << get_transaction_hash(wti.tx) << ", height: " << wti.height << ") : "
-    << wallet_public::get_escrow_contract_state_name(contract.state) << " -> " << wallet_public::get_escrow_contract_state_name(new_state), LOG_LEVEL_1);
-
-  contract.state = new_state;
-  contract.height = wti.height; // update height of last state change
-}
-//-----------------------------------------------------------------------------------------------------
-void wallet2::change_contract_state(wallet_public::escrow_contract_details_basic& contract, uint32_t new_state, const crypto::hash& contract_id, const std::string& reason /*= "internal intention"*/) const
-{
-  WLT_LOG_YELLOW("escrow contract STATE CHANGE (" << (contract.is_a ? "A," : "B,") << contract_id << " " << reason << ") : "
-    << wallet_public::get_escrow_contract_state_name(contract.state) << " -> " << wallet_public::get_escrow_contract_state_name(new_state), LOG_LEVEL_1);
-
-  contract.state = new_state;
-}
-//-----------------------------------------------------------------------------------------------------
-void from_outs_to_received_items(const std::vector<currency::wallet_out_info>& outs, std::vector<tools::payment_details_subtransfer>& received, const currency::transaction& tx)
-{
-  for (const auto& item : outs)
-  {
-    if (!out_is_multisig(tx.vout[item.index]))
-      received.push_back(tools::payment_details_subtransfer{ item.asset_id, item.amount });
-  }
-}
-//-----------------------------------------------------------------------------------------------------
-bool wallet2::handle_proposal(wallet_public::wallet_transfer_info& wti, const bc_services::proposal_body& prop)
-{
-  PROFILE_FUNC("wallet2::handle_proposal");
-  crypto::hash ms_id = AUTO_VAL_INIT(ms_id);
-  bc_services::contract_private_details cpd = AUTO_VAL_INIT(cpd);
-  std::vector<payload_items_v> decrypted_items;
-  if (!validate_escrow_proposal(wti, prop, decrypted_items, ms_id, cpd))
-    return false;
-
-  wallet_public::escrow_contract_details_basic& ed = epee::misc_utils::get_or_insert_value_initialized(m_contracts, ms_id);
-  ed.expiration_time = currency::get_tx_expiration_time(prop.tx_template);
-  ed.timestamp = wti.timestamp;
-  ed.is_a = cpd.a_addr.spend_public_key == m_account.get_keys().account_address.spend_public_key;
-  change_contract_state(ed, wallet_public::escrow_contract_details_basic::proposal_sent, ms_id, wti);
-  ed.private_detailes = cpd;
-  currency::get_tx_wide_payment_id_from_decrypted_container(decrypted_items, ed.payment_id);
-  ed.proposal = prop;
-  ed.height = wti.height;
-  wti.contract.resize(1);
-  static_cast<wallet_public::escrow_contract_details_basic&>(wti.contract.back()) = ed;
-  wti.contract.back().contract_id = ms_id;
-
-  //correct fee in case if it "B", cz fee is paid by "A"
-  if (!ed.is_a)
-    wti.fee = 0;
-  else
-  {
-    //if it's A' then mark proposal template's inputs as spent and add to expiration list
-    std::vector<uint64_t> found_transfers;
-    scan_tx_to_key_inputs(found_transfers, prop.tx_template);
-    //scan outputs to figure out amount of change in escrow
-    crypto::key_derivation derivation = AUTO_VAL_INIT(derivation);
-    std::vector<wallet_out_info> outs;
-    bool r = lookup_acc_outs(m_account.get_keys(), prop.tx_template, outs, derivation);
-    THROW_IF_FALSE_WALLET_INT_ERR_EX(r, "Failed to lookup_acc_outs for tx: " << get_transaction_hash(prop.tx_template));
-    std::vector<payment_details_subtransfer> received;
-    from_outs_to_received_items(outs, received, prop.tx_template);
-    add_transfers_to_expiration_list(found_transfers, received, ed.expiration_time, wti.tx_hash);
-    WLT_LOG_GREEN("Locked " << found_transfers.size() << " transfers due to proposal " << ms_id, LOG_LEVEL_0);
-  }
-
-
-  return true;
-}
-//-----------------------------------------------------------------------------------------------------
-bool wallet2::handle_release_contract(wallet_public::wallet_transfer_info& wti, const std::string& release_instruction)
-{
-  PROFILE_FUNC("wallet2::handle_release_contract");
-  size_t n = get_multisig_in_index(wti.tx.vin);
-  WLT_CHECK_AND_ASSERT_MES(n != wti.tx.vin.size(), false, "Multisig out not found in tx template in proposal");
-  crypto::hash ms_id = boost::get<txin_multisig>(wti.tx.vin[n]).multisig_out_id;
-  WLT_CHECK_AND_ASSERT_MES(ms_id != null_hash, false, "Multisig out not found in tx template in proposal");
-  auto it = m_contracts.find(ms_id);
-  WLT_CHECK_AND_ASSERT_MES(it != m_contracts.end(), false, "Multisig out not found in tx template in proposal");
-
-  if (release_instruction == BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_NORMAL)
-    change_contract_state(it->second, wallet_public::escrow_contract_details_basic::contract_released_normal, ms_id, wti);
-  else if (release_instruction == BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_CANCEL)
-    change_contract_state(it->second, wallet_public::escrow_contract_details_basic::contract_released_cancelled, ms_id, wti);
-  else if (release_instruction == BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_BURN)
-  {
-    change_contract_state(it->second, wallet_public::escrow_contract_details_basic::contract_released_burned, ms_id, wti);
-    wallet_public::wallet_sub_transfer_info* subptr = nullptr;
-    for (auto& s : wti.access_subtransfers_default_pid())
-    {
-      if (s.asset_id == currency::native_coin_asset_id)
-        subptr = &s;
-    }
-    if (subptr == nullptr)
-    {
-      wti.access_subtransfers_default_pid().push_back(wallet_public::wallet_sub_transfer_info());
-      subptr = &wti.access_subtransfers_default_pid().back();
-    }
-
-    subptr->amount = it->second.private_detailes.amount_to_pay + it->second.private_detailes.amount_a_pledge + it->second.private_detailes.amount_b_pledge;
-    if (!it->second.is_a)
-    {
-      wti.fee = currency::get_tx_fee(wti.tx);
-    }
-    else
-    {
-      wti.fee = 0;
-    }
-  }
-  else
-  {
-    WLT_LOG_ERROR("wrong release_instruction: " << release_instruction);
-    return false;
-  }
-
-  wti.contract.resize(1);
-  static_cast<wallet_public::escrow_contract_details_basic&>(wti.contract.back()) = it->second;
-  wti.contract.back().contract_id = ms_id;
-
-  //if it's A(buyer) then fee paid by B(seller)
-  if (it->second.is_a)
-  {
-    wti.fee = 0;
-  }
-  return true;
-}
-
-//-----------------------------------------------------------------------------------------------------
-bool wallet2::handle_contract(wallet_public::wallet_transfer_info& wti, const bc_services::contract_private_details& cntr, const std::vector<currency::payload_items_v>& decrypted_attach)
-{
-  PROFILE_FUNC("wallet2::handle_contract");
-  bool is_a = cntr.a_addr == m_account.get_public_address();
-  crypto::hash ms_id = AUTO_VAL_INIT(ms_id);
-  bc_services::escrow_relese_templates_body rel = AUTO_VAL_INIT(rel);
-  if (!validate_escrow_contract(wti, cntr, is_a, decrypted_attach, ms_id, rel))
-    return false;
-
-  wallet_public::escrow_contract_details_basic& ed = epee::misc_utils::get_or_insert_value_initialized(m_contracts, ms_id);
-  ed.is_a = is_a;
-  ed.expiration_time = currency::get_tx_expiration_time(wti.tx);
-  if (wti.timestamp)
-    ed.timestamp = wti.timestamp;
-  ed.height = wti.height;
-  ed.payment_id = wti.tx_wide_payment_id;
-  change_contract_state(ed, wallet_public::escrow_contract_details_basic::contract_accepted, ms_id, wti);
-  ed.private_detailes = cntr;
-  ed.release_body = rel;
-
-  wti.contract.resize(1);
-  static_cast<wallet_public::escrow_contract_details_basic&>(wti.contract.back()) = ed;
-  wti.contract.back().contract_id = ms_id;
-
-  //fee workaround: in consolidating transactions impossible no figure out which part of participants paid fee for tx, so we correct it 
-  //in code which know escrow protocol, and we know that fee paid by B(seller)
-  if (ed.is_a)
-  {
-    WLT_CHECK_AND_ASSERT_MES(wti.access_subtransfers_default_pid().size(), false, "Unexpected subtransfers size"); //TODO: subject for refactoring
-    wti.access_subtransfers_default_pid().back().amount += wti.fee;
-    wti.fee = 0;
-  }
-
-
-  return true;
-}
-//-----------------------------------------------------------------------------------------------------
-bool wallet2::handle_cancel_proposal(wallet_public::wallet_transfer_info& wti, const bc_services::escrow_cancel_templates_body& ectb, const std::vector<currency::payload_items_v>& decrypted_attach)
-{
-  PROFILE_FUNC("wallet2::handle_cancel_proposal");
-  //validate cancel proposal 
-  WLT_CHECK_AND_ASSERT_MES(ectb.tx_cancel_template.vin.size() && ectb.tx_cancel_template.vin[0].type() == typeid(currency::txin_multisig), false, "Wrong cancel ecrow proposal");
-  crypto::hash contract_id = boost::get<currency::txin_multisig>(ectb.tx_cancel_template.vin[0]).multisig_out_id;
-  auto it = m_contracts.find(contract_id);
-  WLT_CHECK_AND_ASSERT_MES(it != m_contracts.end(), false, "Multisig out not found in tx template in proposal");
-
-  bool r = validate_escrow_cancel_proposal(wti, ectb, decrypted_attach, contract_id, it->second.private_detailes, it->second.proposal.tx_template);
-  WLT_CHECK_AND_ASSERT_MES(r, false, "failed to validate escrow cancel request, contract id: " << contract_id);
-
-  uint32_t contract_state = it->second.state;
-  switch (contract_state)
-  {
-  case wallet_public::escrow_contract_details::contract_accepted:
-    change_contract_state(it->second, wallet_public::escrow_contract_details_basic::contract_cancel_proposal_sent, contract_id, wti); BOOST_FALLTHROUGH;
-    // pass through
-  case wallet_public::escrow_contract_details::contract_cancel_proposal_sent: // update contract info even if already in that state
-    it->second.cancel_body.tx_cancel_template = ectb.tx_cancel_template;
-    it->second.cancel_expiration_time = currency::get_tx_expiration_time(ectb.tx_cancel_template);
-    //update wti info to let GUI know
-    wti.contract.resize(1);
-    static_cast<wallet_public::escrow_contract_details_basic&>(wti.contract.back()) = it->second;
-    wti.contract.back().contract_id = contract_id;
-    return true;
-  default:
-    WLT_LOG_RED("handle_cancel_proposal for contract (" << (it->second.is_a ? "A," : "B,") << contract_id << " via tx " << get_transaction_hash(wti.tx) << ", height: " << wti.height << ") : " << ENDL <<
-      "incorrect state " << wallet_public::get_escrow_contract_state_name(it->second.state) << ", while 'contract_accepted' or 'contract_cancel_proposal_sent' was expected -- decline cancel proposal", LOG_LEVEL_1);
-  }
-
-  return false;
-}
-//-----------------------------------------------------------------------------------------------------
-bool wallet2::process_contract_info(wallet_public::wallet_transfer_info& wti, const std::vector<currency::payload_items_v>& decrypted_attach)
-{
-  PROFILE_FUNC("wallet2::process_contract_info");
-  for (const auto& v : decrypted_attach)
-  {
-    if (v.type() == typeid(tx_service_attachment))
-    {
-      const tx_service_attachment& sa = boost::get<tx_service_attachment>(v);
-      if (sa.service_id == BC_ESCROW_SERVICE_ID)
-      {
-        if (sa.instruction == BC_ESCROW_SERVICE_INSTRUCTION_PROPOSAL)
-        {
-          bc_services::proposal_body prop = AUTO_VAL_INIT(prop);
-          if (!t_unserializable_object_from_blob(prop, sa.body))
-          {
-            WLT_LOG_ERROR("Failed to unpack attachment for tx: " << wti.tx_hash);
-            return false;
-          }
-          handle_proposal(wti, prop);
-        }
-        else if (sa.instruction == BC_ESCROW_SERVICE_INSTRUCTION_PRIVATE_DETAILS)
-        {
-          //means some related contract appeared in blockchain
-          bc_services::contract_private_details cntr = AUTO_VAL_INIT(cntr);
-          if (!epee::serialization::load_t_from_json(cntr, sa.body))
-          {
-            WLT_LOG_ERROR("Failed to unpack attachment for tx: " << wti.tx_hash);
-            return false;
-          }
-          handle_contract(wti, cntr, decrypted_attach);
-
-        }
-        else if (
-          sa.instruction == BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_NORMAL ||
-          sa.instruction == BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_CANCEL ||
-          sa.instruction == BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_BURN
-          )
-        {
-          handle_release_contract(wti, sa.instruction);
-        }
-        else if (sa.instruction == BC_ESCROW_SERVICE_INSTRUCTION_CANCEL_PROPOSAL)
-        {
-          //means some related contract appeared in blockchain
-          bc_services::escrow_cancel_templates_body cpb = AUTO_VAL_INIT(cpb);
-          if (!t_unserializable_object_from_blob(cpb, sa.body))
-          {
-            WLT_LOG_ERROR("Failed to unpack attachment for tx: " << wti.tx_hash);
-            return false;
-          }
-          handle_cancel_proposal(wti, cpb, decrypted_attach);
-
-        }
-      }
-    }
-  }
-
-  return true;
-}
-//-----------------------------------------------------------------------------------------------------
 void wallet2::prepare_wti(wallet_public::wallet_transfer_info& wti, const process_transaction_context& tx_process_context)
 {
   PROFILE_FUNC("wallet2::prepare_wti");
@@ -1502,27 +893,8 @@ void wallet2::prepare_wti(wallet_public::wallet_transfer_info& wti, const proces
   load_wallet_transfer_info_flags(wti);
   bc_services::extract_market_instructions(wti.marketplace_entries, wti.tx.attachment);
 
-  // escrow transactions, which are built with TX_FLAG_SIGNATURE_MODE_SEPARATE flag actually encrypt attachments 
-  // with buyer as a sender, and seller as receiver, despite the fact that for both sides transaction seen as outgoing.
-  // so here to decrypt tx properly we need to figure out, if this transaction is actually escrow acceptance. 
-  //we check if spent_indices have zero then input do not belong to this account, which means that we are seller for this 
-  //escrow, and decryption should be processed as income flag
-
   //let's assume that the one who pays for tx fee is sender of tx
   bool decrypt_attachment_as_income = !(tx_process_context.total_balance_change.count(currency::native_coin_asset_id) && tx_process_context.total_balance_change.at(currency::native_coin_asset_id) < 0);
-  bool has_zero_input_as_spent = false;
-  for (const auto& item : tx_process_context.employed_entries.spent)
-  {
-    if (item.index == 0)
-    {
-      has_zero_input_as_spent = true;
-      break;
-    }
-  }
-
-  if (wti.tx_type == GUI_TX_TYPE_ESCROW_TRANSFER && !has_zero_input_as_spent)
-    decrypt_attachment_as_income = true;
-
 
   std::vector<currency::payload_items_v> decrypted_att;
   decrypt_payload_items(decrypt_attachment_as_income, wti.tx, m_account.get_keys(), decrypted_att);
@@ -1532,7 +904,6 @@ void wallet2::prepare_wti(wallet_public::wallet_transfer_info& wti, const proces
   }
   process_payment_id_for_wti_and_populate_subtransfers(wti, tx_process_context, decrypted_att);
   currency::prepare_wti_decrypted_attachments(wti, decrypted_att); // should be called after wti subtransfer are populated
-  process_contract_info(wti, decrypted_att); // should be called after attachments are decrypted
 
 }
 //----------------------------------------------------------------------------------------------------
@@ -2117,10 +1488,6 @@ bool wallet2::has_related_alias_entry_unconfirmed(const currency::transaction& t
   return false;
 }
 //----------------------------------------------------------------------------------------------------
-uint64_t wallet2::get_directly_spent_transfer_index_by_input_in_tracking_wallet(const currency::txin_to_key& intk)
-{
-  return get_directly_spent_transfer_index_by_input_in_tracking_wallet(intk.amount, intk.key_offsets);
-}
 //----------------------------------------------------------------------------------------------------
 uint64_t wallet2::get_directly_spent_transfer_index_by_input_in_tracking_wallet(const currency::txin_zc_input& inzc)
 {
@@ -2186,14 +1553,10 @@ void wallet2::handle_unconfirmed_tx(process_transaction_context& ptc)
   //collect incomes
   for (auto& o : outs)
   {
-    if (out_is_multisig(tx.vout[o.index]))
-      continue;
-
     ptc.handle_incoming_tx_output(o);
   }
 
 
-  bool new_multisig_spend_detected = false;
   //check if we have spendings
   //uint64_t sum_of_spent_native_coin = 0;
   std::list<size_t> spend_transfers;
@@ -2201,38 +1564,7 @@ void wallet2::handle_unconfirmed_tx(process_transaction_context& ptc)
   for (size_t i = 0; i != tx.vin.size(); i++)
   {
     auto& in = tx.vin[i];
-    if (in.type() == typeid(currency::txin_to_key))
-    {
-      const currency::txin_to_key& intk = boost::get<currency::txin_to_key>(in);
-      uint64_t tid = UINT64_MAX;
-      if (is_auditable() && is_watch_only())
-      {
-        // tracking wallet, assuming all outputs are spent directly because of mix_attr = 1
-        tid = get_directly_spent_transfer_index_by_input_in_tracking_wallet(intk.amount, intk.key_offsets);
-      }
-      else
-      {
-        // wallet with spend secret key -- we can calculate own key images and then search among them
-        auto it = m_key_images.find(intk.k_image);
-        if (it != m_key_images.end())
-        {
-          tid = it->second;
-        }
-      }
-
-      if (tid != UINT64_MAX)
-      {
-        // own output is being spent by this input
-        //sum_of_spent_native_coin += intk.amount;
-        auto& td = m_transfers.at(tid);
-        //ptc.employed_entries.spent.push_back(wallet_public::employed_tx_entry{ i, td.amount(), td.get_asset_id(), td.m_payment_id });
-        spend_transfers.push_back(tid);
-        //ptc.total_balance_change[currency::native_coin_asset_id] -= td.amount();
-        ptc.handle_incoming_tx_input(tid, td, i);
-        CHECK_AND_ASSERT_THROW_MES(td.get_asset_id() == currency::native_coin_asset_id, "Unexpected asset id for native txin_to_key");
-      }
-    }
-    else if (in.type() == typeid(currency::txin_zc_input))
+    if (in.type() == typeid(currency::txin_zc_input))
     {
       // bad design -- remove redundancy like using wallet2::process_input_t()
       const currency::txin_zc_input& zc = boost::get<currency::txin_zc_input>(in);
@@ -2261,34 +1593,6 @@ void wallet2::handle_unconfirmed_tx(process_transaction_context& ptc)
         ptc.handle_incoming_tx_input(tid, td, i);
       }
     }
-    else if (in.type() == typeid(currency::txin_multisig))
-    {
-      crypto::hash multisig_id = boost::get<currency::txin_multisig>(in).multisig_out_id;
-      auto it = m_multisig_transfers.find(multisig_id);
-      if (it != m_multisig_transfers.end())
-      {
-        //ptc.employed_entries.spent_indices.push_back(i);
-        ptc.employed_entries.spent.push_back(wallet_public::employed_tx_entry{ i });
-        if (ptc.pmultisig_entries)
-        {
-          r = ptc.pmultisig_entries->insert(std::make_pair(multisig_id, std::make_pair(tx, ptc.employed_entries))).second;
-          if (!r)
-          {
-            WLT_LOG_RED("Warning: Receiving the same multisig out id from tx pool more then once: " << multisig_id, LOG_LEVEL_0);
-          }
-        }
-        if (m_unconfirmed_multisig_transfers.count(multisig_id) == 0)
-        {
-          // new unconfirmed multisig (see also comments on multisig tranafers handling below)
-          uint32_t flags_before = it->second.m_flags;
-          it->second.m_flags |= WALLET_TRANSFER_DETAIL_FLAG_SPENT;      // mark as spent
-          it->second.m_spent_height = 0;  // height 0 means unconfirmed
-          WLT_LOG_L0("From tx pool got new unconfirmed multisig out with id: " << multisig_id << " tx: " << get_transaction_hash(tx) << " Marked as SPENT, flags: " << flags_before << " -> " << it->second.m_flags);
-          new_multisig_spend_detected = true;
-        }
-
-      }
-    }
   }
 
   //do final calculations
@@ -2305,7 +1609,7 @@ void wallet2::handle_unconfirmed_tx(process_transaction_context& ptc)
       has_out_transfers = true;
     }
   }
-  if (!is_tx_expired(tx, ptc.tx_expiration_ts_median) && (new_multisig_spend_detected || has_in_transfers || has_out_transfers || (currency::is_derivation_used_to_encrypt(tx, derivation))))
+  if (!is_tx_expired(tx, ptc.tx_expiration_ts_median) && (has_in_transfers || has_out_transfers || (currency::is_derivation_used_to_encrypt(tx, derivation))))
   {
     m_unconfirmed_in_transfers[ptc.tx_hash()] = tx;
     if (m_unconfirmed_txs.count(ptc.tx_hash()))
@@ -2371,7 +1675,6 @@ void wallet2::scan_tx_pool(bool& has_related_alias_in_unconfirmed)
   //- @#@ ----- debug 
 
   std::unordered_map<crypto::hash, currency::transaction> unconfirmed_in_transfers_local(std::move(m_unconfirmed_in_transfers));
-  multisig_entries_map unconfirmed_multisig_transfers_from_tx_pool;
 
   has_related_alias_in_unconfirmed = false;
   uint64_t tx_expiration_ts_median = res.tx_expiration_ts_median; //get_tx_expiration_median();
@@ -2381,7 +1684,6 @@ void wallet2::scan_tx_pool(bool& has_related_alias_in_unconfirmed)
     //money_transfer2_details td;
     process_transaction_context ptc(tx);
     ptc.tx_expiration_ts_median = tx_expiration_ts_median;
-    ptc.pmultisig_entries = &unconfirmed_multisig_transfers_from_tx_pool;
     bool r = parse_and_validate_tx_from_blob(tx_blob, tx);
     THROW_IF_TRUE_WALLET_EX(!r, error::tx_parse_error, tx_blob);
     has_related_alias_in_unconfirmed |= has_related_alias_entry_unconfirmed(tx);
@@ -2397,45 +1699,6 @@ void wallet2::scan_tx_pool(bool& has_related_alias_in_unconfirmed)
     handle_unconfirmed_tx(ptc);
   }
 
-  // Compare unconfirmed multisigs containers
-  // IF     EXISTS IN unconfirmed_multisig_transfers_in_tx_pool AND     EXISTS IN m_unconfirmed_multisig_transfers  =>  already processed, do nothing
-  // IF     EXISTS IN unconfirmed_multisig_transfers_in_tx_pool AND NOT EXISTS IN m_unconfirmed_multisig_transfers  =>  new unconfirmed, add to m_, mark as spent and nofity (see code above)
-  // IF NOT EXISTS IN unconfirmed_multisig_transfers_in_tx_pool AND     EXISTS IN m_unconfirmed_multisig_transfers  =>  EITHER became confirmed (added to the blockchain) OR removed from the pool for some other reason (clear spent flag if there's spent height == 0, means wasn't added to the blockchain)
-
-  std::unordered_set<crypto::hash> unconfirmed_in_multisig_transfers;
-  for (auto& el : m_unconfirmed_in_transfers)
-    for (auto& in : el.second.vin)
-      if (in.type() == typeid(txin_multisig))
-        unconfirmed_in_multisig_transfers.insert(boost::get<txin_multisig>(in).multisig_out_id);
-
-  for (auto& multisig_id : m_unconfirmed_multisig_transfers)
-  {
-    if (unconfirmed_multisig_transfers_from_tx_pool.count(multisig_id) != 0)
-      continue;
-
-    if (unconfirmed_in_multisig_transfers.count(multisig_id) != 0)
-      continue;
-
-    // Process unconfirmed tx dissapeared from the pool
-    auto it = m_multisig_transfers.find(multisig_id);
-    if (it != m_multisig_transfers.end() && it->second.m_flags & WALLET_TRANSFER_DETAIL_FLAG_SPENT)
-    {
-      if (it->second.m_spent_height == 0)
-      {
-        // Looks like this tx didn't get into the blockchain, just removed from the pool for some reason.
-        // So, clear spent flag.
-        uint32_t flags_before = it->second.m_flags;
-        it->second.m_flags &= ~(WALLET_TRANSFER_DETAIL_FLAG_SPENT);
-        WLT_LOG_L0("Unconfirmed multisig out with id: " << multisig_id << " was presiously marked as spent and now seems to be removed from the pool, while still not added to the blockchain. Marked as NOT SPENT" << ENDL
-          << "ms source tx: " << (it->second.m_ptx_wallet_info != nullptr ? get_transaction_hash(it->second.m_ptx_wallet_info->m_tx) : null_hash) << " flags: " << flags_before << " -> " << it->second.m_flags);
-      }
-    }
-  }
-
-  // Populate updated unconfirmed list of multisign transfers
-  m_unconfirmed_multisig_transfers.clear();
-  for (auto& p : unconfirmed_multisig_transfers_from_tx_pool)
-    m_unconfirmed_multisig_transfers.insert(p.first);
 }
 //----------------------------------------------------------------------------------------------------
 bool wallet2::on_idle()
@@ -2477,7 +1740,7 @@ bool wallet2::scan_not_compliant_unconfirmed_txs()
         if (!m_transfers.at(i).m_spent_height)
         {
           uint32_t flags_before = m_transfers.at(i).m_flags;
-          m_transfers.at(i).m_flags &= ~(WALLET_TRANSFER_DETAIL_FLAG_SPENT);  // TODO: consider removing other blocking flags (e.g. for escrow tx) -- sowle
+          m_transfers.at(i).m_flags &= ~(WALLET_TRANSFER_DETAIL_FLAG_SPENT);
           WLT_LOG_BLUE("mark transfer #" << i << " as unspent, flags: " << flags_before << " -> " << m_transfers.at(i).m_flags << ", reason: removing unconfirmed tx " << it->second.tx_hash, LOG_LEVEL_0);
         }
       }
@@ -2514,7 +1777,7 @@ bool wallet2::scan_not_compliant_unconfirmed_txs()
       uint64_t i = tr.first;
       auto& t = tr.second;
 
-      if (t.m_flags & WALLET_TRANSFER_DETAIL_FLAG_SPENT && !t.m_spent_height && !static_cast<bool>(t.m_flags & WALLET_TRANSFER_DETAIL_FLAG_ESCROW_PROPOSAL_RESERVATION))
+      if (t.m_flags & WALLET_TRANSFER_DETAIL_FLAG_SPENT && !t.m_spent_height)
       {
         //check if there is unconfirmed for this transfer is no longer exist?
         if (!ki_in_unconfirmed.count((t.m_key_image)))
@@ -2595,9 +1858,6 @@ void wallet2::refresh(size_t& blocks_fetched, bool& received_money, std::atomic<
   {
     on_idle();
 
-    uint64_t tx_expiration_ts_median = get_tx_expiration_median();
-    handle_expiration_list(tx_expiration_ts_median);
-    handle_contract_expirations(tx_expiration_ts_median);
     m_found_free_amounts.clear();
     truncate_wallet();
   }
@@ -2609,56 +1869,6 @@ void wallet2::refresh(size_t& blocks_fetched, bool& received_money, std::atomic<
 
 
   WLT_LOG("Refresh done, blocks received: " << blocks_fetched, blocks_fetched > 0 ? LOG_LEVEL_1 : LOG_LEVEL_2);
-}
-//----------------------------------------------------------------------------------------------------
-bool wallet2::handle_expiration_list(uint64_t tx_expiration_ts_median)
-{
-  for (auto it = m_money_expirations.begin(); it != m_money_expirations.end(); )
-  {
-    if (it->expiration_time < TX_EXPIRATION_MEDIAN_SHIFT || tx_expiration_ts_median > it->expiration_time - TX_EXPIRATION_MEDIAN_SHIFT)
-    {
-      for (auto tr_ind : it->selected_transfers)
-      {
-        auto& transfer = m_transfers.at(tr_ind);
-        if (!transfer.m_spent_height)
-        {
-          // Clear WALLET_TRANSFER_DETAIL_FLAG_BLOCKED and WALLET_TRANSFER_DETAIL_FLAG_ESCROW_PROPOSAL_RESERVATION flags only.
-          // Note: transfer may still be marked as spent
-          uint32_t flags_before = transfer.m_flags;
-          transfer.m_flags &= ~(WALLET_TRANSFER_DETAIL_FLAG_BLOCKED);
-          transfer.m_flags &= ~(WALLET_TRANSFER_DETAIL_FLAG_ESCROW_PROPOSAL_RESERVATION);
-          WLT_LOG_GREEN("Unlocked money from expiration_list: transfer #" << tr_ind << ", flags: " << flags_before << " -> " << transfer.m_flags << ", amount: " << print_money(transfer.amount(), get_asset_decimal_point(transfer.get_asset_id(), CURRENCY_DISPLAY_DECIMAL_POINT)) << ", tx: " <<
-            (transfer.m_ptx_wallet_info != nullptr ? get_transaction_hash(transfer.m_ptx_wallet_info->m_tx) : null_hash), LOG_LEVEL_0);
-        }
-
-      }
-      WLT_LOG_GREEN("expiration_list entry removed by median: " << tx_expiration_ts_median << ",  expiration time: " << it->expiration_time << ", related tx: " << it->related_tx_id, LOG_LEVEL_0);
-      it = m_money_expirations.erase(it);
-    }
-    else
-    {
-      it++;
-    }
-  }
-  return true;
-}
-//----------------------------------------------------------------------------------------------------
-void wallet2::handle_contract_expirations(uint64_t tx_expiration_ts_median)
-{
-  for (auto& contract : m_contracts)
-  {
-    switch (contract.second.state)
-    {
-    case tools::wallet_public::escrow_contract_details_basic::contract_cancel_proposal_sent:
-      if (is_tx_expired(contract.second.cancel_body.tx_cancel_template, tx_expiration_ts_median))
-        change_contract_state(contract.second, tools::wallet_public::escrow_contract_details_basic::contract_accepted, contract.first, "cancel proposal expiration");
-      break;
-    case tools::wallet_public::escrow_contract_details_basic::contract_released_cancelled:
-      if (contract.second.height == 0 && is_tx_expired(contract.second.cancel_body.tx_cancel_template, tx_expiration_ts_median))
-        change_contract_state(contract.second, tools::wallet_public::escrow_contract_details_basic::contract_accepted, contract.first, "cancel acceptance expiration");
-      break;
-    }
-  }
 }
 //----------------------------------------------------------------------------------------------------
 bool wallet2::refresh(size_t& blocks_fetched, bool& received_money, bool& ok, std::atomic<bool>& stop)
@@ -2737,7 +1947,6 @@ void wallet2::detach_blockchain(uint64_t including_height)
     {
       WLT_LOG_BLUE("Transfer [" << i << "] spent height: " << tr.m_spent_height << " -> 0, reason: detaching blockchain", LOG_LEVEL_1);
       tr.m_spent_height = 0;
-      //check if it's hltc contract
     }
   }
 
@@ -3416,7 +2625,7 @@ bool wallet2::balance(std::unordered_map<crypto::public_key, wallet_public::asse
   {
     auto& td = tr.second;
 
-    if (td.is_spendable() || (td.is_reserved_for_escrow() && !td.is_spent()))
+    if (td.is_spendable())
     {
       wallet_public::asset_balance_entry_base& e = balances[td.get_asset_id()];
       e.total += td.amount();
@@ -3459,13 +2668,7 @@ bool wallet2::balance(std::unordered_map<crypto::public_key, wallet_public::asse
           e.awaiting_out += subtransfer.amount;
           if (subtransfer.asset_id == currency::native_coin_asset_id)
           {
-            // this "if" present here only due to sophisticated checks in escrow_custom_test, which 
-            // inaccuracy might be driven by tangled processing of sent transactions and unconfirmed 
-            // transactions in pre-refactoring era (few weeks before this commit)
-            if (!(utx.second.contract.size() && utx.second.contract[0].state == wallet_public::escrow_contract_details_basic::contract_released_burned))
-            {
-              e.awaiting_out -= currency::get_tx_fee(utx.second.tx);
-            }
+            e.awaiting_out -= currency::get_tx_fee(utx.second.tx);
           }
         }
       }
@@ -5852,337 +5055,12 @@ void wallet2::dump_key_images(std::stringstream& ss)
     ss << "[" << ki.first << "]: " << ki.second << ENDL;
   }
 }
-void wallet2::get_multisig_transfers(multisig_transfer_container& ms_transfers)
-{
-  ms_transfers = m_multisig_transfers;
-}
-//----------------------------------------------------------------------------------------------------
-bool wallet2::get_contracts(escrow_contracts_container& contracts)
-{
-  contracts = m_contracts;
-  return true;
-}
-//----------------------------------------------------------------------------------------------------
-void wallet2::build_escrow_release_templates(crypto::hash multisig_id,
-  uint64_t fee,
-  currency::transaction& tx_release_template,
-  currency::transaction& tx_burn_template,
-  const bc_services::contract_private_details& ecrow_details)
-{
-  construct_tx_param construct_params = AUTO_VAL_INIT(construct_params);
-  construct_params.fee = fee;
-  construct_params.multisig_id = multisig_id;
-  construct_params.split_strategy_id = get_current_split_strategy();
-  construct_params.dsts.resize(2);
-  //0 - addr_a
-  //1 - addr_b
-  construct_params.dsts[0].addr.push_back(ecrow_details.a_addr);
-  construct_params.dsts[1].addr.push_back(ecrow_details.b_addr);
-
-
-  //generate normal escrow release
-  construct_params.dsts[0].amount = ecrow_details.amount_a_pledge;
-  construct_params.dsts[1].amount = ecrow_details.amount_b_pledge + ecrow_details.amount_to_pay;
-
-  //in case of ecrow_details.amount_a_pledge == 0 then exclude a
-  if (construct_params.dsts[0].amount == 0)
-    construct_params.dsts.erase(construct_params.dsts.begin());
-
-
-  tx_service_attachment tsa = AUTO_VAL_INIT(tsa);
-  tsa.service_id = BC_ESCROW_SERVICE_ID;
-  tsa.instruction = BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_NORMAL;
-  construct_params.extra.push_back(tsa);
-  {
-    currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
-    ftp.tx_version = CURRENT_TRANSACTION_VERSION;
-    prepare_transaction(construct_params, ftp);
-    crypto::secret_key sk = AUTO_VAL_INIT(sk);
-    finalize_transaction(ftp, tx_release_template, sk, false);
-  }
-
-  //generate burn escrow 
-  construct_params.dsts.resize(1);
-  construct_params.dsts[0].addr.clear();
-  construct_params.dsts[0].addr.push_back(null_pub_addr);
-  construct_params.dsts[0].amount = ecrow_details.amount_a_pledge + ecrow_details.amount_b_pledge + ecrow_details.amount_to_pay;
-
-  construct_params.extra.clear();
-  tsa.instruction = BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_BURN;
-  construct_params.extra.push_back(tsa);
-  {
-    currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
-    ftp.tx_version = CURRENT_TRANSACTION_VERSION;
-    prepare_transaction(construct_params, ftp);
-    crypto::secret_key sk = AUTO_VAL_INIT(sk);
-    finalize_transaction(ftp, tx_burn_template, sk, false);
-  }
-}
-//----------------------------------------------------------------------------------------------------
-void wallet2::build_escrow_cancel_template(crypto::hash multisig_id,
-  uint64_t expiration_period,
-  currency::transaction& tx_cancel_template,
-  const bc_services::contract_private_details& ecrow_details)
-{
-  auto it = m_multisig_transfers.find(multisig_id);
-  THROW_IF_FALSE_WALLET_EX(it != m_multisig_transfers.end(), error::wallet_internal_error,
-    "unable to find multisig id");
-
-  THROW_IF_FALSE_WALLET_EX(it->second.amount() > (ecrow_details.amount_a_pledge + ecrow_details.amount_to_pay + ecrow_details.amount_b_pledge), error::wallet_internal_error,
-    "multisig id out amount no more than escrow total amount");
-
-  construct_tx_param construct_params = AUTO_VAL_INIT(construct_params);
-  currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
-  ftp.tx_version = CURRENT_TRANSACTION_VERSION;
-  construct_params.fee = it->second.amount() - (ecrow_details.amount_a_pledge + ecrow_details.amount_to_pay + ecrow_details.amount_b_pledge);
-  construct_params.multisig_id = multisig_id;
-  construct_params.split_strategy_id = get_current_split_strategy();
-  construct_params.dsts.resize(2);
-  //0 - addr_a
-  //1 - addr_b
-  construct_params.dsts[0].addr.push_back(ecrow_details.a_addr);
-  construct_params.dsts[1].addr.push_back(ecrow_details.b_addr);
-
-
-  //generate cancel escrow proposal
-  construct_params.dsts[0].amount = ecrow_details.amount_a_pledge + ecrow_details.amount_to_pay;
-  construct_params.dsts[1].amount = ecrow_details.amount_b_pledge;
-
-  if (construct_params.dsts[0].amount == 0)
-    construct_params.dsts.erase(construct_params.dsts.begin());
-  else if (construct_params.dsts[1].amount == 0)
-    construct_params.dsts.erase(construct_params.dsts.begin() + 1);
-
-  tx_service_attachment tsa = AUTO_VAL_INIT(tsa);
-  tsa.service_id = BC_ESCROW_SERVICE_ID;
-  tsa.instruction = BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_CANCEL;
-  construct_params.extra.push_back(tsa);
-  currency::etc_tx_details_expiration_time expir = AUTO_VAL_INIT(expir);
-  expir.v = m_core_runtime_config.get_core_time() + expiration_period;
-  construct_params.extra.push_back(expir);
-
-  prepare_transaction(construct_params, ftp);
-  crypto::secret_key sk = AUTO_VAL_INIT(sk);
-  finalize_transaction(ftp, tx_cancel_template, sk, false);
-}
-
-//----------------------------------------------------------------------------------------------------
-void wallet2::build_escrow_template(const bc_services::contract_private_details& ecrow_details,
-  size_t fake_outputs_count,
-  uint64_t unlock_time,
-  uint64_t expiration_time,
-  uint64_t b_release_fee,
-  const std::string& payment_id,
-  currency::transaction& tx,
-  std::vector<uint64_t>& selected_transfers,
-  crypto::secret_key& one_time_key)
-{
-  construct_tx_param ctp = AUTO_VAL_INIT(ctp);
-  ctp.crypt_address = ecrow_details.b_addr;
-  ctp.dust_policy = tx_dust_policy(DEFAULT_DUST_THRESHOLD);
-  ctp.fake_outputs_count = fake_outputs_count;
-  ctp.fee = 0;
-  ctp.flags = TX_FLAG_SIGNATURE_MODE_SEPARATE;
-  ctp.mark_tx_as_complete = false;
-  ctp.multisig_id = currency::null_hash;
-  ctp.shuffle = true;
-  ctp.split_strategy_id = get_current_split_strategy();
-  ctp.tx_outs_attr = CURRENCY_TO_KEY_OUT_RELAXED;
-  ctp.unlock_time = unlock_time;
-
-  etc_tx_details_expiration_time t = AUTO_VAL_INIT(t);
-  t.v = expiration_time; // TODO: move it to construct_tx_param
-  ctp.extra.push_back(t);
-  currency::tx_service_attachment att = AUTO_VAL_INIT(att);
-  bc_services::pack_attachment_as_gzipped_json(ecrow_details, att);
-  att.flags |= TX_SERVICE_ATTACHMENT_ENCRYPT_BODY;
-  att.service_id = BC_ESCROW_SERVICE_ID;
-  att.instruction = BC_ESCROW_SERVICE_INSTRUCTION_PRIVATE_DETAILS;
-  ctp.extra.push_back(att);
-
-  ctp.dsts.resize(1);
-  ctp.dsts.back().amount = ecrow_details.amount_a_pledge + ecrow_details.amount_b_pledge + ecrow_details.amount_to_pay + b_release_fee;
-  ctp.dsts.back().amount_to_provide = ecrow_details.amount_a_pledge + ecrow_details.amount_to_pay;
-  ctp.dsts.back().addr.push_back(ecrow_details.a_addr);
-  ctp.dsts.back().addr.push_back(ecrow_details.b_addr);
-  ctp.dsts.back().minimum_sigs = 2;
-  if (payment_id.size())
-  {
-    currency::tx_service_attachment att = AUTO_VAL_INIT(att);
-    att.body = payment_id;
-    att.service_id = BC_PAYMENT_ID_SERVICE_ID;
-    att.flags = TX_SERVICE_ATTACHMENT_DEFLATE_BODY;
-    ctp.attachments.push_back(att);
-  }
-
-  currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
-  ftp.tx_version = CURRENT_TRANSACTION_VERSION;
-  prepare_transaction(ctp, ftp);
-
-  selected_transfers = ftp.selected_transfers;
-
-  finalize_transaction(ftp, tx, one_time_key, false);
-}
-//----------------------------------------------------------------------------------------------------
-void wallet2::add_transfers_to_expiration_list(const std::vector<uint64_t>& selected_transfers, const std::vector<payment_details_subtransfer>& received, uint64_t expiration, const crypto::hash& related_tx_id)
-{
-  // check all elements in selected_transfers for being already mentioned in m_money_expirations
-  std::vector<uint64_t> selected_transfers_local;
-  for (auto transfer_index : selected_transfers)
-  {
-    bool found = false;
-    for (auto it = m_money_expirations.begin(); !found && it != m_money_expirations.end(); ++it)
-    {
-      auto& st = it->selected_transfers;
-      found = std::find(st.begin(), st.end(), transfer_index) != st.end();
-    }
-    if (!found)
-      selected_transfers_local.push_back(transfer_index); // populate selected_transfers_local only with indices, not containing in m_money_expirations
-  }
-
-  if (selected_transfers_local.empty())
-    return;
-
-  m_money_expirations.push_back(AUTO_VAL_INIT(expiration_entry_info()));
-  m_money_expirations.back().expiration_time = expiration;
-  m_money_expirations.back().selected_transfers = selected_transfers_local;
-  m_money_expirations.back().related_tx_id = related_tx_id;
-  m_money_expirations.back().receved = received;
-
-  std::stringstream ss;
-  for (auto tr_ind : m_money_expirations.back().selected_transfers)
-  {
-    //THROW_IF_FALSE_WALLET_INT_ERR_EX(tr_ind < m_transfers.size(), "invalid transfer index");
-    uint32_t flags_before = m_transfers.at(tr_ind).m_flags;
-    m_transfers.at(tr_ind).m_flags |= WALLET_TRANSFER_DETAIL_FLAG_BLOCKED;
-    m_transfers.at(tr_ind).m_flags |= WALLET_TRANSFER_DETAIL_FLAG_ESCROW_PROPOSAL_RESERVATION;
-    ss << " " << std::right << std::setw(4) << tr_ind << "  " << std::setw(21) << print_money(m_transfers.at(tr_ind).amount(), get_asset_decimal_point(m_transfers.at(tr_ind).get_asset_id(), CURRENCY_DISPLAY_DECIMAL_POINT)) << "  "
-      << std::setw(2) << std::left << flags_before << " -> " << std::setw(2) << std::left << m_transfers.at(tr_ind).m_flags << "  "
-      << get_transaction_hash(m_transfers.at(tr_ind).m_ptx_wallet_info->m_tx) << std::endl;
-  }
-  WLT_LOG_GREEN(m_money_expirations.back().selected_transfers.size() << " transfer(s) added to expiration list:" << ENDL <<
-    "index                 amount  flags     tx hash" << ENDL <<
-    ss.str() << ", expire(s) at: " << expiration, LOG_LEVEL_0);
-}
-//----------------------------------------------------------------------------------------------------
-void wallet2::remove_transfer_from_expiration_list(uint64_t transfer_index)
-{
-  //THROW_IF_FALSE_WALLET_INT_ERR_EX(transfer_index < m_transfers.size(), "invalid transfer index");
-  auto& tr_entry = m_transfers.at(transfer_index);
-  for (auto it = m_money_expirations.begin(); it != m_money_expirations.end(); /* nothing */)
-  {
-    auto& st = it->selected_transfers;
-    auto jt = std::find(st.begin(), st.end(), transfer_index);
-    if (jt != st.end())
-    {
-      WLT_LOG_GREEN("Transfer [" << transfer_index << "], amount: " << print_money(tr_entry.amount(), get_asset_decimal_point(tr_entry.get_asset_id(), CURRENCY_DISPLAY_DECIMAL_POINT)) << ", tx: " << get_transaction_hash(tr_entry.m_ptx_wallet_info->m_tx) <<
-        " was removed from the expiration list", LOG_LEVEL_0);
-      st.erase(jt);
-      if (st.empty())
-      {
-        it = m_money_expirations.erase(it);
-        continue;
-      }
-    }
-    ++it;
-  }
-  // clear proposal reservation flag and blocked flag
-  uint32_t flags_before = tr_entry.m_flags;
-  tr_entry.m_flags &= ~WALLET_TRANSFER_DETAIL_FLAG_BLOCKED;
-  tr_entry.m_flags &= ~WALLET_TRANSFER_DETAIL_FLAG_ESCROW_PROPOSAL_RESERVATION;
-  if (flags_before != tr_entry.m_flags)
-  {
-    WLT_LOG_BLUE("Transfer [" << transfer_index << "] was cleared from escrow proposal reservation, flags: " << flags_before << " -> " << tr_entry.m_flags << ", reason: intentional removing from expiration list", LOG_LEVEL_0);
-  }
-
-  // (don't change m_spent flag, because transfer status is unclear - the caller should take care of it)
-}
-//----------------------------------------------------------------------------------------------------
-void wallet2::send_escrow_proposal(const wallet_public::create_proposal_param& wp,
-  currency::transaction& proposal_tx,
-  currency::transaction& escrow_template_tx)
-{
-  return send_escrow_proposal(wp.details, wp.fake_outputs_count, wp.unlock_time, wp.expiration_period, wp.fee, wp.b_fee, wp.payment_id, proposal_tx, escrow_template_tx);
-}
-//----------------------------------------------------------------------------------------------------
-void wallet2::send_escrow_proposal(const bc_services::contract_private_details& ecrow_details,
-  size_t fake_outputs_count,
-  uint64_t unlock_time,
-  uint64_t expiration_period,
-  uint64_t fee,
-  uint64_t b_release_fee,
-  const std::string& payment_id,
-  currency::transaction& tx,
-  currency::transaction& template_tx)
-{
-  if (!is_connected_to_net())
-  {
-    THROW_IF_TRUE_WALLET_EX(true, error::wallet_internal_error,
-      "Transfer attempt while daemon offline");
-  }
-
-  crypto::secret_key one_time_key = AUTO_VAL_INIT(one_time_key);
-  uint64_t expiration_time = m_core_runtime_config.get_core_time() + expiration_period;
-  std::vector<uint64_t> selected_transfers_for_template;
-  build_escrow_template(ecrow_details, fake_outputs_count, unlock_time, expiration_time, b_release_fee, payment_id, template_tx, selected_transfers_for_template, one_time_key);
-  crypto::hash ms_id = get_multisig_out_id(template_tx, get_multisig_out_index(template_tx.vout));
-
-  const uint32_t mask_to_mark_escrow_template_locked_transfers = WALLET_TRANSFER_DETAIL_FLAG_BLOCKED | WALLET_TRANSFER_DETAIL_FLAG_ESCROW_PROPOSAL_RESERVATION;
-  mark_transfers_with_flag(selected_transfers_for_template, mask_to_mark_escrow_template_locked_transfers, "preparing escrow template tx, contract: " + epee::string_tools::pod_to_hex(ms_id));
-
-  construct_tx_param ctp = AUTO_VAL_INIT(ctp);
-
-  bc_services::proposal_body pb = AUTO_VAL_INIT(pb);
-  pb.tx_onetime_secret_key = one_time_key;
-  pb.tx_template = template_tx;
-  currency::tx_service_attachment att = AUTO_VAL_INIT(att);
-  att.body = t_serializable_object_to_blob(pb);
-  att.service_id = BC_ESCROW_SERVICE_ID;
-  att.instruction = BC_ESCROW_SERVICE_INSTRUCTION_PROPOSAL;
-  att.flags = TX_SERVICE_ATTACHMENT_ENCRYPT_BODY | TX_SERVICE_ATTACHMENT_DEFLATE_BODY;
-  ctp.attachments.push_back(att);
-
-  ctp.crypt_address = ecrow_details.b_addr;
-  ctp.dust_policy = tx_dust_policy(DEFAULT_DUST_THRESHOLD);
-  ctp.fake_outputs_count = fake_outputs_count;
-  ctp.fee = fee;
-  ctp.shuffle = true;
-  ctp.split_strategy_id = get_current_split_strategy();
-  ctp.tx_outs_attr = CURRENCY_TO_KEY_OUT_RELAXED;
-  ctp.unlock_time = unlock_time;
-
-  currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
-  ftp.tx_version = CURRENT_TRANSACTION_VERSION;
-  try
-  {
-    prepare_transaction(ctp, ftp);
-    crypto::secret_key sk = AUTO_VAL_INIT(sk);
-    finalize_transaction(ftp, tx, sk, false);
-  }
-  catch (...)
-  {
-    clear_transfers_from_flag(selected_transfers_for_template, mask_to_mark_escrow_template_locked_transfers, "undo prepared escrow template tx"); // don't forget to unlock template transfers if smth went wrong
-    add_transfers_to_transfers_cache(selected_transfers_for_template);
-    throw;
-  }
-
-  send_transaction_to_network(tx);
-
-  mark_transfers_as_spent(ftp.selected_transfers, std::string("escrow proposal sent, tx <") + epee::string_tools::pod_to_hex(get_transaction_hash(tx)) + ">, contract: " + epee::string_tools::pod_to_hex(ms_id));
-  add_sent_tx_detailed_info(tx, ftp.attachments, ftp.prepared_destinations, ftp.selected_transfers);
-
-  print_tx_sent_message(tx, "from multisig", true, fee);
-}
-//----------------------------------------------------------------------------------------------------
 bool wallet2::create_ionic_swap_proposal(const wallet_public::ionic_swap_proposal_info& proposal_details, const currency::account_public_address& destination_addr, wallet_public::ionic_swap_proposal& proposal)
 {
   std::vector<uint64_t> selected_transfers_for_template;
 
   return build_ionic_swap_template(proposal_details, destination_addr, proposal, selected_transfers_for_template);
 
-  //const uint32_t mask_to_mark_escrow_template_locked_transfers = WALLET_TRANSFER_DETAIL_FLAG_BLOCKED | WALLET_TRANSFER_DETAIL_FLAG_ESCROW_PROPOSAL_RESERVATION;
-  //mark_transfers_with_flag(selected_transfers_for_template, mask_to_mark_escrow_template_locked_transfers, "preparing ionic_swap");
-  //return true;
 }
 //----------------------------------------------------------------------------------------------------
 bool wallet2::build_ionic_swap_template(const wallet_public::ionic_swap_proposal_info& proposal_detais, const currency::account_public_address& destination_addr,
@@ -6211,7 +5089,6 @@ bool wallet2::build_ionic_swap_template(const wallet_public::ionic_swap_proposal
     ctp.dsts[i].asset_id = proposal_detais.to_finalizer[i].asset_id;
   }
   // Here is an expected in return funds
-  std::vector<payment_details_subtransfer> for_expiration_list;
   for (size_t j = 0; j != proposal_detais.to_initiator.size(); j++, i++)
   {
     ctp.dsts[i].amount = proposal_detais.to_initiator[j].amount;
@@ -6219,7 +5096,6 @@ bool wallet2::build_ionic_swap_template(const wallet_public::ionic_swap_proposal
     ctp.dsts[i].flags |= tx_destination_entry_flags::tdef_explicit_amount_to_provide;
     ctp.dsts[i].addr.push_back(m_account.get_public_address());
     ctp.dsts[i].asset_id = proposal_detais.to_initiator[j].asset_id;
-    for_expiration_list.push_back(payment_details_subtransfer{ ctp.dsts[i].asset_id, ctp.dsts[i].amount });
   }
 
   currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
@@ -6233,7 +5109,6 @@ bool wallet2::build_ionic_swap_template(const wallet_public::ionic_swap_proposal
   for (uint64_t i : selected_transfers)
     m_transfers.at(i).m_flags &= ~WALLET_TRANSFER_DETAIL_FLAG_BLOCKED;
 
-  //add_transfers_to_expiration_list(selected_transfers, for_expiration_list, this->get_core_runtime_config().get_core_time() + proposal_detais.expiration_time, currency::null_hash);
 
   //wrap it all 
   proposal.tx_template = finalize_result.tx;
@@ -6323,7 +5198,7 @@ bool wallet2::get_ionic_swap_proposal_info(const wallet_public::ionic_swap_propo
   }
 
   //read amounts already provided by third party
-  size_t zc_current_index = 0; //some inputs might be old ones, so it's asset id assumed as native and there is no entry for it in real_zc_ins_asset_ids
+  size_t zc_current_index = 0;
   //THROW_IF_FALSE_WALLET_INT_ERR_EX(ionic_context.gen_context.input_amounts.size() == tx.vin.size(), "Tx gen context has mismatch with tx(amount != amount)");
   for (i = 0; i != tx.vin.size(); i++)
   {
@@ -6336,11 +5211,6 @@ bool wallet2::get_ionic_swap_proposal_info(const wallet_public::ionic_swap_propo
       amount = ionic_context.gen_context.zc_input_amounts[zc_current_index];
       zc_current_index++;
       //mx = boost::get<currency::txin_zc_input>(tx.vin[i]).key_offsets.size() - 1;
-    }
-    else if (tx.vin[i].type() == typeid(txin_to_key))
-    {
-      amount = boost::get<txin_to_key>(tx.vin[i]).amount;
-      //mx = boost::get<currency::txin_to_key>(tx.vin[i]).key_offsets.size() - 1;
     }
     else
     {
@@ -6810,30 +5680,6 @@ void wallet2::build_distribution_for_input(std::vector<uint64_t>& offsets, uint6
     uint64_t actual_zc_index = get_actual_zc_global_index();
     offsets = zarcanum_decoy_set_generator.generate_unique_reversed_distribution(actual_zc_index - 1 > WALLET_FETCH_RANDOM_OUTS_SIZE ? WALLET_FETCH_RANDOM_OUTS_SIZE : actual_zc_index - 1, own_index);
   }
-}
-//----------------------------------------------------------------------------------------------------------------
-bool wallet2::prepare_tx_sources(crypto::hash multisig_id, std::vector<currency::tx_source_entry>& sources, uint64_t& found_money)
-{
-  auto it = m_multisig_transfers.find(multisig_id);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(it != m_multisig_transfers.end(), "can't find multisig_id: " + epee::string_tools::pod_to_hex(multisig_id));
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(!it->second.is_spent(), "output with multisig_id: " + epee::string_tools::pod_to_hex(multisig_id) + " has already been spent by other party at height " + epee::string_tools::num_to_string_fast(it->second.m_spent_height));
-
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(it->second.m_internal_output_index < it->second.m_ptx_wallet_info->m_tx.vout.size(), "it->second.m_internal_output_index < it->second.m_tx.vout.size()");
-  //@#@
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(it->second.m_ptx_wallet_info->m_tx.vout[it->second.m_internal_output_index].type() == typeid(tx_out_bare), "Unknown type id in prepare_tx_sources: " << it->second.m_ptx_wallet_info->m_tx.vout[it->second.m_internal_output_index].type().name());
-  const tx_out_bare& out = boost::get<tx_out_bare>(it->second.m_ptx_wallet_info->m_tx.vout[it->second.m_internal_output_index]);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(out.target.type() == typeid(txout_multisig), "ms out target type is " << out.target.type().name() << ", expected: txout_multisig");
-  const txout_multisig& ms_out = boost::get<txout_multisig>(out.target);
-
-  sources.push_back(AUTO_VAL_INIT(currency::tx_source_entry()));
-  currency::tx_source_entry& src = sources.back();
-  src.amount = found_money = out.amount;
-  src.real_output_in_tx_index = it->second.m_internal_output_index;
-  src.real_out_tx_key = get_tx_pub_key_from_extra(it->second.m_ptx_wallet_info->m_tx);
-  src.multisig_id = multisig_id;
-  src.ms_sigs_count = ms_out.minimum_sigs;
-  src.ms_keys_count = ms_out.keys.size();
-  return true;
 }
 //----------------------------------------------------------------------------------------------------------------
 assets_selection_context wallet2::get_needed_money(uint64_t fee, const std::vector<currency::tx_destination_entry>& dsts)
@@ -7822,8 +6668,6 @@ bool wallet2::prepare_transaction(construct_tx_param& ctp, currency::finalize_tx
         needed_money_map[el.asset_id].add_to_needed_and_requested_amount(el.amount);
     }
 
-    if (msc.escrow)
-      needed_money_map[currency::native_coin_asset_id].add_to_needed_and_requested_amount(currency::get_outs_money_amount(tx_for_mode_separate) - get_inputs_money_amount(tx_for_mode_separate));
   }
   TIME_MEASURE_FINISH_MS(get_needed_money_time);
 
@@ -7838,12 +6682,6 @@ bool wallet2::prepare_transaction(construct_tx_param& ctp, currency::finalize_tx
         return false;
     }
     catch (const error::not_enough_outs_to_mix&) { return false; } // if there's not enough decoys, return false to indicate minor non-fatal error
-  }
-  else if (ctp.multisig_id != currency::null_hash)
-  {
-    //multisig
-    //@#@ need to do refactoring over this part to support hidden amounts and asset_id
-    prepare_tx_sources(ctp.multisig_id, ftp.sources, needed_money_map[currency::native_coin_asset_id].found_amount);
   }
   else
   {
@@ -7868,7 +6706,6 @@ bool wallet2::prepare_transaction(construct_tx_param& ctp, currency::finalize_tx
   ftp.tx_outs_attr = ctp.tx_outs_attr;
   ftp.shuffle = ctp.shuffle;
   ftp.flags = ctp.flags;
-  ftp.multisig_id = ctp.multisig_id;
   ftp.spend_pub_key = m_account.get_public_address().spend_public_key;
   ftp.ado_sign_thirdparty = ctp.ado_sign_thirdparty;
 
@@ -7911,19 +6748,6 @@ void wallet2::finalize_transaction(currency::finalize_tx_param& ftp, currency::f
   uint64_t effective_fee = 0;
   THROW_IF_FALSE_WALLET_CMN_ERR_EX(!get_tx_fee(result.tx, effective_fee) || effective_fee <= WALLET_TX_MAX_ALLOWED_FEE, "tx fee is WAY too big: " << print_money_brief(effective_fee) << ", maximum allowed is " << print_money_brief(WALLET_TX_MAX_ALLOWED_FEE) << ".");
 
-  //TIME_MEASURE_START_MS(sign_ms_input_time);
-  if (ftp.multisig_id != currency::null_hash)
-  {
-    // In case there's multisig input is used -- sign it partially with this wallet's keys (we don't have any others here).
-    // NOTE: this tx will not be ready to send until all other necessary signs for ms input would made.
-    auto it = m_multisig_transfers.find(ftp.multisig_id);
-    WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(it != m_multisig_transfers.end(), "can't find multisig_id: " << ftp.multisig_id);
-    const currency::transaction& ms_source_tx = it->second.m_ptx_wallet_info->m_tx;
-    bool is_tx_input_fully_signed = false;
-    r = sign_multisig_input_in_tx(result.tx, 0, m_account.get_keys(), ms_source_tx, &is_tx_input_fully_signed); // it's assumed that ms input is the first one (index 0)
-    WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(r && !is_tx_input_fully_signed, "sign_multisig_input_in_tx failed: r = " << r << ", is_tx_input_fully_signed = " << is_tx_input_fully_signed);
-  }
-  //TIME_MEASURE_FINISH_MS(sign_ms_input_time);
 
   size_t tx_blob_size = tx_to_blob(result.tx).size();
   THROW_IF_FALSE_WALLET_EX_MES(tx_blob_size < CURRENCY_MAX_TRANSACTION_BLOB_SIZE, error::tx_too_big, "Transaction size: " << tx_blob_size << " bytes, transaction size limit: " << CURRENCY_MAX_TRANSACTION_BLOB_SIZE << " bytes. Run sweep_below cycle, for more details see \"Keeping Your Wallet's UTXO Set Healthy\" article in documentation.");
@@ -7977,7 +6801,6 @@ void wallet2::transfer(const std::vector<currency::tx_destination_entry>& dsts,
   ctp.fee = fee;
   ctp.flags = flags;
   // ctp.mark_tx_as_complete
-  // ctp.multisig_id
   ctp.shuffle = shuffle;
   ctp.split_strategy_id = destination_split_strategy_id;
   ctp.tx_outs_attr = tx_outs_attr;
@@ -8260,7 +7083,6 @@ void wallet2::sweep_below(const crypto::public_key& asset_id, size_t fake_outs_c
   ftp.crypt_address = destination_addr;
 
   ftp.flags = 0;
-  // ftp.multisig_id -- not required
   // ftp.prepared_destinations -- will be filled by prepare_tx_destinations
   // ftp.selected_transfers -- needed only at stage of broadcasting or storing unsigned tx
   ftp.shuffle = true;

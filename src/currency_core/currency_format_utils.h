@@ -42,12 +42,6 @@
 #define       GUI_TX_TYPE_NEW_ALIAS               4
 #define       GUI_TX_TYPE_UPDATE_ALIAS            5
 #define       GUI_TX_TYPE_COIN_BASE               6
-#define       GUI_TX_TYPE_ESCROW_PROPOSAL         7
-#define       GUI_TX_TYPE_ESCROW_TRANSFER         8
-#define       GUI_TX_TYPE_ESCROW_RELEASE_NORMAL   9
-#define       GUI_TX_TYPE_ESCROW_RELEASE_BURN     10
-#define       GUI_TX_TYPE_ESCROW_CANCEL_PROPOSAL  11
-#define       GUI_TX_TYPE_ESCROW_RELEASE_CANCEL   12
 
 
 
@@ -148,7 +142,6 @@ namespace currency
     uint8_t tx_outs_attr;
     bool shuffle;
     uint8_t flags;
-    crypto::hash multisig_id;
     std::vector<currency::tx_source_entry> sources;
     std::vector<uint64_t> selected_transfers;
     std::vector<currency::tx_destination_entry> prepared_destinations;
@@ -172,7 +165,6 @@ namespace currency
       FIELD(tx_outs_attr)
       FIELD(shuffle)
       FIELD(flags)
-      FIELD(multisig_id)
       FIELD(sources)
       FIELD(selected_transfers)
       FIELD(prepared_destinations)
@@ -346,7 +338,6 @@ namespace currency
   bool get_or_calculate_asset_id(const asset_descriptor_operation& ado, crypto::point_t* p_result_point, crypto::public_key* p_result_pub_key);
   const asset_descriptor_base& get_native_coin_asset_descriptor();
 
-  bool sign_multisig_input_in_tx(currency::transaction& tx, size_t ms_input_index, const currency::account_keys& keys, const currency::transaction& source_tx, bool *p_is_input_fully_signed = nullptr);
 
   bool sign_extra_alias_entry(extra_alias_entry& ai, const crypto::public_key& pkey, const crypto::secret_key& skey);
   crypto::hash get_sign_buff_hash_for_alias_update(const extra_alias_entry& ai);
@@ -358,12 +349,10 @@ namespace currency
   bool add_tx_fee_amount_to_extra(transaction& tx, uint64_t fee, bool make_sure_its_unique = true);
   bool add_tx_extra_userdata(transaction& tx, const blobdata& extra_nonce);
 
-  crypto::hash get_multisig_out_id(const transaction& tx, size_t n);
   bool decode_output_data(const tx_out_zarcanum& zo, const crypto::key_derivation& derivation, const size_t output_index, uint64_t& decoded_amount, crypto::public_key& decoded_asset_id, crypto::scalar_t& amount_blinding_mask, crypto::scalar_t& asset_id_blinding_mask, uint64_t& decoded_payment_id, crypto::scalar_t* derived_h_ptr = nullptr);
 
   bool decode_output_amount_and_asset_id(const tx_out_zarcanum& zo, const crypto::key_derivation& derivation, const size_t output_index, uint64_t& decoded_amount, crypto::public_key& decoded_asset_id, crypto::scalar_t& amount_blinding_mask, crypto::scalar_t& asset_id_blinding_mask, crypto::scalar_t* derived_h_ptr = nullptr);
   bool is_out_to_acc(const account_public_address& addr, const txout_to_key& out_key, const crypto::key_derivation& derivation, size_t output_index);
-  bool is_out_to_acc(const account_public_address& addr, const txout_multisig& out_multisig, const crypto::key_derivation& derivation, size_t output_index);
   bool is_out_to_acc(const account_public_address& addr, const tx_out_zarcanum& zo, const crypto::key_derivation& derivation, size_t output_index, uint64_t& decoded_amount, crypto::public_key& decoded_asset_id, crypto::scalar_t& amount_blinding_mask, crypto::scalar_t& asset_id_blinding_mask, uint64_t& decoded_payment_id);
   bool lookup_acc_outs(const account_keys& acc, const transaction& tx, const crypto::public_key& tx_pub_key, std::vector<wallet_out_info>& outs, crypto::key_derivation& derivation);
   bool lookup_acc_outs(const account_keys& acc, const transaction& tx, std::vector<wallet_out_info>& outs, crypto::key_derivation& derivation);
@@ -392,8 +381,6 @@ namespace currency
   bool is_address_like_wrapped(const std::string& addr);
   void load_wallet_transfer_info_flags(tools::wallet_public::wallet_transfer_info& x);
   uint64_t get_tx_type(const transaction& tx);
-  size_t get_multisig_out_index(const std::vector<tx_out_v>& outs);
-  size_t get_multisig_in_index(const std::vector<txin_v>& inputs);
 
 
   //bool get_transaction_hash(const transaction& t, crypto::hash& res, size_t& blob_size);
@@ -474,8 +461,6 @@ namespace currency
 
     if (in.type() == typeid(txin_to_key))
       return boost::get<txin_to_key>(in).etc_details;
-    else if (in.type() == typeid(txin_multisig))
-      return boost::get<txin_multisig>(in).etc_details;
     else if (in.type() == typeid(txin_zc_input))
       return boost::get<txin_zc_input>(in).etc_details;
     else
@@ -839,7 +824,6 @@ namespace currency
     {
       size_t operator()(const txin_gen& txin) const           { return 0; }
       size_t operator()(const txin_to_key& txin) const            { return txin.key_offsets.size(); }
-      size_t operator()(const txin_multisig& txin) const          { return txin.sigs_count; }
       size_t operator()(const txin_zc_input& txin) const          { throw std::runtime_error("Not implemented yet"); }
     };
 
@@ -854,7 +838,6 @@ namespace currency
       size_t a;
       size_t operator()(const txin_gen& /*txin*/) const   { return 0; }
       size_t operator()(const txin_to_key& txin) const    { return tools::get_varint_packed_size(txin.key_offsets.size() + a) + sizeof(crypto::signature) * (txin.key_offsets.size() + a); }
-      size_t operator()(const txin_multisig& txin) const  { return tools::get_varint_packed_size(txin.sigs_count + a) + sizeof(crypto::signature) * (txin.sigs_count + a); }
       size_t operator()(const txin_zc_input& txin) const  { return 97 + tools::get_varint_packed_size(txin.key_offsets.size()) + txin.key_offsets.size() * 32; }
     };
 
@@ -867,8 +850,6 @@ namespace currency
   {
     if (in.type() == typeid(txin_to_key))
       return &boost::get<txin_to_key>(in).etc_details;
-    if (in.type() == typeid(txin_multisig))
-      return &boost::get<txin_multisig>(in).etc_details;
     if (in.type() == typeid(txin_zc_input))
       return &boost::get<txin_zc_input>(in).etc_details;
     return nullptr;

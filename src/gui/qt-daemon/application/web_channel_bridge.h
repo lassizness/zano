@@ -31,12 +31,6 @@ public slots:
   QString generate_wallet(const QString& param);
   QString run_wallet(const QString& param);
   QString close_wallet(const QString& wallet_id);
-  QString get_contracts(const QString& wallet_id);
-  QString create_proposal(const QString& param);
-  QString accept_proposal(const QString& param);
-  QString release_contract(const QString& param);
-  QString request_cancel_contract(const QString& param);
-  QString accept_cancel_contract(const QString& param);
 
   QString on_request_quit(const QString& param);
   QString get_version(const QString& param);

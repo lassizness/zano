@@ -307,7 +307,7 @@ namespace currency
     std::unordered_set<crypto::key_image> ki;
     for(const auto& in : tx.vin)
     {
-      if (in.type() == typeid(txin_to_key) || in.type() == typeid(txin_zc_input))
+      if (in.type() == typeid(txin_zc_input))
       {
          
         if (!ki.insert(get_key_image_from_txin_v(in)).second)
@@ -436,8 +436,7 @@ namespace currency
 
     size_t tx_inputs_count = tx.vin.size();
     size_t tx_zc_inputs_count = count_type_in_variant_container<txin_zc_input>(tx.vin);
-    size_t tx_bare_inputs_count = count_type_in_variant_container<txin_to_key>(tx.vin);
-    CHECK_AND_ASSERT_EQ(tx_inputs_count, tx_zc_inputs_count + tx_bare_inputs_count);
+    CHECK_AND_ASSERT_EQ(tx_inputs_count, tx_zc_inputs_count);
     CHECK_AND_ASSERT_EQ(tx.signatures.size(), tx.vin.size()); // can do this because we shouldn't face additional signature so far
 
     CHECK_AND_ASSERT_EQ(tgc.pseudo_outs_blinded_asset_ids.size(),             tx_zc_inputs_count);
@@ -467,10 +466,6 @@ namespace currency
 
         pseudo_out_amount_commitments_sum += sig_pseudo_out_amount_commitment;
         ++zc_input_index;
-      }
-      else if (in_v.type() == typeid(txin_to_key))
-      {
-        // do nothing
       }
       else
       {
@@ -512,14 +507,12 @@ namespace currency
 
   tx_destination_entry::tx_destination_entry(uint64_t a, const std::list<account_public_address>& addr_)
     : amount(a)
-    , minimum_sigs(addr_.size()) 
   {
     for(const auto& ad: addr_)
       addr.push_back(ad);
   }
   tx_destination_entry::tx_destination_entry(uint64_t a, const std::list<account_public_address>& addr_, const crypto::public_key& aid)
     : amount(a)
-    , minimum_sigs(addr_.size())
     , asset_id(aid) 
   {
     for (const auto& ad : addr_)

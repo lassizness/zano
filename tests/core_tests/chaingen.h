@@ -776,7 +776,7 @@ bool fill_tx_sources_and_destinations(const std::vector<test_event_entry>& event
                                       std::vector<currency::tx_destination_entry>& destinations,
                                       bool check_for_spends = true,
                                       bool check_for_unlocktime = true,
-                                      size_t minimum_sigs = SIZE_MAX,
+                                      size_t = SIZE_MAX,
                                       bool unsupported_reference_mode = false,
                                       const mixins_per_input* nmix_map = nullptr);
 bool fill_tx_sources_and_destinations(const std::vector<test_event_entry>& events, const currency::block& blk_head,
@@ -814,18 +814,6 @@ bool check_balance_via_wallet(const tools::wallet2& w, const char* account_name,
 bool calculate_amounts_many_outs_have_and_no_outs_have(const uint64_t first_blocks_reward, uint64_t& amount_many_outs_have, uint64_t& amount_no_outs_have);
 bool find_global_index_for_output(const std::vector<test_event_entry>& events, const crypto::hash& head_block_hash, const currency::transaction& reference_tx, const size_t reference_tx_out_index, uint64_t& global_index);
 size_t get_tx_out_index_by_amount(const currency::transaction& tx, const uint64_t amount);
-bool sign_multisig_input_in_tx_custom(currency::transaction& tx, size_t ms_input_index, const currency::account_keys& keys, const currency::transaction& source_tx, bool *p_is_input_fully_signed = nullptr, bool compact_sigs = true);
-bool make_tx_multisig_to_key(const currency::transaction& source_tx,
-                             size_t source_tx_out_idx,
-                             const std::list<currency::account_keys>& participants,
-                             const currency::account_public_address& target_address,
-                             currency::transaction& tx,
-                             uint64_t fee = TESTS_DEFAULT_FEE,
-                             const std::vector<currency::attachment_v>& attachments = empty_attachment,
-                             const std::vector<currency::extra_v>& extra = empty_extra);
-
-bool estimate_wallet_balance_blocked_for_escrow(const tools::wallet2& w, uint64_t& result, bool substruct_change_from_result = true);
-bool check_wallet_balance_blocked_for_escrow(const tools::wallet2& w, const char* wallet_name, uint64_t expected_amount);
 bool refresh_wallet_and_check_balance(const char* intro_log_message, const char* wallet_name, std::shared_ptr<tools::wallet2> wallet, uint64_t expected_total,
                                       bool print_transfers = false,
                                       size_t block_to_be_fetched = SIZE_MAX,

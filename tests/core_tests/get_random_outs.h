@@ -18,17 +18,6 @@ private:
   mutable uint64_t m_amount;
 };
 
-struct decoy_set_oob_on_multisig_out : public wallet_test
-{
-  decoy_set_oob_on_multisig_out();
-  bool generate(std::vector<test_event_entry>& events) const;
-  bool c1(currency::core& c, size_t ev_index, const std::vector<test_event_entry>& events);
-
-private:
-  mutable currency::account_base m_mining_accunt;
-  mutable currency::account_base m_accunt_a;
-  mutable currency::account_base m_accunt_b;
-};
 
 struct decoy_set_on_zero_output_tx : public test_chain_unit_enchanced
 {

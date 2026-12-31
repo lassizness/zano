@@ -163,7 +163,6 @@ namespace pre_hf4_api
     //not included in streaming serialization
     uint64_t      fee;
     bool          show_sender;
-    //std::vector<escrow_contract_details> contract; //not traxking this part
     uint16_t      extra_flags;
     uint64_t      transfer_internal_index;
 
@@ -192,7 +191,6 @@ namespace pre_hf4_api
       KV_SERIALIZE(is_mining)
       KV_SERIALIZE(tx_type)
       KV_SERIALIZE(show_sender)
-      //KV_SERIALIZE(contract)
       KV_SERIALIZE(service_entries)
       KV_SERIALIZE(transfer_internal_index)
     END_KV_SERIALIZE_MAP()

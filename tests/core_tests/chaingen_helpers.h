@@ -273,29 +273,12 @@ inline bool resign_tx(const currency::account_keys& sender_keys, const std::vect
     tx.signatures.push_back(currency::NLSAG_sig());
     std::vector<crypto::signature>& sigs = boost::get<currency::NLSAG_sig>(tx.signatures.back()).s;
 
-    if (se.is_multisig())
-    {
-      // multisig
-      if (p_source_tx == nullptr)
-        return false;
+    std::vector<const crypto::public_key*> keys_ptrs;
+    for (const currency::tx_source_entry::output_entry& o : se.outputs)
+      keys_ptrs.push_back(&o.stealth_address);
 
-      bool r = false, tx_fully_signed = false;
-      size_t ms_input_index = get_multisig_in_index(tx.vin);
-      size_t ms_input_sigs_count = boost::get<currency::txin_multisig>(tx.vin[ms_input_index]).sigs_count;
-      sigs.resize(ms_input_sigs_count);
-
-      r = sign_multisig_input_in_tx(tx, ms_input_index, sender_keys, *p_source_tx, &tx_fully_signed);
-      CHECK_AND_ASSERT_MES(r && !tx_fully_signed, false, "sign_multisig_input_in_tx failed, returned: " << r << ", tx_fully_signed: " << tx_fully_signed);
-    }
-    else
-    {
-      std::vector<const crypto::public_key*> keys_ptrs;
-      for (const currency::tx_source_entry::output_entry& o : se.outputs)
-        keys_ptrs.push_back(&o.stealth_address);
-
-      sigs.resize(se.outputs.size());
-      generate_ring_signature(tx_hash_for_signature, boost::get<currency::txin_to_key>(tx.vin[i]).k_image, keys_ptrs, in_ephemeral_sec, se.real_output, sigs.data());
-    }
+    sigs.resize(se.outputs.size());
+    generate_ring_signature(tx_hash_for_signature, boost::get<currency::txin_to_key>(tx.vin[i]).k_image, keys_ptrs, in_ephemeral_sec, se.real_output, sigs.data());
     i++;
   }
 

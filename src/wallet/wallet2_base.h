@@ -37,7 +37,6 @@
 #include "wallet_errors.h"
 #include "currency_core/core_runtime_config.h"
 #include "currency_core/bc_offers_serialization.h"
-#include "currency_core/bc_escrow_service.h"
 #include "common/pod_array_file_container.h"
 #include "currency_core/block_chain_shortener.h"
 #include "currency_core/pos_mining.h"
@@ -46,7 +45,6 @@
 
 #define   WALLET_TRANSFER_DETAIL_FLAG_SPENT                            uint32_t(1 << 0)
 #define   WALLET_TRANSFER_DETAIL_FLAG_BLOCKED                          uint32_t(1 << 1)       
-#define   WALLET_TRANSFER_DETAIL_FLAG_ESCROW_PROPOSAL_RESERVATION      uint32_t(1 << 2)
 #define   WALLET_TRANSFER_DETAIL_FLAG_MINED_TRANSFER                   uint32_t(1 << 3)
 #define   WALLET_TRANSFER_DETAIL_FLAG_COLD_SIG_RESERVATION             uint32_t(1 << 4) // transfer is reserved for cold-signing (unsigned tx was created and passed for signing)
 // 1 << 5 is free
@@ -82,7 +80,6 @@ namespace tools
       {
         if (de.addr.size() > 1)
         {
-          //for multisig we don't split
           splitted_dsts.push_back(de);
         }
         else
@@ -97,7 +94,6 @@ namespace tools
       {
         if (change_dst.addr.size() > 1)
         {
-          //for multisig we don't split
           splitted_dsts.push_back(change_dst);
         }
         else
@@ -202,7 +198,6 @@ namespace tools
     size_t fake_outputs_count = 0;
     uint64_t fee = 0;
     tx_dust_policy dust_policy;
-    crypto::hash multisig_id = currency::null_hash;
     uint8_t flags = 0;
     uint8_t split_strategy_id = 0;
     bool mark_tx_as_complete = false;
@@ -218,7 +213,7 @@ namespace tools
     bool need_at_least_1_zc = false;
     
     // misc
-    std::string tx_meaning_for_logs; // used to correctly log things, e.g. "escrow" or "asset emission".
+    std::string tx_meaning_for_logs; // used to correctly log things, e.g. "asset emission".
     uint32_t additional_transfer_flags_to_mark = 0;
 
     //ado
@@ -229,7 +224,6 @@ namespace tools
   {
     currency::transaction tx_for_mode_separate;
     view::ionic_swap_proposal_info proposal_info;
-    bool escrow = false;
   };
 
 
@@ -363,8 +357,7 @@ namespace tools
     uint8_t mix_attr() const { uint8_t result = UINT8_MAX; get_mix_attr_from_tx_out_v(output(), result); return result; }
     crypto::hash tx_hash() const { return get_transaction_hash(m_ptx_wallet_info->m_tx); }
     bool is_spent() const { return m_flags & WALLET_TRANSFER_DETAIL_FLAG_SPENT; }
-    bool is_spendable() const { return (m_flags & (WALLET_TRANSFER_DETAIL_FLAG_SPENT | WALLET_TRANSFER_DETAIL_FLAG_BLOCKED | WALLET_TRANSFER_DETAIL_FLAG_ESCROW_PROPOSAL_RESERVATION | WALLET_TRANSFER_DETAIL_FLAG_COLD_SIG_RESERVATION)) == 0; }
-    bool is_reserved_for_escrow() const { return ((m_flags & WALLET_TRANSFER_DETAIL_FLAG_ESCROW_PROPOSAL_RESERVATION) != 0); }
+    bool is_spendable() const { return (m_flags & (WALLET_TRANSFER_DETAIL_FLAG_SPENT | WALLET_TRANSFER_DETAIL_FLAG_BLOCKED | WALLET_TRANSFER_DETAIL_FLAG_COLD_SIG_RESERVATION)) == 0; }
     bool is_zc() const { return m_zc_info_ptr.get(); }
     const crypto::public_key& get_asset_id() const { if (m_zc_info_ptr.get()) { return m_zc_info_ptr->asset_id; } else { return currency::native_coin_asset_id; } }
     bool is_native_coin() const { return m_zc_info_ptr.get() ? (m_zc_info_ptr->asset_id == currency::native_coin_asset_id) : true; }
@@ -410,27 +403,10 @@ namespace tools
 
 
 
-  // HTLCTODO: wallet serialization -- sowle
-  struct transfer_details_extra_option_htlc_info
-  {
-    std::string origin;  //this field filled only if htlc had been redeemed
-    crypto::hash redeem_tx_id = currency::null_hash;
-
-    BEGIN_BOOST_SERIALIZATION()
-      BOOST_SERIALIZE(origin)
-      BOOST_SERIALIZE(redeem_tx_id)
-    END_BOOST_SERIALIZATION_TOTAL_FIELDS(2)
-  };
-
-
-  typedef boost::variant<transfer_details_extra_option_htlc_info> transfer_details_extra_options_v;
-
-  // HTLCTODO: wallet serialization -- sowle
   struct transfer_details : public transfer_details_base
   {
     uint64_t m_global_output_index = 0;
     crypto::key_image m_key_image; //TODO: key_image stored twice :(
-    std::vector<transfer_details_extra_options_v> varian_options;
 
     //v2
     BEGIN_KV_SERIALIZE_MAP()
@@ -439,26 +415,14 @@ namespace tools
       KV_CHAIN_BASE(transfer_details_base)
     END_KV_SERIALIZE_MAP()
 
-    BOOST_SERIALIZATION_CURRENT_ARCHIVE_VER(3)
+    BOOST_SERIALIZATION_CURRENT_ARCHIVE_VER(4)
     BEGIN_BOOST_SERIALIZATION()
       BOOST_SERIALIZE(m_global_output_index)
       BOOST_SERIALIZE(m_key_image)
       BOOST_SERIALIZE_BASE_CLASS(transfer_details_base)
-      BOOST_SERIALIZE(varian_options)
     END_BOOST_SERIALIZATION()
   };
 
-  // HTLCTODO: wallet serialization -- sowle
-  struct htlc_expiration_trigger
-  {
-    bool is_wallet_owns_redeem = false; //specify if this HTLC belong to this wallet by pkey_redeem or by pkey_refund
-    uint64_t transfer_index = 0;
-
-    BEGIN_BOOST_SERIALIZATION()
-      BOOST_SERIALIZE(is_wallet_owns_redeem)
-      BOOST_SERIALIZE(transfer_index)
-    END_BOOST_SERIALIZATION_TOTAL_FIELDS(2)
-  };
 
 
   struct payment_details_subtransfer
@@ -489,26 +453,10 @@ namespace tools
     END_BOOST_SERIALIZATION_TOTAL_FIELDS(5)
   };
 
-  struct expiration_entry_info
-  {
-    std::vector<uint64_t> selected_transfers;
-    uint64_t expiration_time = 0;
-    crypto::hash related_tx_id = currency::null_hash; // tx id which caused money lock, if any (ex: escrow proposal transport tx)
-    std::vector<payment_details_subtransfer> receved;
-
-    BEGIN_BOOST_SERIALIZATION()
-      BOOST_SERIALIZE(selected_transfers)
-      BOOST_SERIALIZE(expiration_time)
-      BOOST_SERIALIZE(related_tx_id)
-      BOOST_SERIALIZE(receved)
-    END_BOOST_SERIALIZATION_TOTAL_FIELDS(4)
-  };
 
   typedef std::unordered_multimap<std::string, payment_details> payment_container;
 
   typedef std::map<uint64_t, transfer_details> transfer_container; //typedef std::deque<transfer_details> transfer_container;
-  typedef std::unordered_map<crypto::hash, transfer_details_base> multisig_transfer_container;
-  typedef std::unordered_map<crypto::hash, tools::wallet_public::escrow_contract_details_basic> escrow_contracts_container;
   typedef std::map<uint64_t, std::set<size_t> > free_amounts_cache_type;
   typedef std::unordered_map<crypto::public_key, free_amounts_cache_type> free_assets_amounts_cache_type;
   typedef std::unordered_map<std::pair<uint64_t, uint64_t>, uint64_t> amount_gindex_to_transfer_id_container; // maps [amount; gindex] -> tid

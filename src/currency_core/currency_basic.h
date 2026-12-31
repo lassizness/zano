@@ -251,34 +251,7 @@ namespace currency
   };
 
 
-  struct txin_multisig
-  {
-    uint64_t amount;
-    crypto::hash multisig_out_id;
-    uint32_t sigs_count; // actual number of signatures that are used to sign this input; needed to calculate tx blob size; must be equal to minimum_sigs of corresponding ms output
-    std::vector<txin_etc_details_v> etc_details; 
-
-    BEGIN_SERIALIZE_OBJECT()
-      VARINT_FIELD(amount)
-      FIELD(multisig_out_id)
-      VARINT_FIELD(sigs_count)
-      FIELD(etc_details)
-    END_SERIALIZE()
-  };
-
-
-  struct txout_multisig
-  {
-    uint32_t minimum_sigs;
-    std::vector<crypto::public_key> keys;
-    
-    BEGIN_SERIALIZE_OBJECT()
-      VARINT_FIELD(minimum_sigs)
-      FIELD(keys)
-    END_SERIALIZE()
-  };
-
-  typedef boost::variant<txout_to_key, txout_multisig> txout_target_v;
+  typedef boost::variant<txout_to_key> txout_target_v;
 
   //typedef std::pair<uint64_t, txout> out_t;
   struct tx_out_bare
@@ -482,7 +455,7 @@ namespace currency
 
 //#pragma pack(pop)
 
-  typedef boost::variant<txin_gen, txin_to_key, txin_multisig, txin_zc_input> txin_v;
+  typedef boost::variant<txin_gen, txin_to_key, txin_zc_input> txin_v;
 
   typedef boost::variant<tx_out_bare, tx_out_zarcanum> tx_out_v;
 
@@ -961,7 +934,7 @@ namespace currency
 /*
   TX_FLAG_SIGNATURE_MODE_SEPARATE - flag that set different signature validation mode.
   With this mode each signature sign prefix with it's own txin entry only, that allow 
-  construct transaction partially, supposed to be in use to construct multisig-based escrow transaction. 
+  construct transaction partially, supposed to be in use to construct a separately signed transaction.
 */
 #define TX_FLAG_SIGNATURE_MODE_SEPARATE  0x01
 
@@ -1106,7 +1079,6 @@ namespace currency
   bool operator ==(const currency::signed_parts& a, const currency::signed_parts& b);
   bool operator ==(const currency::txin_gen& a, const currency::txin_gen& b);
   bool operator ==(const currency::txin_to_key& a, const currency::txin_to_key& b);
-  bool operator ==(const currency::txin_multisig& a, const currency::txin_multisig& b);
   bool operator ==(const currency::txin_zc_input& a, const currency::txin_zc_input& b);
 } // namespace currency
 
@@ -1133,7 +1105,6 @@ LOOP_BACK_BOOST_SERIALIZATION_VERSION(currency::asset_descriptor_base);
 SET_VARIANT_TAGS(currency::txin_gen, 0, "gen");
 // txout_target_v variant definitions
 SET_VARIANT_TAGS(currency::txout_to_key, 3, "key");
-SET_VARIANT_TAGS(currency::txout_multisig, 4, "multisig");
 SET_VARIANT_TAGS(currency::transaction, 5, "tx");
 SET_VARIANT_TAGS(currency::block, 6, "block");
 //attachment_v definitions 
@@ -1164,8 +1135,6 @@ SET_VARIANT_TAGS(uint32_t, 28, "uint32_t");
 // @#@ TODO @#@
 SET_VARIANT_TAGS(currency::extra_alias_entry, 33, "alias_entry2");
 
-//htlc
-//SET_VARIANT_TAGS(currency::txout_htlc, 35, "txout_htlc");
 
 
 // Zarcanum

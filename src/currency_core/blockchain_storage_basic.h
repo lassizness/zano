@@ -106,7 +106,7 @@ namespace currency
     END_SERIALIZE()
   };
 
-  // element of txout_to_key global outputs container
+  // element of confidential global outputs container
   struct global_output_entry
   {
     crypto::hash tx_id;       // corresponding tx
@@ -119,19 +119,6 @@ namespace currency
     }
   };
 
-  // element of multisig DB container
-  struct ms_output_entry
-  {
-    crypto::hash tx_id;         // source tx id
-    uint32_t     out_no;        // output index in source tx
-    uint32_t     spent_height;  // height at which this output was spent (0 - not spent yet)
-
-    static ms_output_entry construct(crypto::hash tx_id, uint32_t out_no, uint32_t spent_height = 0)
-    {
-      ms_output_entry v = { tx_id, out_no, spent_height };
-      return v;
-    }
-  };
 
   typedef bool fill_block_template_func_t(block &bl, bool pos, size_t median_size, const boost::multiprecision::uint128_t& already_generated_coins, size_t &total_size, uint64_t &fee, uint64_t height);
 

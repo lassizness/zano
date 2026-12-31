@@ -28,12 +28,3 @@ struct test_blockchain_vs_spent_keyimges : public test_chain_unit_enchanced
 
   mutable currency::transaction m_tx_1;
 };
-
-struct test_blockchain_vs_spent_multisig_outs : public test_chain_unit_enchanced
-{
-  test_blockchain_vs_spent_multisig_outs();
-  bool generate(std::vector<test_event_entry>& events) const;
-  bool check(currency::core& c, size_t ev_index, const std::vector<test_event_entry>& events);
-
-  mutable currency::transaction m_tx_1;
-};

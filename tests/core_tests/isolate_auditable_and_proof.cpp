@@ -3,7 +3,6 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "chaingen.h"
-#include "escrow_wallet_tests.h"
 #include "random_helper.h"
 #include "chaingen_helpers.h"
 #include "isolate_auditable_and_proof.h"

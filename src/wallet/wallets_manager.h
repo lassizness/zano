@@ -109,12 +109,6 @@ public:
   std::string get_wallet_info(uint64_t wallet_id, view::wallet_info& wi);
   std::string get_wallet_info_unlocked(uint64_t wallet_id, view::wallet_info& wi);
   std::string get_wallet_info_extra(uint64_t wallet_id, view::wallet_info_extra& wi);
-  std::string get_contracts(size_t wallet_id, std::vector<tools::wallet_public::escrow_contract_details>& contracts);
-  std::string create_proposal(const view::create_proposal_param_gui& cpp);
-  std::string accept_proposal(size_t wallet_id, const crypto::hash& contract_id);
-  std::string release_contract(size_t wallet_id, const crypto::hash& contract_id, const std::string& contract_over_type);
-  std::string request_cancel_contract(size_t wallet_id, const crypto::hash& contract_id, uint64_t fee, uint64_t expiration_period);
-  std::string accept_cancel_contract(size_t wallet_id, const crypto::hash& contract_id);
   
   std::string get_connectivity_status();
   std::string get_wallet_info(wallet_vs_options& w, view::wallet_info& wi);

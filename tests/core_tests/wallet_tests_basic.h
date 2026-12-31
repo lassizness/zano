@@ -153,7 +153,6 @@ inline const tools::wallet_public::asset_balance_entry get_native_balance_entry(
 }
 
 // wallet callback helper to check balance in wallet callbacks
-// see escrow_balance test for usage example 
 struct wallet_callback_balance_checker : public tools::i_wallet2_callback
 {
   wallet_callback_balance_checker(const std::string& label) : m_label(label), m_result(true), m_called(false), m_balance(UINT64_MAX), m_unlocked_balance(UINT64_MAX), m_total_mined(UINT64_MAX) {}

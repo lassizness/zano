@@ -241,8 +241,6 @@ namespace currency
       crypto::hash& block_id, uint64_t& confirmations, crypto::hash& genesis_id) const;
     bool search_by_id(const crypto::hash& id, std::list<std::string>& res) const;
     bool get_global_index_details(const COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES_BY_AMOUNT::request& req, COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES_BY_AMOUNT::response & resp) const;
-    bool get_multisig_id_details(const COMMAND_RPC_GET_MULTISIG_INFO::request& req, COMMAND_RPC_GET_MULTISIG_INFO::response & resp) const;
-    bool get_multisig_id_details(const crypto::hash& ms_id, crypto::hash& tx_id, uint64_t& out_no) const;
     bool get_alternative_blocks(std::list<block>& blocks) const;
     size_t get_alternative_blocks_count() const;
     crypto::hash get_block_id_by_height(uint64_t height) const;
@@ -342,8 +340,6 @@ namespace currency
     uint64_t get_current_comulative_blocksize_limit()const;
     uint64_t get_current_hashrate(size_t aprox_count)const;
     uint64_t get_seconds_between_last_n_block(size_t n)const;
-    bool has_multisig_output(const crypto::hash& multisig_id) const;
-    bool is_multisig_output_spent(const crypto::hash& multisig_id) const;
     boost::multiprecision::uint128_t total_coins()const;
     bool is_pos_allowed()const;
     bool is_non_pruning_mode_enabled() const { return m_non_pruning_mode_enabled; }
@@ -376,7 +372,6 @@ namespace currency
     bool prune_aged_alt_blocks();
     bool get_transactions_daily_stat(uint64_t& daily_cnt, uint64_t& daily_volume)const;
     bool check_keyimages(const std::list<crypto::key_image>& images, std::list<uint64_t>& images_stat)const;//true - unspent, false - spent
-    bool build_kernel(const block& bl, stake_kernel& kernel, uint64_t& amount, const stake_modifier_type& stake_modifier)const;
     // --- PoS ---  
     bool build_kernel(const crypto::key_image& ki,
       stake_kernel& kernel,
@@ -539,7 +534,6 @@ namespace currency
     typedef tools::db::cached_key_value_accessor<account_public_address, std::set<std::string>, true, false> address_to_aliases_container;
     typedef tools::db::cached_key_value_accessor<account_public_address, std::list<default_alias_entry>, true, false> address_to_default_alias_container;
 
-    typedef tools::db::cached_key_value_accessor<crypto::hash, ms_output_entry, false, false> multisig_outs_container;// ms out id => ms_output_entry
     typedef tools::db::cached_key_value_accessor<uint64_t, uint64_t, false, true> solo_options_container;
     typedef tools::db::basic_key_value_accessor<uint32_t, block_gindex_increments, true> per_block_gindex_increments_container; // height => [(amount, gindex_increment), ...]
     
@@ -584,7 +578,6 @@ namespace currency
     tools::db::solo_db_value<uint64_t, bool, solo_options_container> m_db_major_failure; //safety fuse
 
     outputs_container m_db_outputs;
-    multisig_outs_container m_db_multisig_outs;
     aliases_container m_db_aliases;
     address_to_aliases_container m_db_addr_to_alias;
     address_to_default_alias_container m_db_addr_to_default_alias;
@@ -635,9 +628,6 @@ namespace currency
     //bool init_tx_fee_median();
     //bool update_tx_fee_median();
     void store_db_solo_options_values();
-    bool set_lost_tx_unmixable();
-    bool set_lost_tx_unmixable_for_height(uint64_t height);
-    void patch_out_if_needed(txout_to_key& out, const crypto::hash& tx_id, uint64_t n)const ;
     bool switch_to_alternative_blockchain(alt_chain_type& alt_chain);
     void purge_alt_block_txs_hashs(const block& b);
     void add_alt_block_txs_hashs(const block& b);   
@@ -696,7 +686,6 @@ namespace currency
     uint64_t get_tx_fee_median_effective_index(uint64_t h) const;    
     void on_abort_transaction();
     void load_targetdata_cache(bool is_pos) const;
-    bool migrate_default_aliases_container();
 
 
     uint64_t get_adjusted_time()const;
@@ -817,7 +806,6 @@ namespace currency
       //check mix_attr
       TIME_MEASURE_FINISH_PD(tx_check_inputs_loop_scan_outputkeys_loop_find_tx);
 
-      //CHECKED_GET_SPECIFIC_VARIANT(tx_ptr->tx.vout[n].target, const txout_to_key, outtk, false);
       CHECK_AND_ASSERT_MES(key_offsets.size() >= 1, false, "internal error: tx input has empty key_offsets"); // should never happen as input correctness must be handled by the caller
 
       VARIANT_SWITCH_BEGIN(tx_ptr->tx.vout[n]);

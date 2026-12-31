@@ -58,7 +58,6 @@ using namespace currency;
 #define BLOCKCHAIN_STORAGE_CONTAINER_TRANSACTIONS            "transactions"
 #define BLOCKCHAIN_STORAGE_CONTAINER_SPENT_KEYS              "spent_keys"
 #define BLOCKCHAIN_STORAGE_CONTAINER_OUTPUTS                 "outputs"
-#define BLOCKCHAIN_STORAGE_CONTAINER_MULTISIG_OUTS           "multisig_outs"
 #define BLOCKCHAIN_STORAGE_CONTAINER_INVALID_BLOCKS          "invalid_blocks"
 #define BLOCKCHAIN_STORAGE_CONTAINER_SOLO_OPTIONS            "solo"
 #define BLOCKCHAIN_STORAGE_CONTAINER_ALIASES                 "aliases"
@@ -91,7 +90,6 @@ blockchain_storage::blockchain_storage(tx_memory_pool& tx_pool) :m_db(nullptr, m
                                                                  m_db_transactions(m_db),
                                                                  m_db_spent_keys(m_db),
                                                                  m_db_outputs(m_db),
-                                                                 m_db_multisig_outs(m_db),
                                                                  m_db_solo_options(m_db),
                                                                  m_db_aliases(m_db),
                                                                  m_db_assets(m_db),
@@ -222,7 +220,6 @@ void blockchain_storage::set_db_l2_cache_size(uint64_t ceched_elements) const
   m_db_transactions.set_cache_size(ceched_elements);
   m_db_spent_keys.set_cache_size(ceched_elements);
   //m_db_outputs.set_cache_size(ceched_elements);
-  m_db_multisig_outs.set_cache_size(ceched_elements);
   m_db_solo_options.set_cache_size(ceched_elements);
   m_db_aliases.set_cache_size(ceched_elements);
   m_db_assets.set_cache_size(ceched_elements);
@@ -239,7 +236,6 @@ std::string blockchain_storage::get_db_l2_cache_state_str() const
   PRINT_CACHE_STATE(m_db_blocks);
   PRINT_CACHE_STATE(m_db_transactions);
   PRINT_CACHE_STATE(m_db_spent_keys);
-  PRINT_CACHE_STATE(m_db_multisig_outs);
   PRINT_CACHE_STATE(m_db_solo_options);
   PRINT_CACHE_STATE(m_db_aliases);
   PRINT_CACHE_STATE(m_db_assets);
@@ -347,8 +343,6 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
     CHECK_AND_ASSERT_MES(res, false, "Unable to init db container");
     res = m_db_outputs.init(BLOCKCHAIN_STORAGE_CONTAINER_OUTPUTS);
     CHECK_AND_ASSERT_MES(res, false, "Unable to init db container");
-    res = m_db_multisig_outs.init(BLOCKCHAIN_STORAGE_CONTAINER_MULTISIG_OUTS);
-    CHECK_AND_ASSERT_MES(res, false, "Unable to init db container");
     res = m_db_solo_options.init(BLOCKCHAIN_STORAGE_CONTAINER_SOLO_OPTIONS);
     CHECK_AND_ASSERT_MES(res, false, "Unable to init db container");
     res = m_db_aliases.init(BLOCKCHAIN_STORAGE_CONTAINER_ALIASES);
@@ -372,132 +366,11 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
 
     LOG_PRINT_L0("Opened DB ver " << m_db_storage_major_compatibility_version << "." << m_db_storage_minor_compatibility_version);
 
-    bool need_reinit = false;
     if (m_db_blocks.size() != 0)
     {
-#ifdef FORK_DEVNET
-#define DB_MAJ_VERSION_FOR_PER_BLOCK_GINDEX_FIX 95
-      if (m_db_storage_major_compatibility_version != BLOCKCHAIN_STORAGE_MAJOR_COMPATIBILITY_VERSION)
-      {
-        CHECK_AND_ASSERT_MES(false, false, "Devnet database major version mismatch");
-      }
-#elif !defined(TESTNET)
-      // MAINNET ONLY
-      if (m_db_storage_major_compatibility_version == 93 && BLOCKCHAIN_STORAGE_MAJOR_COMPATIBILITY_VERSION == 94)
-      {
-        // do not reinit db if moving from version 93 to version 94
-        LOG_PRINT_MAGENTA("DB storage does not need reinit because moving from v93 to v94", LOG_LEVEL_0);
-      }
-
-#define DB_MAJ_VERSION_FOR_PER_BLOCK_GINDEX_FIX 95
-
-#else
-      // TESTNET ONLY
-      if (m_db_storage_major_compatibility_version == 95 && BLOCKCHAIN_STORAGE_MAJOR_COMPATIBILITY_VERSION == 96)
-      {
-        // do not reinit TESTNET db if moving from version 95 to version 96
-        LOG_PRINT_MAGENTA("DB storage does not need reinit because moving from v95 to v96", LOG_LEVEL_0);
-      }
-
-#define DB_MAJ_VERSION_FOR_PER_BLOCK_GINDEX_FIX 109
-
-#endif
-      // MAINNET and TESTNET
-      else if (m_db_storage_major_compatibility_version != BLOCKCHAIN_STORAGE_MAJOR_COMPATIBILITY_VERSION)
-      {
-        need_reinit = true;
-        LOG_PRINT_MAGENTA("DB storage needs reinit because it has major compatibility ver " << m_db_storage_major_compatibility_version << ", expected : " << BLOCKCHAIN_STORAGE_MAJOR_COMPATIBILITY_VERSION, LOG_LEVEL_0); 
-      }
-      else if (m_db_storage_minor_compatibility_version > BLOCKCHAIN_STORAGE_MINOR_COMPATIBILITY_VERSION)
-      {
-        // reinit db only if minor version in the DB is greather (i.e. newer) than minor version in the code 
-        need_reinit = true;
-        LOG_PRINT_MAGENTA("DB storage needs reinit because it has minor compatibility ver " << m_db_storage_minor_compatibility_version << " that is greater than BLOCKCHAIN_STORAGE_MINOR_COMPATIBILITY_VERSION: " << BLOCKCHAIN_STORAGE_MINOR_COMPATIBILITY_VERSION, LOG_LEVEL_0);
-      }
-      
-      if (!need_reinit && m_db_storage_major_compatibility_version == DB_MAJ_VERSION_FOR_PER_BLOCK_GINDEX_FIX && m_db_storage_minor_compatibility_version == 1)
-      {
-        // such version means that DB has unpopulated container m_db_per_block_gindex_incs, fix it now
-        LOG_PRINT_MAGENTA("DB version is " << DB_MAJ_VERSION_FOR_PER_BLOCK_GINDEX_FIX << ".1, migrating m_db_per_block_gindex_incs to ver. " << DB_MAJ_VERSION_FOR_PER_BLOCK_GINDEX_FIX << ".2...", LOG_LEVEL_0);
-
-        uint64_t tmp_db_maj_version = 0;
-        // temporary set db compatibility version to zero during migration in order to trigger db reinit on the next lanunch in case the process stops in the middle
-        {
-          auto db_tx_ptr = m_db.begin_transaction_obj();
-          tmp_db_maj_version = m_db_storage_major_compatibility_version;
-          m_db_storage_major_compatibility_version = 0;
-          db_tx_ptr->commit_transaction();
-        }
-
-        {
-          auto db_tx_ptr = m_db.begin_transaction_obj();
-          std::unordered_map<uint64_t, uint32_t> gindices;
-          for (size_t height = 1, size = m_db_blocks.size(); height < size; ++height)
-          {
-            auto block_ptr = m_db_blocks[height];
-            gindices.clear();
-            append_per_block_increments_for_tx(block_ptr->bl.miner_tx, gindices);
-            for (const crypto::hash& tx_id : block_ptr->bl.tx_hashes)
-            {
-              auto tx_ptr = m_db_transactions.get(tx_id);
-              if (!tx_ptr)
-              {
-                LOG_ERROR("Internal error: couldn't find a transactions with id " << tx_id << ", migration stops now and full resync is triggered in attempt to fix this.");
-                need_reinit = true;
-                break;
-              }
-              append_per_block_increments_for_tx(tx_ptr->tx, gindices);
-            }
-            push_block_to_per_block_increments(height, gindices);
-          }
-          db_tx_ptr->commit_transaction();
-        }
-
-
-        // restore db maj compatibility
-        {
-          auto db_tx_ptr = m_db.begin_transaction_obj();
-          m_db_storage_major_compatibility_version = tmp_db_maj_version;
-          db_tx_ptr->commit_transaction();
-        }
-        LOG_PRINT_MAGENTA("migration of m_db_per_block_gindex_incs completed successfully", LOG_LEVEL_0);
-      }
-      } // if (m_db_blocks.size() != 0)
-    
-      
-    if(!need_reinit && m_db_storage_minor_compatibility_version <= 2)
-    {
-      // need to scan aliases and migrate to m_db_addr_to_default_alias container
-      auto db_tx_ptr = m_db.begin_transaction_obj();
-      bool r         = migrate_default_aliases_container();
-      CHECK_AND_ASSERT_MES(r, false, "Failed to migrate default aliases container");
-      db_tx_ptr->commit_transaction();
-    }
- 
-    if (need_reinit)
-    {
-#ifdef FORK_DEVNET
-      CHECK_AND_ASSERT_MES(false, false, "Devnet database version mismatch; will not delete data");
-#endif
-      LOG_PRINT_L1("DB at " << db_folder_path << " is about to be deleted and re-created...");
-      m_db_blocks.deinit();
-      m_db_blocks_index.deinit();
-      m_db_transactions.deinit();
-      m_db_spent_keys.deinit();
-      m_db_outputs.deinit();
-      m_db_multisig_outs.deinit();
-      m_db_solo_options.deinit();
-      m_db_aliases.deinit();
-      m_db_assets.deinit();
-      m_db_addr_to_alias.deinit();
-      m_db_addr_to_default_alias.deinit();
-      m_db_per_block_gindex_incs.deinit();
-      m_db.close();
-      size_t files_removed = boost::filesystem::remove_all(epee::string_encoding::utf8_to_wstring(db_folder_path));
-      LOG_PRINT_L1(files_removed << " files at " << db_folder_path << " removed");
-
-      // try to re-create DB and re-init containers
-      continue;
+      CHECK_AND_ASSERT_MES(m_db_storage_major_compatibility_version == BLOCKCHAIN_STORAGE_MAJOR_COMPATIBILITY_VERSION
+        && m_db_storage_minor_compatibility_version == BLOCKCHAIN_STORAGE_MINOR_COMPATIBILITY_VERSION,
+        false, "Incompatible database version; use a new data directory (existing data is not deleted)");
     }
 
     db_opened_okay = true;
@@ -536,12 +409,6 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
   if(!m_db_blocks.back()->bl.timestamp)
     timestamp_diff = m_core_runtime_config.get_core_time() - 1341378000;
 
-  {
-    auto db_tx_ptr = m_db.begin_transaction_obj();
-    set_lost_tx_unmixable();
-    db_tx_ptr->commit_transaction();
-
-  }
 
   LOG_PRINT_GREEN("Blockchain initialized, ver: " << m_db_storage_major_compatibility_version << "." << m_db_storage_minor_compatibility_version << ENDL 
     << "  genesis:                " << get_block_hash(m_db_blocks[0]->bl) << ENDL
@@ -601,61 +468,6 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
   return true;
 }
 
-//------------------------------------------------------------------
-bool blockchain_storage::set_lost_tx_unmixable_for_height(uint64_t height)
-{
-#if !defined(TESTNET) && !defined(FORK_DEVNET)
-  if (height == 75738)
-    return set_lost_tx_unmixable();  
-#endif
-  return true;
-}
-//------------------------------------------------------------------
-bool blockchain_storage::set_lost_tx_unmixable()
-{  
-#if !defined(TESTNET) && !defined(FORK_DEVNET)
-  if (m_db_blocks.size() > 75738)
-  {
-     crypto::hash tx_id_1 = epee::string_tools::parse_tpod_from_hex_string<crypto::hash>("c2a2229d614e7c026433efbcfdbd0be1f68d9b419220336df3e2c209f5d57314");
-     crypto::hash tx_id_2 = epee::string_tools::parse_tpod_from_hex_string<crypto::hash>("647f936c6ffbd136f5c95d9a90ad554bdb4c01541c6eb5755ad40b984d80da67");
- 
-     auto tx_ptr_1 = m_db_transactions.find(tx_id_1);
-     CHECK_AND_ASSERT_MES(tx_ptr_1, false, "Internal error: filed to find lost tx");
-     transaction_chain_entry tx1_local_entry(*tx_ptr_1);
-     for (size_t i = 0; i != tx1_local_entry.m_spent_flags.size(); i++)
-     {
-       tx1_local_entry.m_spent_flags[i] = true;
-     }
-     m_db_transactions.set(tx_id_1, tx1_local_entry);
-
-     auto tx_ptr_2 = m_db_transactions.find(tx_id_2);
-     transaction_chain_entry tx2_local_entry(*tx_ptr_2);
-     CHECK_AND_ASSERT_MES(tx_ptr_1, false, "Internal error: filed to find lost tx");
-     for (size_t i = 0; i != tx2_local_entry.m_spent_flags.size(); i++)
-     {
-       tx2_local_entry.m_spent_flags[i] = true;
-     }
-     m_db_transactions.set(tx_id_2, tx2_local_entry);
-  }
-#endif
-  return true;
-}
-//------------------------------------------------------------------
-void  blockchain_storage::patch_out_if_needed(txout_to_key& out, const crypto::hash& tx_id, uint64_t n) const 
-{
-#if !defined(TESTNET) && !defined(FORK_DEVNET)
-  static crypto::hash tx_id_1 = epee::string_tools::parse_tpod_from_hex_string<crypto::hash>("c2a2229d614e7c026433efbcfdbd0be1f68d9b419220336df3e2c209f5d57314");
-  static crypto::hash tx_id_2 = epee::string_tools::parse_tpod_from_hex_string<crypto::hash>("647f936c6ffbd136f5c95d9a90ad554bdb4c01541c6eb5755ad40b984d80da67");
-
-  if (tx_id == tx_id_1 && n == 12)
-  {
-    out.mix_attr = CURRENCY_TO_KEY_OUT_FORCED_NO_MIX;
-  }else if(tx_id == tx_id_2 && n == 5)
-  {
-    out.mix_attr = CURRENCY_TO_KEY_OUT_FORCED_NO_MIX;
-  }
-#endif
-}
 //------------------------------------------------------------------
 void blockchain_storage::store_db_solo_options_values()
 {
@@ -800,7 +612,6 @@ bool blockchain_storage::clear()
     m_db_solo_options.clear();
     store_db_solo_options_values();
     m_db_outputs.clear();
-    m_db_multisig_outs.clear();
     m_db_aliases.clear();
     m_db_assets.clear();
     m_db_addr_to_alias.clear();
@@ -1703,7 +1514,6 @@ void blockchain_storage::reset_db_cache() const
   m_db_transactions.clear_cache();
   m_db_spent_keys.clear_cache();
   m_db_solo_options.clear_cache();
-  m_db_multisig_outs.clear_cache();
   m_db_aliases.clear_cache();
   m_db_assets.clear_cache();
   m_db_addr_to_alias.clear_cache();
@@ -2354,11 +2164,6 @@ bool blockchain_storage::search_by_id(const crypto::hash& id, std::list<std::str
     res.push_back("key_image");
   }
 
-  auto ms_ptr = m_db_multisig_outs.get(id);
-  if (ms_ptr)
-  {
-    res.push_back(std::string("multisig_id:") + epee::string_tools::pod_to_hex(ms_ptr->tx_id) + ":" + std::to_string(ms_ptr->out_no));
-  }
 
   if (m_alternative_chains.end() != m_alternative_chains.find(id))
   {
@@ -2384,23 +2189,6 @@ bool blockchain_storage::get_global_index_details(const COMMAND_RPC_GET_TX_GLOBA
   {
     return false;
   }
-}
-//------------------------------------------------------------------
-bool blockchain_storage::get_multisig_id_details(const COMMAND_RPC_GET_MULTISIG_INFO::request& req, COMMAND_RPC_GET_MULTISIG_INFO::response & resp) const
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-  return get_multisig_id_details(req.ms_id, resp.tx_id, resp.out_no);
-}
-//------------------------------------------------------------------
-bool blockchain_storage::get_multisig_id_details(const crypto::hash& ms_id, crypto::hash& tx_id, uint64_t& out_no) const
-{
-  auto out_ptr = m_db_multisig_outs.get(ms_id);
-  if (!out_ptr)
-    return false;
-
-  tx_id = out_ptr->tx_id;
-  out_no = out_ptr->out_no;
-  return true;
 }
 //------------------------------------------------------------------
 bool blockchain_storage::get_main_block_rpc_details(uint64_t i, block_rpc_extended_info& bei) const
@@ -3122,30 +2910,6 @@ bool blockchain_storage::is_pos_allowed() const
   return get_top_block_height() >= m_core_runtime_config.pos_minimum_heigh;
 }
 //------------------------------------------------------------------
-bool blockchain_storage::has_multisig_output(const crypto::hash& multisig_id) const
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-  return static_cast<bool>(m_db_multisig_outs.find(multisig_id));
-}
-//------------------------------------------------------------------
-bool blockchain_storage::is_multisig_output_spent(const crypto::hash& multisig_id) const
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-
-  auto multisig_ptr = m_db_multisig_outs.find(multisig_id);
-  if (!multisig_ptr)
-    return false; // there's no such output - treat as not spent
-
-  const crypto::hash& source_tx_id = multisig_ptr->tx_id;
-  size_t ms_out_index = multisig_ptr->out_no; // index of multisig output in source tx
-
-  auto source_tx_ptr = m_db_transactions.find(source_tx_id);
-  CHECK_AND_ASSERT_MES(source_tx_ptr, true, "Internal error: source tx not found for ms out " << multisig_id << ", ms out is treated as spent for safety");
-  CHECK_AND_ASSERT_MES(ms_out_index < source_tx_ptr->m_spent_flags.size(), true, "Internal error: ms out " << multisig_id << " has incorrect index " << ms_out_index << " in source tx " << source_tx_id << ", ms out is treated as spent for safety");
-
-  return source_tx_ptr->m_spent_flags[ms_out_index];
-}
-//------------------------------------------------------------------
 bool blockchain_storage::find_blockchain_supplement(const std::list<crypto::hash>& qblock_ids, uint64_t& starter_offset)const
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
@@ -3427,7 +3191,6 @@ void blockchain_storage::print_db_cache_perfeormance_data() const
     DB_CONTAINER_PERF_DATA_ENTRY(m_db_transactions) << ENDL
     DB_CONTAINER_PERF_DATA_ENTRY(m_db_spent_keys) << ENDL
     //DB_CONTAINER_PERF_DATA_ENTRY(m_db_outputs) << ENDL
-    DB_CONTAINER_PERF_DATA_ENTRY(m_db_multisig_outs) << ENDL
     DB_CONTAINER_PERF_DATA_ENTRY(m_db_solo_options) << ENDL
     DB_CONTAINER_PERF_DATA_ENTRY(m_db_aliases) << ENDL
     DB_CONTAINER_PERF_DATA_ENTRY(m_db_assets) << ENDL
@@ -3531,12 +3294,9 @@ void blockchain_storage::print_blockchain_outs_stats() const
     if (!spent)
       ++stat.unspent;
       
-    if (!spent)// && p_tx->tx.vout[output_entry.out_no].target.type() == typeid(txout_to_key))
+    if (!spent)
     {
       VARIANT_SWITCH_BEGIN(p_tx->tx.vout[output_entry.out_no]);
-      VARIANT_CASE_CONST(tx_out_bare, o)
-        if (o.target.type() == typeid(txout_to_key) && boost::get<txout_to_key>(o.target).mix_attr != CURRENCY_TO_KEY_OUT_FORCED_NO_MIX)
-          ++stat.mixable;
       VARIANT_CASE_CONST(tx_out_zarcanum, toz)
         if (toz.mix_attr != CURRENCY_TO_KEY_OUT_FORCED_NO_MIX)
           ++stat.mixable;
@@ -3904,17 +3664,9 @@ bool blockchain_storage::get_outs(uint64_t amount, std::list<crypto::public_key>
     auto tx_ptr = m_db_transactions.find(out_entry_ptr->tx_id);
     CHECK_AND_ASSERT_MES(tx_ptr, false, "transactions outs global index consistency broken: can't find tx " << out_entry_ptr->tx_id << " in DB, for amount: " << amount << ", gindex: " << i);
     CHECK_AND_ASSERT_MES(tx_ptr->tx.vout.size() > out_entry_ptr->out_no, false, "transactions outs global index consistency broken: index in tx_outx == " << out_entry_ptr->out_no << " is greather than tx.vout size == " << tx_ptr->tx.vout.size() << ", for amount: " << amount << ", gindex: " << i);
-    //CHECK_AND_ASSERT_MES(tx_ptr->tx.vout[out_entry_ptr->out_no].target.type() == typeid(txout_to_key), false, "transactions outs global index consistency broken: out #" << out_entry_ptr->out_no << " in tx " << out_entry_ptr->tx_id << " has wrong type, for amount: " << amount << ", gindex: " << i);
-    VARIANT_SWITCH_BEGIN(tx_ptr->tx.vout[out_entry_ptr->out_no]);
-    VARIANT_CASE_CONST(tx_out_bare, o)
-      if (o.target.type() == typeid(txout_to_key))
-      {
-        pkeys.push_back(boost::get<txout_to_key>(o.target).key);
-      }
-    VARIANT_CASE_CONST(tx_out_zarcanum, toz)
-      //@#@
-    VARIANT_CASE_THROW_ON_OTHER();
-    VARIANT_SWITCH_END();
+    const auto* out = boost::get<tx_out_zarcanum>(&tx_ptr->tx.vout[out_entry_ptr->out_no]);
+    CHECK_AND_ASSERT_MES(out, false, "Non-native output in global index");
+    pkeys.push_back(out->stealth_address);
   }
 
   return true;
@@ -4075,35 +3827,6 @@ std::set<std::string> blockchain_storage::get_aliases_by_address(const account_p
   return std::set<std::string>();
 }
 //------------------------------------------------------------------
-bool blockchain_storage::migrate_default_aliases_container()
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-  size_t updated_count = 0;
-  size_t total_addresses_count = 0;
-  size_t total_aliases_count = 0;
-  LOG_PRINT_L0("Migrating default aliases container started...");
-  m_db_addr_to_alias.enumerate_items([&](uint64_t i, const account_public_address& addr, const std::set<std::string>& aliases)
-        {
-          if(aliases.size())
-          {
-            auto default_alias_ptr = m_db_addr_to_default_alias.find(addr);
-            if(!default_alias_ptr || !default_alias_ptr->size() || !aliases.count(default_alias_ptr->back().alias))
-            {
-              // no default alias or default alias is not in the list of aliases for this address
-              // set the first alias as the default one
-              default_alias_entry new_default_alias_entry = { *aliases.begin(), null_hash };
-              m_db_addr_to_default_alias.set(addr, std::list<default_alias_entry>({ new_default_alias_entry }));
-              updated_count++;
-            }
-          }
-          total_aliases_count += aliases.size();
-          total_addresses_count++;        
-          return true;  // continue
-        });
-
-  LOG_PRINT_L0("Migrating default aliases container finished! Updated " << updated_count << " out of " << total_addresses_count << " addresses, total aliases count = " << total_aliases_count << ".");
-  return true;
-}
 //------------------------------------------------------------------
 void blockchain_storage::pop_default_alias(const account_public_address& addr, const crypto::hash& tx_id)
 {
@@ -5170,11 +4893,6 @@ bool blockchain_storage::print_tx_outputs_lookup(const crypto::hash& tx_id)const
   for (uint64_t i = 0; i!= tx_ptr->tx.vout.size();i++)
   {
     VARIANT_SWITCH_BEGIN(tx_ptr->tx.vout[i]);
-    VARIANT_CASE_CONST(tx_out_bare, o)
-      strm_tx << "[" << i << "]: " << print_money(o.amount) << ENDL;
-      if (o.target.type() != typeid(currency::txout_to_key))
-        continue;
-      usage_stat[o.amount][tx_ptr->m_global_output_indexes[i]];
     VARIANT_CASE_CONST(tx_out_zarcanum, toz)
       strm_tx << "[" << i << "]: " << ENDL;
       usage_stat[0][tx_ptr->m_global_output_indexes[i]];
@@ -5190,21 +4908,21 @@ bool blockchain_storage::print_tx_outputs_lookup(const crypto::hash& tx_id)const
       auto block_tx_ptr = m_db_transactions.find(block_tx_id);
       for (auto txi_in : block_tx_ptr->tx.vin)
       {
-        if(txi_in.type() != typeid(currency::txin_to_key))
+        if(txi_in.type() != typeid(currency::txin_zc_input))
           continue;
-        currency::txin_to_key& txi_in_tokey = boost::get<currency::txin_to_key>(txi_in);
-        uint64_t amount = txi_in_tokey.amount;
+        const auto& input = boost::get<currency::txin_zc_input>(txi_in);
+        uint64_t amount = 0;
         auto amount_it = usage_stat.find(amount);
         if(amount_it == usage_stat.end())
           continue;
 
-        for (txout_ref_v& off : txi_in_tokey.key_offsets)
+        for (const txout_ref_v& off : relative_output_offsets_to_absolute(input.key_offsets))
         {
           uint64_t index = boost::get<uint64_t>(off);
           auto index_it = amount_it->second.find(index);
           if(index_it == amount_it->second.end())
             continue;
-          index_it->second.push_back(std::pair<crypto::hash, uint64_t>(block_tx_id, txi_in_tokey.key_offsets.size()));
+          index_it->second.push_back(std::pair<crypto::hash, uint64_t>(block_tx_id, input.key_offsets.size()));
         }
       }
     }
@@ -5577,9 +5295,9 @@ std::shared_ptr<const transaction_chain_entry> blockchain_storage::find_key_imag
   //look up coinbase
   for (auto& in: block_entry->bl.miner_tx.vin)
   {
-    if (in.type() == typeid(txin_to_key))
+    if (in.type() == typeid(txin_zc_input))
     {
-      if (boost::get<txin_to_key>(in).k_image == ki)
+      if (boost::get<txin_zc_input>(in).k_image == ki)
       {
         id_result = get_coinbase_hash_cached(*block_entry);
         return get_tx_chain_entry(id_result);
@@ -5659,7 +5377,7 @@ bool blockchain_storage::fill_tx_rpc_inputs(tx_rpc_extended_info& tei, const tra
     {
       const auto* zc = boost::get<txin_zc_input>(&in);
       CHECK_AND_ASSERT_MES(zc, false, "Non-native input in RPC transaction");
-      entry_to_fill.kimage_or_ms_id = epee::string_tools::pod_to_hex(zc->k_image);
+      entry_to_fill.key_image = epee::string_tools::pod_to_hex(zc->k_image);
       for (const auto& offset : relative_output_offsets_to_absolute(zc->key_offsets))
         entry_to_fill.global_indexes.push_back(boost::get<uint64_t>(offset));
     }
@@ -6229,7 +5947,7 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
     return false;
   }
   //preserve extra data to support alt pos blocks validation
-  //amount = > gindex_increment; a map to store how many txout_to_key outputs with such amount this block has in its transactions(including miner tx)
+  //amount = > gindex_increment; a map to store how many confidential outputs this block has in its transactions(including miner tx)
   std::unordered_map<uint64_t, uint32_t> gindices;
   append_per_block_increments_for_tx(bl.miner_tx, gindices);
 
@@ -6590,7 +6308,6 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
 block_reward_entry << "block reward: " << print_money_brief(block_reward_without_fee) << ", fee burnt: " << print_money_brief(fee_summary);
 }
   //explanation of this code will be provided later with public announce
-  set_lost_tx_unmixable_for_height(bei.height);
     
 
   LOG_PRINT_L1("+++++ BLOCK SUCCESSFULLY ADDED " << (is_pos_bl ? "[PoS]" : "[PoW]") << "["<< static_cast<uint64_t>(bei.bl.major_version) << "." << static_cast<uint64_t>(bei.bl.minor_version) << "] "<<  " Sq: " << sequence_factor
@@ -6935,18 +6652,6 @@ bool blockchain_storage::calc_tx_cummulative_blob(const block& bl)const
   return true;
 }
 //------------------------------------------------------------------
-bool blockchain_storage::build_kernel(const block& bl, stake_kernel& kernel, uint64_t& amount, const stake_modifier_type& stake_modifier) const
-{
-  CHECK_AND_ASSERT_MES(bl.miner_tx.vin.size() == 2, false, "wrong miner transaction");
-  CHECK_AND_ASSERT_MES(bl.miner_tx.vin[0].type() == typeid(txin_gen), false, "wrong miner transaction");
-  CHECK_AND_ASSERT_MES(bl.miner_tx.vin[1].type() == typeid(txin_to_key), false, "wrong miner transaction");
-
-  const txin_to_key& txin = boost::get<txin_to_key>(bl.miner_tx.vin[1]);
-  CHECK_AND_ASSERT_MES(txin.key_offsets.size(), false, "wrong miner transaction");
-  amount = txin.amount;
-
-  return build_kernel(txin.k_image, kernel, stake_modifier, bl.timestamp);
-}
 //------------------------------------------------------------------
 bool blockchain_storage::build_stake_modifier(stake_modifier_type& sm, const alt_chain_type& alt_chain, uint64_t split_height,
   crypto::hash* p_last_block_hash /* = nullptr */,
@@ -7332,7 +7037,7 @@ bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
     uint8_t mix_attr = 0;
     if (get_mix_attr_from_tx_out_v(out_in_main, mix_attr))
     {
-      // having either txout_to_key or txout_zarcanum, for multisig outputs this check is not applicable
+      // having a confidential output
       bool mixattr_ok = is_mixattr_applicable_for_fake_outs_counter(p->tx.version, mix_attr, abs_key_offsets.size() - 1, this->get_core_runtime_config());
       CHECK_AND_ASSERT_MES(mixattr_ok, false, "input offset #" << pk_n << " violates mixin restrictions: mix_attr = " << static_cast<uint32_t>(mix_attr) << ", input's key_offsets.size = " << abs_key_offsets.size());
     }

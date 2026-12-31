@@ -1043,51 +1043,9 @@ static void register_all_tests(bool& stop_on_first_fail, bool& skip_all_till_the
 
     GENERATE_AND_PLAY(pos_minting_tx_packing);
 
-    GENERATE_AND_PLAY(multisig_wallet_test);
-    GENERATE_AND_PLAY(multisig_wallet_test_many_dst);
-    GENERATE_AND_PLAY(multisig_wallet_heterogenous_dst);
-    GENERATE_AND_PLAY(multisig_wallet_same_dst_addr);
-    GENERATE_AND_PLAY(multisig_wallet_ms_to_ms);
-    GENERATE_AND_PLAY(multisig_minimum_sigs);
-    GENERATE_AND_PLAY(multisig_and_fake_outputs);
-    GENERATE_AND_PLAY(multisig_and_unlock_time);
-    GENERATE_AND_PLAY(multisig_and_coinbase);
-    GENERATE_AND_PLAY(multisig_with_same_id_in_pool);
-    GENERATE_AND_PLAY_HF(multisig_and_checkpoints, "0"); // TODO: fix for HF 1-3 (checkpoint hash check)
-    GENERATE_AND_PLAY(multisig_and_checkpoints_bad_txs);
-    GENERATE_AND_PLAY(multisig_and_altchains);
-    GENERATE_AND_PLAY(multisig_out_make_and_spent_in_altchain);
-    GENERATE_AND_PLAY(multisig_unconfirmed_transfer_and_multiple_scan_pool_calls);
-    GENERATE_AND_PLAY(multisig_out_spent_in_altchain_case_b4);
-    GENERATE_AND_PLAY(multisig_n_participants_seq_signing);
 
 
-    GENERATE_AND_PLAY(escrow_wallet_test);
-    GENERATE_AND_PLAY(escrow_w_and_fake_outputs);
-    GENERATE_AND_PLAY(escrow_incorrect_proposal);
-    GENERATE_AND_PLAY(escrow_proposal_expiration);
-    GENERATE_AND_PLAY(escrow_proposal_and_accept_expiration);
-    GENERATE_AND_PLAY(escrow_incorrect_proposal_acceptance);
-    GENERATE_AND_PLAY(escrow_custom_test);
-    GENERATE_AND_PLAY(escrow_incorrect_cancel_proposal);
-    GENERATE_AND_PLAY(escrow_proposal_not_enough_money);
-    GENERATE_AND_PLAY(escrow_cancellation_and_tx_order);
-    GENERATE_AND_PLAY(escrow_cancellation_proposal_expiration);
-    GENERATE_AND_PLAY(escrow_cancellation_acceptance_expiration);
-    // GENERATE_AND_PLAY(escrow_proposal_acceptance_in_alt_chain); -- work in progress
-    GENERATE_AND_PLAY(escrow_zero_amounts);
-    GENERATE_AND_PLAY(escrow_balance);
 
-    GENERATE_AND_PLAY(escrow_altchain_meta_test<0>);
-    GENERATE_AND_PLAY(escrow_altchain_meta_test<1>);
-    GENERATE_AND_PLAY(escrow_altchain_meta_test<2>);
-    GENERATE_AND_PLAY(escrow_altchain_meta_test<3>);
-    GENERATE_AND_PLAY(escrow_altchain_meta_test<4>);
-    GENERATE_AND_PLAY(escrow_altchain_meta_test<5>);
-    GENERATE_AND_PLAY(escrow_altchain_meta_test<6>);
-    GENERATE_AND_PLAY(escrow_altchain_meta_test<7>);
-    GENERATE_AND_PLAY(escrow_altchain_meta_test<8>);
-    static_assert(escrow_altchain_meta_test_data<9>::empty_marker, ""); // make sure there are no sub-tests left
 
     GENERATE_AND_PLAY(offers_expiration_test);
     GENERATE_AND_PLAY(offers_tests);
@@ -1142,7 +1100,6 @@ static void register_all_tests(bool& stop_on_first_fail, bool& skip_all_till_the
     GENERATE_AND_PLAY(gen_wallet_unconfirmed_dup_on_pool_reorg);
     GENERATE_AND_PLAY_HF(gen_wallet_save_load_and_balance, "*");
     GENERATE_AND_PLAY_HF(wallet_compact_sync, "3-*");
-    GENERATE_AND_PLAY(wallet_compact_sync_escrow);
     GENERATE_AND_PLAY_HF(gen_wallet_mine_pos_block, "3-*");
     GENERATE_AND_PLAY_HF(gbt_pool_invalid_txs_asset_overemit, "4-*");
     GENERATE_AND_PLAY(gen_wallet_unconfirmed_outdated_tx);
@@ -1230,7 +1187,6 @@ static void register_all_tests(bool& stop_on_first_fail, bool& skip_all_till_the
 
     // miscellaneous tests
     GENERATE_AND_PLAY(test_blockchain_vs_spent_keyimges);
-    GENERATE_AND_PLAY(test_blockchain_vs_spent_multisig_outs);
     GENERATE_AND_PLAY(block_template_vs_invalid_txs_from_pool);
     GENERATE_AND_PLAY(cumulative_difficulty_adjustment_test);
     GENERATE_AND_PLAY(cumulative_difficulty_adjustment_test);
@@ -1247,7 +1203,6 @@ static void register_all_tests(bool& stop_on_first_fail, bool& skip_all_till_the
     GENERATE_AND_PLAY(get_random_outs_test);
     GENERATE_AND_PLAY(mix_attr_tests);
     GENERATE_AND_PLAY(mix_in_spent_outs);
-    GENERATE_AND_PLAY(decoy_set_oob_on_multisig_out);
     GENERATE_AND_PLAY(decoy_set_on_zero_output_tx);
 
     // Block verification tests

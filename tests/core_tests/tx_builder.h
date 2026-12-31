@@ -43,12 +43,12 @@ struct tx_builder
     }
   }
 
-  void step3_fill_outputs(const std::vector<currency::tx_destination_entry>& destinations, uint8_t mix_attr = CURRENCY_TO_KEY_OUT_RELAXED, uint32_t minimum_sigs = UINT32_MAX)
+  void step3_fill_outputs(const std::vector<currency::tx_destination_entry>& destinations, uint8_t mix_attr = CURRENCY_TO_KEY_OUT_RELAXED, uint32_t = UINT32_MAX)
   {
     size_t output_index = 0;
     for(const currency::tx_destination_entry& dst_entr : destinations)
     {
-      CHECK_AND_ASSERT_MES(!dst_entr.addr.empty(), void(0), "Destination entry #" << output_index << " contains empty addr list");
+      CHECK_AND_ASSERT_MES(dst_entr.addr.size() == 1, void(0), "Destination entry #" << output_index << " must have exactly one address");
 
       currency::tx_out_bare out = AUTO_VAL_INIT(out);
       out.amount = dst_entr.amount;
@@ -68,23 +68,6 @@ struct tx_builder
         tk.mix_attr = mix_attr;
         tk.key = out_eph_public_key;
         out.target = tk;
-      }
-      else
-      {
-        // many destination addresses - create txout_multisig
-        currency::txout_multisig ms = AUTO_VAL_INIT(ms);
-        ms.minimum_sigs = (minimum_sigs == UINT32_MAX) ? dst_entr.addr.size() : minimum_sigs;
-        for (auto& addr : dst_entr.addr)
-        {
-          crypto::key_derivation derivation = AUTO_VAL_INIT(derivation);
-          bool r = crypto::generate_key_derivation( boost::get<currency::account_public_address>(addr).view_public_key, m_tx_key.sec, derivation);
-          CHECK_AND_ASSERT_MES(r, void(0), "generate_key_derivation failed for ms output #" << output_index);
-          crypto::public_key out_eph_public_key = AUTO_VAL_INIT(out_eph_public_key);
-          r = crypto::derive_public_key(derivation, output_index, boost::get<currency::account_public_address>(addr).spend_public_key, out_eph_public_key);
-          CHECK_AND_ASSERT_MES(r, void(0), "derive_public_key failed for ms output #" << output_index);
-          ms.keys.push_back(out_eph_public_key);
-        }
-        out.target = ms;
       }
 
       m_tx.vout.push_back(out);

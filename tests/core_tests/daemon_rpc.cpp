@@ -38,7 +38,7 @@ bool fill_tx_rpc_inputs::check_numeric_inputs(const currency::core& core, const 
   CHECK_AND_ASSERT_EQ(info.ins[0].amount, 0);
   CHECK_AND_ASSERT_EQ(info.ins[0].global_indexes.size(), 0);
   CHECK_AND_ASSERT_EQ(info.ins[1].amount, 0);
-  CHECK_AND_ASSERT_EQ(info.ins[1].kimage_or_ms_id, epee::string_tools::pod_to_hex(input.k_image));
+  CHECK_AND_ASSERT_EQ(info.ins[1].key_image, epee::string_tools::pod_to_hex(input.k_image));
   const std::vector<uint64_t> expected{7, 12, 23};
   CHECK_AND_ASSERT_MES(info.ins[1].global_indexes == expected, false, "Incorrect absolute output indexes");
   CHECK_AND_ASSERT_EQ(info.ins[1].etc_options.size(), 1);
