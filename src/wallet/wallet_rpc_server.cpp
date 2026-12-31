@@ -240,15 +240,8 @@ namespace tools
   //------------------------------------------------------------------------------------------------------------------------------
   bool wallet_rpc_server::auth_http_request(const epee::net_utils::http::http_request_info& query_info, epee::net_utils::http::http_response_info& response, connection_context& conn_context)
   {
-    //verify extension id first
-    if(!m_origin_verifier.is_valid_request(query_info))
-    {
-      return false;
-    }
-
-
     auto it = std::find_if(query_info.m_header_info.m_etc_fields.begin(), query_info.m_header_info.m_etc_fields.end(), [](const auto& element)
-                           { return !epee::string_tools::compare_no_case(element.first, ZANO_ACCESS_TOKEN); });
+                           { return !epee::string_tools::compare_no_case(element.first, CP_ACCESS_TOKEN); });
     if(it == query_info.m_header_info.m_etc_fields.end())
       return false;
     
@@ -259,8 +252,7 @@ namespace tools
         throw std::runtime_error("Salt is overwhelmed");
       }
 
-      auto decoded = jwt::decode(it->second, [](const std::string& str)
-                                 { return jwt::base::decode<jwt::alphabet::base64>(jwt::base::pad<jwt::alphabet::base64>(str)); });
+      auto decoded = jwt::decode(it->second);
 
 
       auto verifier = jwt::verify().allow_algorithm(jwt::algorithm::hs256 { m_jwt_secret });
@@ -301,8 +293,16 @@ namespace tools
   bool wallet_rpc_server::handle_http_request(const epee::net_utils::http::http_request_info& query_info, epee::net_utils::http::http_response_info& response, epee::net_utils::connection_context_base& conn_context, bool& call_found, documentation& docs)
   {
     
-    //#ifndef _DEBUG
-    if (m_jwt_secret.size() && conn_context.m_connection_id != RPC_INTERNAL_UI_CONTEXT)
+    // No browser extension or browser-origin caller is authorized, even in explicitly unauthenticated mode.
+    if (conn_context.m_connection_id != RPC_INTERNAL_CLI_CONTEXT &&
+        !native_rpc::server_to_server_origin(query_info.m_header_info.m_etc_fields))
+    {
+      call_found = true;
+      response.m_response_code = 403;
+      response.m_response_comment = "Forbidden";
+      return true;
+    }
+    if (m_jwt_secret.size() && conn_context.m_connection_id != RPC_INTERNAL_CLI_CONTEXT)
     {
       if (!auth_http_request(query_info, response, conn_context))
       {
@@ -312,7 +312,6 @@ namespace tools
         return true;
       }
     }
-    //#endif
 
     response.m_response_code = 200;
     response.m_response_comment = "Ok";

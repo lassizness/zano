@@ -27,7 +27,7 @@
 
 #define CURRENCY_PUBLIC_ADDRESS_BASE58_PREFIX 0x5d00
 #define CURRENCY_PUBLIC_INTEG_ADDRESS_BASE58_PREFIX 0x5d01
-#define CURRENCY_PUBLIC_INTEG_ADDRESS_V2_BASE58_PREFIX 0x5d02
+#define CURRENCY_PUBLIC_INTEG_ADDRESS_FULL_BASE58_PREFIX 0x5d02
 #define CURRENCY_PUBLIC_AUDITABLE_ADDRESS_BASE58_PREFIX 0x5d03
 #define CURRENCY_PUBLIC_AUDITABLE_INTEG_ADDRESS_BASE58_PREFIX 0x5d04
 
@@ -181,8 +181,6 @@
 
 #define OFFER_MAXIMUM_LIFE_TIME                         (60*60*24*30)  // 30 days
 
-#define GUI_BLOCKS_DISPLAY_COUNT                        40
-#define GUI_DISPATCH_QUE_MAXSIZE                        100
 
 
 
@@ -222,10 +220,6 @@
 #define P2P_NET_DATA_FILENAME                           "forknative-p2pstate-" FORK_DEVNET_GENESIS_HASH ".bin"
 #define P2P_MANUAL_CONFIG_FILENAME                      "p2p_manual_config.json"
 #define MINER_CONFIG_FILENAME                           "miner_conf.json"
-#define GUI_SECURE_CONFIG_FILENAME                      "gui_secure_conf.bin"
-#define GUI_CONFIG_FILENAME                             "gui_settings.json"
-#define GUI_INTERNAL_CONFIG2                            "gui_internal_config.json"
-#define GUI_IPC_MESSAGE_CHANNEL_NAME                    CURRENCY_NAME_BASE "_message_que"
 
 #define CURRENCY_VOTING_CONFIG_DEFAULT_FILENAME         "voting_config.json"
 #define CURRENCY_CONSTRUCT_TX_LOG_FILENAME               "construct_tx.log"

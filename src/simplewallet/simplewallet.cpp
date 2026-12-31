@@ -333,7 +333,7 @@ simple_wallet::simple_wallet()
   m_cmd_binder.set_handler("incoming_counts", boost::bind(&simple_wallet::show_incoming_transfers_counts, this, ph::_1), "incoming_transfers counts");
   m_cmd_binder.set_handler("list_recent_transfers", boost::bind(&simple_wallet::list_recent_transfers, this, ph::_1), "list_recent_transfers [offset] [count] - Show recent maximum 1000 transfers, offset default = 0, count default = 100 ");
   m_cmd_binder.set_handler("export_recent_transfers", boost::bind(&simple_wallet::export_recent_transfers, this, ph::_1), "list_recent_transfers_tx - Write recent transfer in json to wallet_recent_transfers.txt");
-  m_cmd_binder.set_handler("list_outputs", boost::bind(&simple_wallet::list_outputs, this, ph::_1), "list_outputs [spent|unspent] [ticker=ZANO] [unknown] - Lists all the outputs. The result may be filtered by spent status, asset ticker or unknown asset ids.");
+  m_cmd_binder.set_handler("list_outputs", boost::bind(&simple_wallet::list_outputs, this, ph::_1), "list_outputs [spent|unspent] [ticker=CPDEV] [unknown] - Lists all the outputs. The result may be filtered by spent status, asset ticker or unknown asset ids.");
   m_cmd_binder.set_handler("lo", boost::bind(&simple_wallet::list_outputs, this, ph::_1), "alias for list_outputs");
   m_cmd_binder.set_handler("dump_transfers", boost::bind(&simple_wallet::dump_transfers, this, ph::_1), "dump_transfers - Write  transfers in json to dump_transfers.txt");
   m_cmd_binder.set_handler("dump_keyimages", boost::bind(&simple_wallet::dump_key_images, this, ph::_1), "dump_keyimages - Write  key_images in json to dump_key_images.txt");
@@ -2510,7 +2510,7 @@ bool simple_wallet::call_rpc(const std::vector<std::string>& args)
   query_info.m_URI = "/json_rpc";
   query_info.m_body = req_full;
   epee::net_utils::http::http_response_info response;
-  tools::wallet_rpc_server::connection_context conn_context(RPC_INTERNAL_UI_CONTEXT, 0, 0, false);
+  tools::wallet_rpc_server::connection_context conn_context(RPC_INTERNAL_CLI_CONTEXT, 0, 0, false);
   tools::wallet_rpc_server srv(m_wallet);
   srv.handle_http_request(query_info, response, conn_context);
     
@@ -3462,7 +3462,6 @@ int main(int argc, char* argv[])
   command_line::add_arg(desc_params, command_line::arg_block_relay_url);
   command_line::add_arg(desc_params, arg_concise_mode);
   command_line::add_arg(desc_params, arg_resync_and_exit);
-  command_line::add_arg(desc_params, command_line::arg_unsecure_disable_extension_id_check);
 
 
   tools::wallet_rpc_server::init_options(desc_params);
@@ -3729,12 +3728,7 @@ int main(int argc, char* argv[])
       return EXIT_FAILURE;
     }
 
-    if(command_line::has_arg(vm, command_line::arg_unsecure_disable_extension_id_check) && command_line::get_arg(vm, command_line::arg_unsecure_disable_extension_id_check))
-    {
-#ifndef MOBILE_WALLET_BUILD
-      wrpc.get_origin_verifier().set_enabled(false);
-#endif
-    }
+
 
     tools::signal_handler::install([&wrpc/*, &wal*/ /* TODO(unassigned): use? */] {
       wrpc.send_stop_signal();

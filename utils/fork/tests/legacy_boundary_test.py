@@ -5,7 +5,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 RETIRED_PATHS = (
-    "src/common/pre_download.h", "src/wallet/wrap_service.h",
+    "src/common/pre_download.h", "src/gui", "src/common/extension_http_origin_verifier.h",
+    "tests/core_tests", "tests/functional_tests", "tests/performance_tests", "tests/gtest",
+    "utils/Zano.desktop", "utils/JS", "utils/test_api_files", "utils/munin_plugins", "resources", "governance", "src/wallet/wrap_service.h",
     "src/p2p/maintainers_info_boost_serialization.h",
     "src/p2p/p2p_networks.h", "src/currency_core/genesis.cpp",
     "src/currency_core/genesis.h", "src/crypto/chacha8_stream.c", "src/crypto/chacha8_stream.h", "utils/premine_config.json",
@@ -15,8 +17,8 @@ RETIRED_PATHS = (
 RETIRED_SOURCE = re.compile(
     r"\b(?:hardfork_id|ALLOW_DEBUG_COMMANDS|COMMAND_RPC_GET_RANDOM_OUTS\w*|"
     r"COMMAND_RPC_GET_RANDOM_OUTPUTS\w*|m_return_legacy_full|m_return_compact|"
-    r"m_client_version|maintainers_entry|wrap_service|global_whitelist|pre_download|chacha8|chacha_crypt_legacy|generate_chacha_key_legacy|unlock_time|SEED_PHRASE_V1_WORDS_COUNT)\b"
-    r"|(?:get_random_outs\w*\.bin|--no-predownload)"
+    r"m_client_version|maintainers_entry|wrap_service|global_whitelist|pre_download|chacha8|chacha_crypt_legacy|generate_chacha_key_legacy|unlock_time|SEED_PHRASE_V1_WORDS_COUNT|ZANO_ACCESS_TOKEN|ZANO_EXTENSION_HTTP_ORIGIN_ID|RPC_INTERNAL_UI_CONTEXT|arg_unsecure_disable_extension_id_check|GUI_IPC_MESSAGE_CHANNEL_NAME|GUI_CONFIG_FILENAME|cn_fast_hash_old|account_public_address_old)\b"
+    r"|(?:get_random_outs\w*\.bin|--no-predownload|\bget_a_to_b_relative_cumulative_difficulty\s*\()"
 )
 
 
@@ -30,12 +32,18 @@ class NativeBoundary(unittest.TestCase):
         for path in (ROOT / "src").rglob("*"):
             if path.suffix not in (".h", ".hpp", ".cpp", ".inl", ".c") or not path.is_file():
                 continue
-            if "layout" in path.relative_to(ROOT).parts:
-                continue
             for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
                 if RETIRED_SOURCE.search(line):
                     matches.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()}")
         self.assertFalse(matches, "\n".join(matches))
+
+    def test_native_build_identity(self):
+        cmake = (ROOT / "src/CMakeLists.txt").read_text()
+        for name in ("cryptoplatformd", "cryptoplatform-wallet", "cryptoplatform-tool"):
+            self.assertIn(f'OUTPUT_NAME "{name}"', cmake)
+        self.assertNotIn("Qt6", cmake)
+        self.assertNotIn("zano_ui", (ROOT / ".gitmodules").read_text())
+        self.assertIn('PROJECT_MAJOR_VERSION "1"', (ROOT / "src/version.h.in").read_text())
 
     def test_single_profile(self):
         config = (ROOT / "src/currency_core/currency_config.h").read_text()

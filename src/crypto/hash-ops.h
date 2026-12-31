@@ -43,7 +43,6 @@ union hash_state {
 static_assert(sizeof(union hash_state) == 200, "Invalid structure size");
 
 void hash_permutation(union hash_state *state);
-void hash_process(union hash_state *state, const uint8_t *buf, size_t count);
 
 #endif
 
@@ -52,7 +51,6 @@ void hash_process(union hash_state *state, const uint8_t *buf, size_t count);
 #define HASH_DATA_AREA 136
 
 
-void cn_fast_hash_old(const void *data, size_t length, char *hash);
 void cn_fast_hash(const void *data, size_t length, char *hash);
 
 void hash_extra_blake(const void *data, size_t length, char *hash);

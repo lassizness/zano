@@ -36,7 +36,7 @@ namespace boost
     }
 
     template <class Archive>
-    inline void serialize(Archive &a, currency::account_public_address_old &x, const boost::serialization::version_type ver)
+    inline void serialize(Archive &a, currency::compact_account_public_address &x, const boost::serialization::version_type ver)
     {
       a & x.spend_public_key;
       a & x.view_public_key;

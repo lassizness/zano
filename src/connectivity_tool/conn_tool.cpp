@@ -560,33 +560,7 @@ bool process_archive(archive_processor_t& arch_processor, bool is_packing, const
   return true;
 }
 
-/*
-bool handle_send_ipc(const std::string& parms)
-{
-  try{
-    boost::interprocess::message_queue mq
-    (boost::interprocess::open_only   //only open
-      , GUI_IPC_MESSAGE_CHANNEL_NAME  //name
-    );
-    
-    mq.send(parms.data(), parms.size(), 0);
-    
-    return true;
-  }
-  catch (const std::exception& ex)
-  {
-    boost::interprocess::message_queue::remove(GUI_IPC_MESSAGE_CHANNEL_NAME);
-    LOG_ERROR("Failed to receive IPC que: " << ex.what());
-  }
 
-  catch (...)
-  {
-    boost::interprocess::message_queue::remove(GUI_IPC_MESSAGE_CHANNEL_NAME);
-    LOG_ERROR("Failed to receive IPC que: unknown exception");
-  }
-  return false;
-}
-*/
 
 bool handle_pack_file(po::variables_map& vm)
 {
@@ -778,10 +752,7 @@ int main(int argc, char* argv[])
   {
     return handle_lmdb_page_4to16(vm) ? EXIT_SUCCESS : EXIT_FAILURE;
   }
-  /*else if (command_line::has_arg(vm, arg_send_ipc))
-  {
-    handle_send_ipc(command_line::get_arg(vm, arg_send_ipc)) ? EXIT_SUCCESS : EXIT_FAILURE;
-  }*/
+
   else
   {
     std::cerr << "Not enough arguments." << ENDL;

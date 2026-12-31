@@ -45,13 +45,11 @@
 
 const command_line::arg_descriptor<bool> arg_alloc_win_console  ( "alloc-win-console", "Allocates debug console with GUI", false );
 const command_line::arg_descriptor<std::string> arg_html_folder  ( "html-path", "Manually set GUI html folder path");
-const command_line::arg_descriptor<bool> arg_enable_gui_debug_mode  ( "gui-debug-mode", "Enable debug options in GUI");
 const command_line::arg_descriptor<uint32_t> arg_qt_remote_debugging_port  ( "remote-debugging-port", "Specify port for Qt remote debugging");
 const command_line::arg_descriptor<std::string> arg_remote_node  ( "remote-node", "Switch GUI to work with remote node instead of local daemon");
 const command_line::arg_descriptor<bool> arg_enable_qt_logs  ( "enable-qt-logs", "Forward Qt log messages into main log");
 const command_line::arg_descriptor<bool> arg_disable_logs_init("disable-logs-init", "Disable log initialization in GUI");
 const command_line::arg_descriptor<std::string> arg_qt_dev_tools  ( "qt-dev-tools", "Enable main web page inspection with Chromium DevTools, <vertical|horizontal>[,scale], e.g. \"horizontal,1.3\"", "");
-const command_line::arg_descriptor<bool> arg_disable_price_fetch("gui-disable-price-fetch", "Disable price fetching in UI(for privacy matter)");
 const command_line::arg_descriptor<bool> arg_allow_weak_password("allow-weak-password", "Allow setting a wallet password that doesn't meet the password policy");
 
 
@@ -74,7 +72,6 @@ wallets_manager::wallets_manager():m_pview(&m_view_stub),
                        
                                  m_last_daemon_height(0),                                 
                                  m_wallet_id_counter(0),
-                                 m_ui_opt(AUTO_VAL_INIT(m_ui_opt)), 
                                  m_remote_node_mode(false),
                                  m_is_pos_allowed(false),
                                  m_qt_logs_enbaled(false), 
@@ -187,15 +184,12 @@ bool wallets_manager::init_command_line(int argc, char* argv[], std::string& fai
   command_line::add_arg(desc_cmd_sett, arg_sandbox_disable);
   command_line::add_arg(desc_cmd_sett, arg_html_folder);
   command_line::add_arg(desc_cmd_only, arg_xcode_stub);
-  command_line::add_arg(desc_cmd_sett, arg_enable_gui_debug_mode);
   command_line::add_arg(desc_cmd_sett, arg_qt_remote_debugging_port);
   command_line::add_arg(desc_cmd_sett, arg_remote_node);
   command_line::add_arg(desc_cmd_sett, arg_enable_qt_logs);
   command_line::add_arg(desc_cmd_sett, arg_disable_logs_init);
   command_line::add_arg(desc_cmd_sett, arg_qt_dev_tools);
-  command_line::add_arg(desc_cmd_sett, arg_disable_price_fetch);
   command_line::add_arg(desc_cmd_only, arg_allow_weak_password);
-  command_line::add_arg(desc_cmd_sett, command_line::arg_unsecure_disable_extension_id_check);
   
   command_line::add_arg(desc_cmd_sett, command_line::arg_enable_tx_socks5_relay_proxy);
   command_line::add_arg(desc_cmd_sett, command_line::arg_tx_relay_url);
@@ -317,20 +311,9 @@ bool wallets_manager::init(view::i_view* pview_handler)
   {
     log_space::log_singletone::get_set_log_detalisation_level(true, command_line::get_arg(m_vm, command_line::arg_log_level));
   }
-  if (command_line::has_arg(m_vm, arg_enable_gui_debug_mode) && command_line::get_arg(m_vm, arg_enable_gui_debug_mode))
-  {
-    m_ui_opt.use_debug_mode = true;
-  }
-  if (command_line::has_arg(m_vm, arg_disable_price_fetch) && command_line::get_arg(m_vm, arg_disable_price_fetch))
-  {
-    m_ui_opt.disable_price_fetch = true;
-  }
-  if(command_line::has_arg(m_vm, command_line::arg_unsecure_disable_extension_id_check) && command_line::get_arg(m_vm, command_line::arg_unsecure_disable_extension_id_check))
-  {
-#ifndef MOBILE_WALLET_BUILD
-    m_wallet_rpc_server.get_origin_verifier().set_enabled(false);
-#endif
-  }
+
+
+
 
   
 
@@ -606,7 +589,6 @@ bool wallets_manager::init_local_daemon()
   CHECK_AND_ASSERT_AND_SET_GUI(res, "Failed to initialize core rpc server.");
   LOG_PRINT_GREEN("Core rpc server initialized OK on port: " << m_rpc_server.get_bound_port(), LOG_LEVEL_0);
 
-  m_ui_opt.rpc_port = m_rpc_server.get_bound_port();
 
 
   //chain calls to rpc server
@@ -1332,10 +1314,6 @@ std::string wallets_manager::get_seed_phrase_info(const std::string& seed_phrase
 }
 
 
-void wallets_manager::get_gui_options(view::gui_options& opt)
-{
-  opt = m_ui_opt;
-}
 
 std::string wallets_manager::restore_wallet(const std::wstring& path, const std::string& password, const std::function<bool(tools::wallet2&)>& cb, view::open_wallet_response& owr)
 {

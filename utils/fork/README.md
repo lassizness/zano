@@ -9,7 +9,7 @@
 Из корня клона:
 
 ```bash
-git submodule update --init --recursive -- contrib/miniupnp contrib/jwt-cpp contrib/bitcoin-secp256k1
+git submodule update --init --recursive -- contrib/miniupnp contrib/jwt-cpp
 export BOOST_ROOT=/path/to/boost
 export OPENSSL_ROOT_DIR=/path/to/openssl
 # Сборка подготовки genesis без отчёта:
@@ -20,7 +20,7 @@ export FORK_DEVNET_GENESIS_REPORT=/path/to/local.fork-genesis.txt
 FORK_DEVNET=1 BUILD_JOBS=2 bash utils/fork/build-local.sh all
 ```
 
-Команда `all` собирает daemon, simplewallet, connectivity_tool и нативные тесты, `test` только нативные тесты. BUILD_DIR по умолчанию build/fork-devnet-native. Логи конфигурации, сборки и тестов, SHA исходников и submodules, версии toolchain остаются в BUILD_DIR. Скрипт не запускает daemon. Исторический BUILD_TESTS не поддерживается: используйте BUILD_NATIVE_TESTS. Сценарии старого core_tests сохранены до переноса полезных случаев на нативный генератор, но не входят в новую сборку. Для связанных тестов используются те же библиотеки и конфигурация протокола, что у daemon; assert не отключён даже в Release.
+Команда `all` собирает daemon, simplewallet, connectivity_tool и нативные тесты, `test` только нативные тесты. BUILD_DIR по умолчанию build/fork-devnet-native. Логи конфигурации, сборки и тестов, SHA исходников и submodules, версии toolchain остаются в BUILD_DIR. Скрипт не запускает daemon. Исторический BUILD_TESTS не поддерживается: используйте BUILD_NATIVE_TESTS. Исторический генератор не входит в нативную сборку; сценарии доступны в Git до его удаления, а оставшиеся проверочные цели описаны в NATIVE_INTEGRATION_GATE.md. Для связанных тестов используются те же библиотеки и конфигурация протокола, что у daemon; assert не отключён даже в Release.
 
 
 ## Проверка строгого парсера без зависимостей ядра
@@ -36,7 +36,7 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror \
 
 ## Экспериментальная генерация кандидата
 
-Новый `connectivity_tool --generate-fork-genesis` сохраняет старую команду без изменений. Формат экспериментального manifest — UTF-8/ASCII TSV, одна строка на один выход, строго:
+`cryptoplatform-tool --generate-fork-genesis` создаёт нативный genesis. Формат экспериментального manifest — UTF-8/ASCII TSV, одна строка на один выход, строго:
 
 ```text
 <amount_atomic>\t<canonical_standard_address>
@@ -47,7 +47,7 @@ g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror \
 Для сценария 10 млн монет при **текущих** 12 знаках итог в atomic units равен 10000000000000000000. Это проверочная гипотеза, не окончательный выбор делимости и не утверждение production-эмиссии.
 
 ```bash
-build/fork-local/src/connectivity_tool \
+build/fork-local/src/cryptoplatform-tool \
   --generate-fork-genesis /path/to/TEST-ONLY-allocations.tsv \
   --fork-genesis-total 10000000000000000000
 ```
@@ -81,7 +81,7 @@ build/fork-local/src/connectivity_tool \
 В корне репозитория, после подготовки BOOST_ROOT и OPENSSL_ROOT_DIR:
 
 ```bash
-git submodule update --init --recursive -- contrib/miniupnp contrib/jwt-cpp contrib/bitcoin-secp256k1
+git submodule update --init --recursive -- contrib/miniupnp contrib/jwt-cpp
 python3 utils/fork/tests/configure_devnet_test.py
 check_dir=$(mktemp -d)
 python3 utils/fork/configure-devnet.py "$check_dir/fork_devnet_build_config.h" ''
@@ -90,8 +90,8 @@ g++ -std=c++17 -Wall -Wextra -Werror utils/fork/tests/native_reward_accounting_t
 "$check_dir/reward-test"
 "$check_dir/config-test"
 FORK_DEVNET=1 BUILD_JOBS=2 bash utils/fork/build-local.sh prepare
-build/fork-devnet-native/src/zanod --version
-build/fork-devnet-native/src/simplewallet --version
+build/fork-devnet-native/src/cryptoplatformd --version
+build/fork-devnet-native/src/cryptoplatform-wallet --version
 ```
 
 Без отчёта daemon должен завершить запуск с ошибкой. Проверять только на свежем каталоге, без доступа к внешней сети:
@@ -99,7 +99,7 @@ build/fork-devnet-native/src/simplewallet --version
 ```bash
 umask 077
 mkdir -p "$HOME/cp-devnet-native/node1"
-build/fork-devnet-native/src/zanod --data-dir "$HOME/cp-devnet-native/node1" --offline-mode
+build/fork-devnet-native/src/cryptoplatformd --data-dir "$HOME/cp-devnet-native/node1" --offline-mode
 ```
 
 ### Два одноразовых тестовых кошелька
@@ -107,8 +107,8 @@ build/fork-devnet-native/src/zanod --data-dir "$HOME/cp-devnet-native/node1" --o
 ```bash
 umask 077
 mkdir -p "$HOME/cp-devnet-native/wallets"
-build/fork-devnet-native/src/simplewallet --offline-mode --generate-new-wallet="$HOME/cp-devnet-native/wallets/founder"
-build/fork-devnet-native/src/simplewallet --offline-mode --generate-new-wallet="$HOME/cp-devnet-native/wallets/project"
+build/fork-devnet-native/src/cryptoplatform-wallet --offline-mode --generate-new-wallet="$HOME/cp-devnet-native/wallets/founder"
+build/fork-devnet-native/src/cryptoplatform-wallet --offline-mode --generate-new-wallet="$HOME/cp-devnet-native/wallets/project"
 ```
 
 Ввести пароль интерактивно. Из вывода сохранить **только публичные адреса**, не seed. У upstream simplewallet успешная команда генерации может завершаться ненулевым кодом: проверить наличие wallet-файлов и адрес. Затем:
@@ -118,7 +118,7 @@ read -r -p "Founder TEST public address: " founder
 read -r -p "Project TEST public address: " project
 printf '%s\t%s\n' 1000000000000000000 "$founder" 9000000000000000000 "$project" > "$HOME/cp-devnet-native/allocations.tsv"
 
-build/fork-devnet-native/src/connectivity_tool \
+build/fork-devnet-native/src/cryptoplatform-tool \
   --generate-fork-genesis "$HOME/cp-devnet-native/allocations.tsv" \
   --fork-genesis-total 10000000000000000000
 
@@ -138,7 +138,7 @@ FORK_DEVNET=1 FORK_DEVNET_GENESIS_REPORT="$HOME/cp-devnet-native/allocations.tsv
 
 ### Статус
 
-Для нативного профиля предусмотрены Python tests формата/отказа прежних отчётов, compile-time проверка версии 1 и bash syntax. Полная C++ сборка, сериализация с реальной криптографией и запуск сети на core-build остаются обязательным gate. Награда блока в RPC вычисляется по истории размеров блоков, а не по открытым суммам выходов или разнице эмиссии. `reward_known` / `last_block_reward_known` отличают неподтверждённое значение от известной награды; `amount_known` / `total_amount_known` обозначают скрытые суммы транзакций. Старый PoS-алгоритм и конструирование открытых, multisig и gateway входов удалены. Нативный codec использует allowlist входов, выходов, proof/signature/metadata и числовых ссылок на выходы. Запрещённые альтернативы удалены из реестра wire tags, чтение отклоняет их до разбора тела, запись отклоняет их до вывода тега. Разрешённые wire tags и порядок полей не изменены. Удалены старые sender/receiver payload structures, пустая legacy signature, типы старого multisig, escrow/HTLC, их wallet/RPC/GUI handlers, таблица multisig, устаревшие миграции БД и исторические исключения Zano, старый индекс genesis. Нативные wire tags актуальных входов, выходов и доказательств сохранены. Из production-типов, Boost-архивов, wire codec и helpers физически удалены открытые входы и выходы, NLSAG и вложенный тип цели открытого выхода; старые теги проверяются напрямую байтами. RPC больше не публикует transactions_volume_per_day: объёмы конфиденциальны. Количество транзакций сохранено. Нативный CTest включает 9 C++ регрессий, в том числе проверку криптографических доказательств, удалённых тегов и конфигурации версии 1. Исторические тестовые генераторы не перенесены, полная linked C++ проверка ещё не выполнена. Версии при formation=111: blockchain DB 126.3, wallet state 177, mempool archive 145, peer storage 127 (числа 117.3/136 в прежней записи были рассчитаны по другому formation).; несовместимая DB отклоняется без удаления данных. Для новой сборки используйте отдельные data-dir и новые шаблоны offline signing/Ionic Swap. Старые wallet-файлы не удаляйте: ключи следует сохранить, состояние пересинхронизировать. GUI layout (отдельный submodule) должен соответствовать сокращённым RPC/WebChannel API.
+Для нативного профиля предусмотрены Python tests формата/отказа прежних отчётов, compile-time проверка версии 1 и bash syntax. Полная C++ сборка, сериализация с реальной криптографией и запуск сети на core-build остаются обязательным gate. Награда блока в RPC вычисляется по истории размеров блоков, а не по открытым суммам выходов или разнице эмиссии. `reward_known` / `last_block_reward_known` отличают неподтверждённое значение от известной награды; `amount_known` / `total_amount_known` обозначают скрытые суммы транзакций. Старый PoS-алгоритм и конструирование открытых, multisig и gateway входов удалены. Нативный codec использует allowlist входов, выходов, proof/signature/metadata и числовых ссылок на выходы. Запрещённые альтернативы удалены из реестра wire tags, чтение отклоняет их до разбора тела, запись отклоняет их до вывода тега. Разрешённые wire tags и порядок полей не изменены. Удалены старые sender/receiver payload structures, пустая legacy signature, типы старого multisig, escrow/HTLC, их wallet/RPC/GUI handlers, таблица multisig, устаревшие миграции БД и исторические исключения Zano, старый индекс genesis. Нативные wire tags актуальных входов, выходов и доказательств сохранены. Из production-типов, Boost-архивов, wire codec и helpers физически удалены открытые входы и выходы, NLSAG и вложенный тип цели открытого выхода; старые теги проверяются напрямую байтами. RPC больше не публикует transactions_volume_per_day: объёмы конфиденциальны. Количество транзакций сохранено. Нативный CTest включает 12 C++ регрессий и два запуска известных hash vectors, в том числе проверку криптографических доказательств, удалённых тегов и конфигурации версии 1. Исторические тестовые генераторы не перенесены, полная linked C++ проверка ещё не выполнена. Версии при formation=111: blockchain DB 126.3, wallet state 177, mempool archive 145, peer storage 127 (числа 117.3/136 в прежней записи были рассчитаны по другому formation).; несовместимая DB отклоняется без удаления данных. Для новой сборки используйте отдельные data-dir и новые шаблоны offline signing/Ionic Swap. Старые wallet-файлы не удаляйте: ключи следует сохранить, состояние пересинхронизировать. Устаревший Qt layout и WebChannel удалены; будущий интерфейс строится на нативном API.
 
 
 ## Proof Anchor v1 (native devnet)
@@ -204,3 +204,27 @@ the decoy RPC are retained solely for explicit rejection. The native variants no
 - Убраны устаревшие поля абсолютной блокировки и транзакционного payment ID. Созревание выходов, политика PoS и per-destination payment ID остаются.
 - Изменились сетевой идентификатор и форматы хранения (DB 126.3, wallet 177, pool 145): новая отдельная data-dir, без миграции старого devnet.
 - Самостоятельные C++17 тесты (8, UBSan), Python (6) и bash syntax прошли. Новая linked проверка транзакционных payload, seed и прежние linked проверки ещё не запущены. Полная сборка и интеграционный devnet остаются gate; не готово для mainnet.
+
+### Native release identity and wallet service API
+
+Собственный build сообщает версию **1.0.0.1[commit]**, а не 2.2.3.609.
+Бинарники: `cryptoplatformd`, `cryptoplatform-wallet`, `cryptoplatform-tool`.
+Названия CMake targets не меняются. Запустите сборку в новом BUILD_DIR,
+чтобы не перепутать прежние исполняемые файлы с новыми.
+
+Удалены Qt/WebChannel, upstream UI gitlink и устаревшие внешние примеры,
+исторический генератор, чужие governance proposals и упаковочные ресурсы.
+Сохранены compact/auditable адреса (те же байты), действующий hybrid fork
+choice, Proof Anchor и все используемые криптографические контракты.
+
+Wallet RPC предназначен для server-to-server: запросы с заголовком Origin
+(в том числе пустым или null) отклоняются. Не используйте браузер для прямого
+обращения к wallet RPC. JWT HS256 передаётся только в заголовке
+`CryptoPlatform-Access-Token`, стандартная JWT base64url кодировка, claims
+`body_hash` (SHA-256 точных байтов HTTP body), уникальный `salt`, `exp`.
+Прежний токен/заголовок расширения и опция отключения его проверки удалены.
+Используйте HTTPS/private transport при удалённом доступе, не публикуйте wallet RPC.
+Старые ключи/данные не удаляются; wire version, genesis и schedules неизменны.
+
+- [Инвентаризация зависимостей](DEPENDENCIES.md)
+- [Единый integration gate](NATIVE_INTEGRATION_GATE.md)

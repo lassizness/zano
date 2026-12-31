@@ -1406,7 +1406,7 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
       x.fee = 0;
     x.show_sender = false; // Native transactions do not carry sender-address metadata.
     
-    if (x.tx_type == GUI_TX_TYPE_NEW_ALIAS || x.tx_type == GUI_TX_TYPE_UPDATE_ALIAS)
+    if (x.tx_type == WALLET_TX_TYPE_NEW_ALIAS || x.tx_type == WALLET_TX_TYPE_UPDATE_ALIAS)
     {
       tx_extra_info ei{};
       if (parse_and_validate_tx_extra(x.tx, ei) && ei.m_alias.m_alias.size())
@@ -1420,7 +1420,7 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
   uint64_t get_tx_type(const transaction& tx)
   {
     if (is_coinbase(tx))
-      return GUI_TX_TYPE_COIN_BASE;
+      return WALLET_TX_TYPE_COIN_BASE;
 
     // aliases
     tx_extra_info ei = AUTO_VAL_INIT(ei);
@@ -1428,9 +1428,9 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
     if (ei.m_alias.m_alias.size())
     {
       if (ei.m_alias.m_sign.size())
-        return GUI_TX_TYPE_UPDATE_ALIAS;
+        return WALLET_TX_TYPE_UPDATE_ALIAS;
       else
-        return GUI_TX_TYPE_NEW_ALIAS;
+        return WALLET_TX_TYPE_NEW_ALIAS;
     }
 
     // offers
@@ -1440,15 +1440,15 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
       if (a.service_id == BC_OFFERS_SERVICE_ID)
       {
         if (a.instruction == BC_OFFERS_SERVICE_INSTRUCTION_ADD)
-          return GUI_TX_TYPE_PUSH_OFFER;
+          return WALLET_TX_TYPE_PUSH_OFFER;
         else if (a.instruction == BC_OFFERS_SERVICE_INSTRUCTION_UPD)
-          return GUI_TX_TYPE_UPDATE_OFFER;
+          return WALLET_TX_TYPE_UPDATE_OFFER;
         else if (a.instruction == BC_OFFERS_SERVICE_INSTRUCTION_DEL)
-          return GUI_TX_TYPE_CANCEL_OFFER;
+          return WALLET_TX_TYPE_CANCEL_OFFER;
       }
     }
 
-    return GUI_TX_TYPE_NORMAL;
+    return WALLET_TX_TYPE_NORMAL;
   }
   //---------------------------------------------------------------
   bool copy_all_derivation_hints_from_tx_to_container(transaction& tx, std::set<uint16_t>& derivation_hints)
@@ -2919,8 +2919,8 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
   bool is_service_tx(const transaction& tx)
   {
     auto tx_type = get_tx_type(tx);
-    if (GUI_TX_TYPE_NORMAL == tx_type ||
-      GUI_TX_TYPE_COIN_BASE == tx_type)
+    if (WALLET_TX_TYPE_NORMAL == tx_type ||
+      WALLET_TX_TYPE_COIN_BASE == tx_type)
       return false;
 
     return true;
@@ -3196,22 +3196,22 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
     if (payment_id.empty())
     {
       if (addr.flags == 0)
-        return tools::base58::encode_addr(CURRENCY_PUBLIC_ADDRESS_BASE58_PREFIX, t_serializable_object_to_blob(addr.to_old())); // classic Zano address
+        return tools::base58::encode_addr(CURRENCY_PUBLIC_ADDRESS_BASE58_PREFIX, t_serializable_object_to_blob(addr.to_compact())); // compact native address
 
       if (addr.flags & ACCOUNT_PUBLIC_ADDRESS_FLAG_AUDITABLE)
-        return tools::base58::encode_addr(CURRENCY_PUBLIC_AUDITABLE_ADDRESS_BASE58_PREFIX, t_serializable_object_to_blob(addr)); // new format Zano address (auditable)
+        return tools::base58::encode_addr(CURRENCY_PUBLIC_AUDITABLE_ADDRESS_BASE58_PREFIX, t_serializable_object_to_blob(addr)); // full native address (auditable)
     
-      return tools::base58::encode_addr(CURRENCY_PUBLIC_ADDRESS_BASE58_PREFIX, t_serializable_object_to_blob(addr)); // new format Zano address (normal)
+      return tools::base58::encode_addr(CURRENCY_PUBLIC_ADDRESS_BASE58_PREFIX, t_serializable_object_to_blob(addr)); // full native address (normal)
     }
 
     // integrated address (with payment id)
     if (addr.flags == 0)
-      return tools::base58::encode_addr(CURRENCY_PUBLIC_INTEG_ADDRESS_BASE58_PREFIX, t_serializable_object_to_blob(addr.to_old()) + payment_id); // classic integrated Zano address
+      return tools::base58::encode_addr(CURRENCY_PUBLIC_INTEG_ADDRESS_BASE58_PREFIX, t_serializable_object_to_blob(addr.to_compact()) + payment_id); // compact integrated native address
 
     if (addr.flags & ACCOUNT_PUBLIC_ADDRESS_FLAG_AUDITABLE)
-      return tools::base58::encode_addr(CURRENCY_PUBLIC_AUDITABLE_INTEG_ADDRESS_BASE58_PREFIX, t_serializable_object_to_blob(addr) + payment_id); // new format integrated Zano address (auditable)
+      return tools::base58::encode_addr(CURRENCY_PUBLIC_AUDITABLE_INTEG_ADDRESS_BASE58_PREFIX, t_serializable_object_to_blob(addr) + payment_id); // full integrated native address (auditable)
     
-    return tools::base58::encode_addr(CURRENCY_PUBLIC_INTEG_ADDRESS_V2_BASE58_PREFIX, t_serializable_object_to_blob(addr) + payment_id); // new format integrated Zano address (normal)
+    return tools::base58::encode_addr(CURRENCY_PUBLIC_INTEG_ADDRESS_FULL_BASE58_PREFIX, t_serializable_object_to_blob(addr) + payment_id); // full integrated native address (normal)
   }
   //-----------------------------------------------------------------------
   std::string get_account_address_as_str(const address_v& v_addr, const payment_id_t& payment_id /* = payment_id_t{} */)
@@ -3240,9 +3240,9 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
     account_public_address& addr = boost::get<account_public_address>(v_addr);
     
 
-    if (blob.size() < sizeof(account_public_address_old))
+    if (blob.size() < sizeof(compact_account_public_address))
     {
-      LOG_PRINT_L1("Address " << str << " has invalid format: blob size is " << blob.size() << " which is less, than expected " << sizeof(account_public_address_old));
+      LOG_PRINT_L1("Address " << str << " has invalid format: blob size is " << blob.size() << " which is less, than expected " << sizeof(compact_account_public_address));
       return false;
     }
 
@@ -3252,18 +3252,18 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
       return false;
     }
 
-    bool parse_as_old_format = false;
+    bool parse_compact = false;
 
     if (prefix == CURRENCY_PUBLIC_ADDRESS_BASE58_PREFIX)
     {
       // normal address
-      if (blob.size() == sizeof(account_public_address_old))
+      if (blob.size() == sizeof(compact_account_public_address))
       {
-        parse_as_old_format = true;
+        parse_compact = true;
       }
       else if (blob.size() == sizeof(account_public_address))
       {
-        parse_as_old_format = false;
+        parse_compact = false;
       }
       else
       {
@@ -3273,24 +3273,24 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
     }
     else if (prefix == CURRENCY_PUBLIC_AUDITABLE_ADDRESS_BASE58_PREFIX)
     {
-      // auditable, parse as new format
-        parse_as_old_format = false;
+      // auditable, parse full format
+        parse_compact = false;
     }
     else if (prefix == CURRENCY_PUBLIC_INTEG_ADDRESS_BASE58_PREFIX)
     {
-      if (blob.size() != sizeof(account_public_address_old) + CURRENCY_INTRINSIC_PAYMENT_ID_SIZE)
+      if (blob.size() != sizeof(compact_account_public_address) + CURRENCY_INTRINSIC_PAYMENT_ID_SIZE)
         return false;
-      payment_id = blob.substr(sizeof(account_public_address_old));
-      blob = blob.substr(0, sizeof(account_public_address_old));
-      parse_as_old_format = true;
+      payment_id = blob.substr(sizeof(compact_account_public_address));
+      blob = blob.substr(0, sizeof(compact_account_public_address));
+      parse_compact = true;
     }
-    else if (prefix == CURRENCY_PUBLIC_AUDITABLE_INTEG_ADDRESS_BASE58_PREFIX || prefix == CURRENCY_PUBLIC_INTEG_ADDRESS_V2_BASE58_PREFIX)
+    else if (prefix == CURRENCY_PUBLIC_AUDITABLE_INTEG_ADDRESS_BASE58_PREFIX || prefix == CURRENCY_PUBLIC_INTEG_ADDRESS_FULL_BASE58_PREFIX)
     {
       if (blob.size() != sizeof(account_public_address) + CURRENCY_INTRINSIC_PAYMENT_ID_SIZE)
         return false;
       payment_id = blob.substr(sizeof(account_public_address));
       blob = blob.substr(0, sizeof(account_public_address));
-      parse_as_old_format = false;
+      parse_compact = false;
     }
     else
     {
@@ -3298,15 +3298,15 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
       return false;
     }
 
-    if (parse_as_old_format)
+    if (parse_compact)
     {
-      account_public_address_old addr_old = AUTO_VAL_INIT(addr_old);
-      if (!::serialization::parse_binary(blob, addr_old))
+      compact_account_public_address compact_addr = AUTO_VAL_INIT(compact_addr);
+      if (!::serialization::parse_binary(blob, compact_addr))
       {
-        LOG_PRINT_L1("Account public address (old) cannot be parsed from \"" << str << "\"");
+        LOG_PRINT_L1("Compact account public address cannot be parsed from \"" << str << "\"");
         return false;
       }
-      addr = account_public_address::from_old(addr_old);
+      addr = account_public_address::from_compact(compact_addr);
     }
     else
     {
@@ -3613,38 +3613,7 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
   }
 
   //--------------------------------------------------------------------------------
-  boost::multiprecision::uint1024_t get_a_to_b_relative_cumulative_difficulty(const wide_difficulty_type& difficulty_pos_at_split_point,
-    const wide_difficulty_type& difficulty_pow_at_split_point,
-    const difficulties& a_diff,
-    const difficulties& b_diff )
-  {
-    static const wide_difficulty_type difficulty_pos_starter = DIFFICULTY_POS_STARTER;
-    static const wide_difficulty_type difficulty_pow_starter = DIFFICULTY_POW_STARTER;
-    const wide_difficulty_type& a_pos_cumulative_difficulty = a_diff.pos_diff > 0 ? a_diff.pos_diff : difficulty_pos_starter;
-    const wide_difficulty_type& b_pos_cumulative_difficulty = b_diff.pos_diff > 0 ? b_diff.pos_diff : difficulty_pos_starter;
-    const wide_difficulty_type& a_pow_cumulative_difficulty = a_diff.pow_diff > 0 ? a_diff.pow_diff : difficulty_pow_starter;
-    const wide_difficulty_type& b_pow_cumulative_difficulty = b_diff.pow_diff > 0 ? b_diff.pow_diff : difficulty_pow_starter;
 
-    boost::multiprecision::uint1024_t basic_sum = boost::multiprecision::uint1024_t(a_pow_cumulative_difficulty) + (boost::multiprecision::uint1024_t(a_pos_cumulative_difficulty)*difficulty_pow_at_split_point) / difficulty_pos_at_split_point;
-    boost::multiprecision::uint1024_t res =
-      (basic_sum * a_pow_cumulative_difficulty * a_pos_cumulative_difficulty) / (boost::multiprecision::uint1024_t(b_pow_cumulative_difficulty)*b_pos_cumulative_difficulty);
-
-//     if (res > boost::math::tools::max_value<wide_difficulty_type>())
-//     {
-//       ASSERT_MES_AND_THROW("[INTERNAL ERROR]: Failed to get_a_to_b_relative_cumulative_difficulty, res = " << res << ENDL
-//         << ", difficulty_pos_at_split_point: " << difficulty_pos_at_split_point << ENDL
-//         << ", difficulty_pow_at_split_point:" << difficulty_pow_at_split_point << ENDL
-//         << ", a_pos_cumulative_difficulty:" << a_pos_cumulative_difficulty << ENDL
-//         << ", b_pos_cumulative_difficulty:" << b_pos_cumulative_difficulty << ENDL
-//         << ", a_pow_cumulative_difficulty:" << a_pow_cumulative_difficulty << ENDL
-//         << ", b_pow_cumulative_difficulty:" << b_pow_cumulative_difficulty << ENDL       
-//       );
-//     }
-    TRY_ENTRY();
-//    wide_difficulty_type short_res = res.convert_to<wide_difficulty_type>();
-    return res;
-    CATCH_ENTRY_WITH_FORWARDING_EXCEPTION();
-  }
   //--------------------------------------------------------------------------------
   // Note:  we adjust formula and introduce multiplier, 
   //        that let us never dive into floating point calculations (which we can't use in consensus)

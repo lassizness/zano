@@ -1810,14 +1810,14 @@ namespace currency
     {
       res.status = API_RETURN_CODE_BAD_ARG;
       error_resp.code = WALLET_RPC_ERROR_CODE_WRONG_ADDRESS;
-      error_resp.message = std::string("invalid address provided: \'") + req.regular_address + "\', Zano address expected";
+      error_resp.message = std::string("invalid address provided: \'") + req.regular_address + "\', CryptoPlatform address expected";
       return false;
     }
     if (payment_id_from_provided_addr.size())
     {
       res.status = API_RETURN_CODE_BAD_ARG;
       error_resp.code = WALLET_RPC_ERROR_CODE_WRONG_ADDRESS;
-      error_resp.message = std::string("invalid address provided: \'") + req.regular_address + "\', Zano address expected be regular and NOT integrated address";
+      error_resp.message = std::string("invalid address provided: \'") + req.regular_address + "\', CryptoPlatform address expected be regular and NOT integrated address";
       return false;
     }
 

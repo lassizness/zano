@@ -1,5 +1,5 @@
 # Native regression tests use the exact same configuration and core libraries
-# as the isolated daemon. BUILD_TESTS (upstream historical fixtures) is not used.
+# as the isolated daemon. The former historical harness has been retired.
 set(native_test_targets
   modern_protocol_config_test
   genesis_manifest_test
@@ -10,6 +10,9 @@ set(native_test_targets
   proof_anchor_codec_test
   native_aead_test
   native_rpc_fields_test
+  native_rpc_origin_test
+  native_fork_choice_test
+  native_rpc_serializer_test
 )
 
 foreach(t IN LISTS native_test_targets)
@@ -25,13 +28,23 @@ endforeach()
 
 target_link_libraries(native_aead_test OpenSSL::Crypto)
 
-add_dependencies(native_transaction_terms_test version)
-target_link_libraries(native_transaction_terms_test
-  currency_core crypto common zlibstatic ethash
-  ${CMAKE_THREAD_LIBS_INIT} ${Boost_LIBRARIES} OpenSSL::SSL OpenSSL::Crypto)
-if(UNIX AND NOT APPLE)
-  target_link_libraries(native_transaction_terms_test rt)
-endif()
+foreach(t native_transaction_terms_test native_fork_choice_test native_rpc_serializer_test)
+  add_dependencies(${t} version)
+  target_link_libraries(${t}
+    currency_core crypto common zlibstatic ethash
+    ${CMAKE_THREAD_LIBS_INIT} ${Boost_LIBRARIES} OpenSSL::SSL OpenSSL::Crypto)
+  if(UNIX AND NOT APPLE)
+    target_link_libraries(${t} rt)
+  endif()
+endforeach()
+
+add_executable(native_hash_vectors_test "${PROJECT_SOURCE_DIR}/tests/hash/main.cpp")
+target_link_libraries(native_hash_vectors_test crypto ethash)
+list(APPEND native_test_targets native_hash_vectors_test)
+foreach(kind fast tree)
+  add_test(NAME native_hash_${kind}
+    COMMAND native_hash_vectors_test ${kind} "${PROJECT_SOURCE_DIR}/tests/hash/tests-${kind}.txt")
+endforeach()
 
 add_custom_target(native_tests DEPENDS ${native_test_targets})
 

@@ -682,19 +682,6 @@ public:
   };
 
 
-  struct gui_options
-  {
-    bool use_debug_mode = false;
-    bool disable_price_fetch = false;
-    int32_t rpc_port = 0;
-
-    BEGIN_KV_SERIALIZE_MAP()
-      KV_SERIALIZE(use_debug_mode)
-      KV_SERIALIZE(disable_price_fetch)
-      KV_SERIALIZE(rpc_port)
-    END_KV_SERIALIZE_MAP()
-
-  };
 
   struct print_log_params
   {
@@ -783,7 +770,6 @@ public:
     virtual bool init(const std::string& path){ return true; }
     virtual bool pos_block_found(const currency::block& block_found){ return true; }
     virtual bool money_transfer_cancel(const transfer_event_info& wsi){ return true; }
-    virtual bool set_options(const gui_options& opt){ return true; }
     virtual bool update_tor_status(const current_action_status & opt) { return true; }
   };
 

@@ -83,16 +83,6 @@ file(GLOB_RECURSE CONN_TOOL connectivity_tool/*)
 file(GLOB_RECURSE WALLET wallet/*)
 file(GLOB_RECURSE MINER miner/*)
 
-if(BUILD_GUI)
-  if(MSVC)
-    file(GLOB_RECURSE QTDAEMON CONFIGURE_DEPENDS gui/qt-daemon/*.cpp gui/qt-daemon/*.h gui/qt-daemon/app.rc)
-  elseif(APPLE)
-    file(GLOB_RECURSE QTDAEMON CONFIGURE_DEPENDS gui/qt-daemon/*.cpp gui/qt-daemon/*.h gui/qt-daemon/*.mm)
-  else()
-    file(GLOB_RECURSE QTDAEMON CONFIGURE_DEPENDS gui/qt-daemon/*.cpp gui/qt-daemon/*.h)
-  endif()
-  list(FILTER QTDAEMON EXCLUDE REGEX "node_modules")
-endif()
 
 
 source_group(pch FILES ${PCH})
@@ -108,9 +98,6 @@ source_group(simplewallet FILES ${SIMPLEWALLET})
 source_group(connectivity-tool FILES ${CONN_TOOL})
 source_group(wallet FILES ${WALLET})
 
-if(BUILD_GUI)
-  source_group(qtdaemon FILES ${QTDAEMON})
-endif()
 
 
 INIT_SHARED_PCH()
@@ -203,77 +190,10 @@ ENABLE_SHARED_PCH_EXECUTABLE(simplewallet)
 
 set_property(TARGET common crypto currency_core rpc stratum wallet PROPERTY FOLDER "libs")
 set_property(TARGET daemon simplewallet connectivity_tool PROPERTY FOLDER "prog")
-set_property(TARGET daemon PROPERTY OUTPUT_NAME "zanod")
+set_property(TARGET daemon PROPERTY OUTPUT_NAME "cryptoplatformd")
+set_property(TARGET simplewallet PROPERTY OUTPUT_NAME "cryptoplatform-wallet")
+set_property(TARGET connectivity_tool PROPERTY OUTPUT_NAME "cryptoplatform-tool")
 
-if(BUILD_GUI)
-
-  if(APPLE)
-    FIND_LIBRARY(COCOA_LIBRARY Cocoa)
-  endif()
-
-  set(CMAKE_AUTOMOC ON)
-  set(CMAKE_INCLUDE_CURRENT_DIR ON)
-  SET(MACOSX_BUNDLE_ICON_FILE app.icns)
-  add_executable(Zano WIN32 MACOSX_BUNDLE ${QTDAEMON} )
-  add_dependencies(Zano version html_content_hash)
-
-  #####  embed html into resources  ######
-  set(HTML_DIR ${CMAKE_CURRENT_SOURCE_DIR}/gui/qt-daemon/layout/html)
-
-  file(GLOB_RECURSE HTML_FILES CONFIGURE_DEPENDS RELATIVE "${HTML_DIR}" "${HTML_DIR}/*")
-  list(FILTER HTML_FILES EXCLUDE REGEX "\\.(map|scss|ts|tsx)$")
-
-  set(GUI_QRC "${CMAKE_BINARY_DIR}/resources_gui.qrc")
-  file(WRITE "${GUI_QRC}" "<RCC>\n  <qresource prefix=\"/html\">\n")
-
-  # add each file (important forward slashes in paths)
-  foreach(f IN LISTS HTML_FILES)
-    file(TO_CMAKE_PATH "${HTML_DIR}/${f}" ABS_FPATH)
-    file(APPEND "${GUI_QRC}" "    <file alias=\"${f}\">${ABS_FPATH}</file>\n")
-  endforeach()
-
-  # close QRC
-  file(APPEND "${GUI_QRC}" "  </qresource>\n</RCC>\n")
-
-  qt6_add_resources(ZANO_RESOURCES "${GUI_QRC}")
-  target_sources(Zano PRIVATE ${ZANO_RESOURCES})
-  list(LENGTH HTML_FILES HTML_COUNT)
-  message(STATUS "[HTML-embed] Embedded ${HTML_COUNT} files into target 'Zano' via ${GUI_QRC}")
-  ##### end qt resources ######
-
-  ENABLE_SHARED_PCH_EXECUTABLE(Zano)
-	  
-  find_package(Qt6 REQUIRED COMPONENTS PrintSupport)
-
-  target_link_libraries(Zano wallet rpc currency_core crypto common zlibstatic ethash Qt6::WebChannel Qt6::WebEngineWidgets Qt6::PrintSupport ${CMAKE_THREAD_LIBS_INIT} ${Boost_LIBRARIES} OpenSSL::SSL OpenSSL::Crypto)
-  if (UNIX AND NOT APPLE)
-	target_link_libraries(Zano rt)
-  endif()
-
-  if(APPLE)
-    target_link_libraries(Zano ${COCOA_LIBRARY})
-    set_property(TARGET Zano PROPERTY XCODE_ATTRIBUTE_ENABLE_HARDENED_RUNTIME YES)
-  endif()
-  if(MSVC)
-    target_link_libraries(Zano shlwapi.lib)
-    # Qt6 pushes the merged Zano.pdb past its default max size; raise the PDB page
-    # size for this target only (keeps full, shippable debug symbols). -- sowle
-    target_link_options(Zano PRIVATE /PDBPAGESIZE:16384)
-  endif()
-
-  set_property(TARGET Zano PROPERTY FOLDER "prog")
-  set_target_properties(Zano PROPERTIES MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/gui/qt-daemon/Info.plist.in)
-
-  #set(HTML_DIR ${CMAKE_CURRENT_SOURCE_DIR}/gui/qt-daemon/layout/html)
-  set_target_properties(Zano PROPERTIES VS_DEBUGGER_COMMAND_ARGUMENTS "--html-path=${HTML_DIR}")
-
-  set(CMAKE_AUTOMOC OFF)
-
-  # GUI convenience "bundle"
-  # set(GUI_DIR ${CMAKE_CURRENT_BINARY_DIR}/gui)
-  # set_target_properties(Zano PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${GUI_DIR})
-  # add_custom_command(TARGET Zano POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory ${HTML_DIR} ${GUI_DIR}/html)
-endif()
 
 if(APPLE)
   set(SIMPLE_BUNDLE 1)
@@ -287,8 +207,5 @@ if(SIMPLE_BUNDLE)
 
   install(FILES ${CMAKE_THREAD_LIBS_INIT} ${Boost_LIBRARIES} DESTINATION "${INSTALL_DIR}/lib")
 
-  if(APPLE)
-    set(FIXUP_COMMAND ${CMAKE_SOURCE_DIR}/utils/macosx_fixup.sh " " ${INSTALL_DIR})
-    install(CODE "execute_process(COMMAND ${FIXUP_COMMAND})")
-  endif()
+
 endif()

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-PROJECT(Zano)
+PROJECT(CryptoPlatform VERSION 1.0.0)
 
 
 message("OPENSSL_INCLUDE_DIR: ${OPENSSL_INCLUDE_DIR}")    
@@ -25,7 +25,7 @@ endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(ZANO_BOOST_MIN_VER 1.83)
+set(CP_BOOST_MIN_VER 1.83)
 
 
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS" OR CMAKE_SYSTEM_NAME STREQUAL "Android")
@@ -65,7 +65,7 @@ message("Generated with config types: ${CMAKE_CONFIGURATION_TYPES}, and built ty
 enable_testing()
 
 set(OPENSSL_USE_STATIC_LIBS TRUE) # link statically
-find_package(OpenSSL REQUIRED)
+find_package(OpenSSL 3.0 REQUIRED)
 
 
 if(APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
@@ -74,7 +74,6 @@ endif()
 
 set(USE_PCH FALSE CACHE BOOL "Use shared precompiled headers")
 set(TESTNET FALSE CACHE BOOL "Compile for testnet")
-set(BUILD_GUI FALSE CACHE BOOL "Build qt-daemon")
 option(FORK_DEVNET "Build isolated experimental CryptoPlatform development network" OFF)
 if(NOT FORK_DEVNET)
   message(FATAL_ERROR "The native protocol development branch supports FORK_DEVNET builds only")
@@ -82,7 +81,7 @@ endif()
 set(FORK_DEVNET_GENESIS_REPORT "" CACHE FILEPATH "Local devnet genesis report (empty: offline preparation only)")
 if(FORK_DEVNET)
   if(TESTNET OR BUILD_GUI OR BUILD_TESTS OR CAKEWALLET)
-    message(FATAL_ERROR "FORK_DEVNET is only supported for standalone CLI builds without upstream tests")
+    message(FATAL_ERROR "Retired build profiles are unsupported; use the native CLI and BUILD_NATIVE_TESTS")
   endif()
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   set(_fork_config_script "${CMAKE_SOURCE_DIR}/utils/fork/configure-devnet.py")
@@ -112,19 +111,10 @@ include_directories(src contrib/eos_portable_archive contrib contrib/epee/includ
 
 add_definitions(-DSTATICLIB)
 
-if(TESTNET)
-  message("!!!!!! NOTICE: Project is building for TESTNET !!!!!!")  
-  add_definitions(-DTESTNET)  
-endif()
 
-if(CAKEWALLET)
-  message("NOTICE: Building libraries for CAKEWALLET")  
-  add_definitions(-DCAKEWALLET)  
-  add_definitions(-DDISABLE_PFR_SERIALIZATION_SELFCHECK)  
-endif()
 
-set(OPENSSL_USE_STATIC_LIBS TRUE) # link statically
-find_package(OpenSSL REQUIRED)
+
+
 
 if(DISABLE_TOR)
   message("NOTICE: Building with disabled TOR support!")  
@@ -211,7 +201,7 @@ else()
     set(STATIC_ASSERT_FLAG "-Dstatic_assert=_Static_assert")
   endif()
   set(CMAKE_C_FLAGS "${WARNINGS} ${C_WARNINGS} ${CMAKE_C_FLAGS} -std=c11 -D_GNU_SOURCE ${MINGW_FLAG} ${STATIC_ASSERT_FLAG} ${ARCH_FLAG}")
-  set(CMAKE_CXX_FLAGS "${WARNINGS} ${CXX_WARNINGS} ${CMAKE_CXX_FLAGS} -fpermissive -ftemplate-depth-1024 -std=c++14 -D_GNU_SOURCE ${APPLE_FLAG} ${MINGW_FLAG} ${ARCH_FLAG}")
+  set(CMAKE_CXX_FLAGS "${WARNINGS} ${CXX_WARNINGS} ${CMAKE_CXX_FLAGS} -fpermissive -ftemplate-depth-1024 -D_GNU_SOURCE ${APPLE_FLAG} ${MINGW_FLAG} ${ARCH_FLAG}")
   if (NOT APPLE AND NOT MSVC)
     if (CLANG)
       set(LLVM_USE_LINKER "gold")
@@ -247,8 +237,8 @@ else()
 endif()
 
 
-# always use local Boost installation rather than the system-wide (unless ZANO_USE_SYSTEM_BOOST is defined for some reason, which is not recommended)
-if(NOT DEFINED ENV{ZANO_USE_SYSTEM_BOOST})
+# always use local Boost installation rather than the system-wide (unless CP_USE_SYSTEM_BOOST is defined for some reason, which is not recommended)
+if(NOT DEFINED ENV{CP_USE_SYSTEM_BOOST})
   set(Boost_NO_SYSTEM_PATHS ON)
 endif()
 
@@ -274,16 +264,12 @@ else()
       message("Ios: libboost.a not included as library")    
     endif()
   elseif(CMAKE_SYSTEM_NAME STREQUAL "Android")
-    if(CAKEWALLET)
-      find_package(Boost ${ZANO_BOOST_MIN_VER} REQUIRED COMPONENTS system filesystem locale thread timer date_time chrono regex serialization atomic program_options)
-    else()
       set(Boost_LIBRARY_DIRS "${Boost_LIBRARY_DIRS}/${CMAKE_ANDROID_ARCH_ABI}/")
       set(Boost_LIBRARIES "${Boost_LIBRARY_DIRS}libboost_system.a;${Boost_LIBRARY_DIRS}libboost_filesystem.a;${Boost_LIBRARY_DIRS}libboost_thread.a;${Boost_LIBRARY_DIRS}libboost_timer.a;${Boost_LIBRARY_DIRS}libboost_date_time.a;${Boost_LIBRARY_DIRS}libboost_chrono.a;${Boost_LIBRARY_DIRS}libboost_regex.a;${Boost_LIBRARY_DIRS}libboost_serialization.a;${Boost_LIBRARY_DIRS}libboost_atomic.a;${Boost_LIBRARY_DIRS}libboost_program_options.a")
-    endif()  
   elseif(APPLE)
-    find_package(Boost ${ZANO_BOOST_MIN_VER} REQUIRED COMPONENTS system filesystem locale thread timer date_time chrono regex serialization atomic program_options)
+    find_package(Boost ${CP_BOOST_MIN_VER} REQUIRED COMPONENTS system filesystem locale thread timer date_time chrono regex serialization atomic program_options)
   else()
-    find_package(Boost ${ZANO_BOOST_MIN_VER} REQUIRED COMPONENTS system filesystem locale thread timer date_time chrono regex serialization atomic program_options log)
+    find_package(Boost ${CP_BOOST_MIN_VER} REQUIRED COMPONENTS system filesystem locale thread timer date_time chrono regex serialization atomic program_options log)
   endif()
 endif()
 
@@ -313,7 +299,7 @@ include_directories(SYSTEM ${Boost_INCLUDE_DIRS} ${PROJECT_SOURCE_DIR}/contrib/e
 if(MINGW)
   set(Boost_LIBRARIES "${Boost_LIBRARIES};ws2_32;mswsock")
 elseif(NOT MSVC)
-  if(NOT APPLE AND NOT CAKEWALLET)
+  if(NOT APPLE)
     set(Boost_LIBRARIES "${Boost_LIBRARIES};")
     if(STATIC) 
       message("NOTICE: Including static ICU libraries")  
@@ -322,11 +308,6 @@ elseif(NOT MSVC)
   endif()
 endif()
 
-if(BUILD_GUI)
-  cmake_minimum_required(VERSION 3.5) # <-- this is important for Linux GUI build, don't touch it -- sowle
-  find_package(Qt6 REQUIRED COMPONENTS Widgets WebEngineWidgets WebChannel)
-  message(STATUS "Building GUI with Qt ${Qt6_VERSION}")
-endif()
 
 set(COMMIT_ID_IN_VERSION ON CACHE BOOL "Include commit ID in version")
 file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/version")
@@ -345,7 +326,7 @@ else()
   find_package(Git QUIET)
   if(Git_FOUND OR GIT_FOUND)
     message(STATUS "Found Git: ${GIT_EXECUTABLE}")
-    add_custom_target(version ALL "${CMAKE_COMMAND}" "-D" "VERSION=${VERSION}" "-D" "TESTNET=${TESTNET}"  "-D" "GIT=${GIT_EXECUTABLE}" "-D" "TO=${CMAKE_BINARY_DIR}/version/version.h" "-P" "src/version.cmake" WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    add_custom_target(version ALL "${CMAKE_COMMAND}" "-D" "VERSION=${VERSION}"  "-D" "GIT=${GIT_EXECUTABLE}" "-D" "TO=${CMAKE_BINARY_DIR}/version/version.h" "-P" "src/version.cmake" WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   else()
     message(STATUS "WARNING: Git was not found!")
     set(VERSION "${VERSION}-unknown")
@@ -354,17 +335,6 @@ else()
   endif()
 endif()
 
-if(BUILD_GUI)
-  set(HTML_CONTENT_HASH_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/qt-daemon/layout/html")
-  file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/version")
-  add_custom_target(html_content_hash ALL
-    "${CMAKE_COMMAND}"
-    "-D" "HTML_DIR=${HTML_CONTENT_HASH_DIR}"
-    "-D" "TO=${CMAKE_BINARY_DIR}/version/html_content_hash.h"
-    "-P" "src/gui/qt-daemon/html_content_hash.cmake"
-    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-  )
-endif()
 
 option(BUILD_NATIVE_TESTS "Build CryptoPlatform native regression tests" OFF)
 set(DISABLE_MDBX FALSE CACHE BOOL "Exclude mdbx from build(need for a first time)") 

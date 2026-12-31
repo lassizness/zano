@@ -86,7 +86,7 @@ namespace currency
 
 //since structure used in blockchain as a key accessor, then be sure that there is no padding inside
 #pragma pack(push, 1)
-  struct account_public_address_old
+  struct compact_account_public_address
   {
     crypto::public_key spend_public_key;
     crypto::public_key view_public_key;
@@ -134,7 +134,7 @@ namespace currency
       return (flags & ACCOUNT_PUBLIC_ADDRESS_FLAG_AUDITABLE) != 0;
     }
 
-    static account_public_address from_old(const account_public_address_old& rhs)
+    static account_public_address from_compact(const compact_account_public_address& rhs)
     {
       account_public_address result = AUTO_VAL_INIT(result);
       result.spend_public_key = rhs.spend_public_key;
@@ -142,9 +142,9 @@ namespace currency
       return result;
     }
 
-    account_public_address_old to_old() const
+    compact_account_public_address to_compact() const
     {
-      account_public_address_old result = AUTO_VAL_INIT(result);
+      compact_account_public_address result = AUTO_VAL_INIT(result);
       result.spend_public_key = spend_public_key;
       result.view_public_key = view_public_key;
       return result;
@@ -584,7 +584,7 @@ namespace currency
       KV_SERIALIZE(current_supply)    DOC_DSCR("Currently emitted supply for the given asset (ignored for REGISTER operation).") DOC_EXMP(500000000000000000)    DOC_END
       KV_SERIALIZE(decimal_point)     DOC_DSCR("Decimal point.")                      DOC_EXMP(12)                        DOC_END
       KV_SERIALIZE(ticker)            DOC_DSCR("Ticker associated with the asset.")   DOC_EXMP("ZABC")                    DOC_END
-      KV_SERIALIZE(full_name)         DOC_DSCR("Full name of the asset.")             DOC_EXMP("Zano wrapped ABC")        DOC_END
+      KV_SERIALIZE(full_name)         DOC_DSCR("Full name of the asset.")             DOC_EXMP("Example asset ABC")        DOC_END
       KV_SERIALIZE(meta_info)         DOC_DSCR("Any other information associated with the asset, by default in a json format.")           DOC_EXMP("{ \"some_arbitrary_field_name\": \"some arbitrary value\"}")      DOC_END
       KV_SERIALIZE_POD_AS_HEX_STRING(owner) DOC_DSCR("Owner's key, used only for EMIT and UPDATE validation, can be changed by transferring asset ownership.")   DOC_EXMP("f74bb56a5b4fa562e679ccaadd697463498a66de4f1760b2cd40f11c3a00a7a8")        DOC_END
       KV_SERIALIZE(hidden_supply)     DOC_DSCR("This field is reserved for future use and will be documented later.") DOC_END
@@ -1012,7 +1012,7 @@ namespace currency
 } // namespace currency
 
 POD_MAKE_HASHABLE(currency, account_public_address);
-POD_MAKE_HASHABLE(currency, account_public_address_old);
+POD_MAKE_HASHABLE(currency, compact_account_public_address);
 
 
 #define SET_VARIANT_TAGS(type_name, id, json_tag)  \

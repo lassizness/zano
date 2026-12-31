@@ -5768,7 +5768,7 @@ bool wallet2::extract_offers_from_transfer_entry(size_t i, std::unordered_map<cr
   load_wallet_transfer_info_flags(m_transfer_history[i]);
   switch (m_transfer_history[i].tx_type)
   {
-  case GUI_TX_TYPE_PUSH_OFFER:
+  case WALLET_TX_TYPE_PUSH_OFFER:
   {
     bc_services::offer_details od;
     if (!get_type_in_variant_container(m_transfer_history[i].marketplace_entries, od))
@@ -5789,7 +5789,7 @@ bool wallet2::extract_offers_from_transfer_entry(size_t i, std::unordered_map<cr
     ode.stopped = false;
     break;
   }
-  case GUI_TX_TYPE_UPDATE_OFFER:
+  case WALLET_TX_TYPE_UPDATE_OFFER:
   {
     bc_services::update_offer uo;
     if (!get_type_in_variant_container(m_transfer_history[i].marketplace_entries, uo))
@@ -5821,7 +5821,7 @@ bool wallet2::extract_offers_from_transfer_entry(size_t i, std::unordered_map<cr
     offers_local.erase(it);
     break;
   }
-  case GUI_TX_TYPE_CANCEL_OFFER:
+  case WALLET_TX_TYPE_CANCEL_OFFER:
   {
     bc_services::cancel_offer co;
     if (!get_type_in_variant_container(m_transfer_history[i].marketplace_entries, co))

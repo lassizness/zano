@@ -35,10 +35,10 @@ done
 [[ -d "$BOOST_ROOT" && -d "$OPENSSL_ROOT_DIR" ]] || { echo "Dependency installation not found" >&2; exit 1; }
 
 cd "$root"
-vendor_submodules=(contrib/miniupnp contrib/jwt-cpp contrib/bitcoin-secp256k1)
+vendor_submodules=(contrib/miniupnp contrib/jwt-cpp)
 submodules="$(git submodule status --recursive -- "${vendor_submodules[@]}")"
 if grep -Eq '^[-+U]' <<< "$submodules"; then
-  echo "Submodules missing or at unexpected revisions. Run git submodule update --init --recursive -- contrib/miniupnp contrib/jwt-cpp contrib/bitcoin-secp256k1 first." >&2
+  echo "Submodules missing or at unexpected revisions. Run git submodule update --init --recursive -- contrib/miniupnp contrib/jwt-cpp first." >&2
   exit 1
 fi
 
@@ -52,9 +52,9 @@ c++ --version >> "$build_dir/toolchain.txt"
 printf 'BOOST_ROOT=%s\nOPENSSL_ROOT_DIR=%s\n' "$BOOST_ROOT" "$OPENSSL_ROOT_DIR" >> "$build_dir/toolchain.txt"
 
 cmake -S "$root" -B "$build_dir" \
-  -DCMAKE_BUILD_TYPE=Release -DBUILD_GUI=FALSE -DBUILD_TESTS=FALSE -DBUILD_NATIVE_TESTS="$tests" \
+  -DCMAKE_BUILD_TYPE=Release -DBUILD_NATIVE_TESTS="$tests" \
   -DFORK_DEVNET="$devnet" -DFORK_DEVNET_GENESIS_REPORT="$report" \
-  -DTESTNET=FALSE -DSTATIC=TRUE \
+  -DTESTNET=FALSE -DSTATIC=TRUE -DUSE_BITCOIN_SECP256K1_FOR_ECDSA=FALSE \
   -DBOOST_ROOT="$BOOST_ROOT" -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" \
   2>&1 | tee "$build_dir/configure.log"
 

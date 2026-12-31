@@ -12,9 +12,9 @@
 #include "wallet_public_structs_defs.h"
 #include "wallet2.h"
 #include "common/command_line.h"
-#include "common/extension_http_origin_verifier.h"
+#include "common/native_rpc_origin.h"
 
-#define ZANO_ACCESS_TOKEN "Zano-Access-Token"
+#define CP_ACCESS_TOKEN "CryptoPlatform-Access-Token"
 
 namespace tools
 {
@@ -88,7 +88,6 @@ namespace tools
     const static command_line::arg_descriptor<bool>        arg_deaf_mode;
     const static command_line::arg_descriptor<std::string> arg_jwt_secret;
     const static command_line::arg_descriptor<bool>        arg_unsecure_no_auth;
-    const static command_line::arg_descriptor<bool>        arg_unsecure_disable_extension_id_check;
 
 
 
@@ -109,7 +108,6 @@ namespace tools
 
     void set_jwt_secret(const std::string& jwt);
     const std::string& get_jwt_secret();
-    tools::extension_http_origin_verifier&  get_origin_verifier() { return m_origin_verifier; }
 
     BEGIN_URI_MAP2_VIRTUAL()
       BEGIN_JSON_RPC_MAP("/json_rpc")
@@ -259,7 +257,6 @@ namespace tools
     uint64_t m_last_wallet_store_height;
     std::string m_jwt_secret;
     epee::misc_utils::expirating_set<std::string, uint64_t> m_jwt_used_salts;
-    tools::extension_http_origin_verifier m_origin_verifier;
   };
 
 } // namespace tools

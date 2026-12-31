@@ -33,13 +33,13 @@
 
 
 // ------ get_tx_type_definition -------------
-#define       GUI_TX_TYPE_NORMAL                  0
-#define       GUI_TX_TYPE_PUSH_OFFER              1
-#define       GUI_TX_TYPE_UPDATE_OFFER            2
-#define       GUI_TX_TYPE_CANCEL_OFFER            3
-#define       GUI_TX_TYPE_NEW_ALIAS               4
-#define       GUI_TX_TYPE_UPDATE_ALIAS            5
-#define       GUI_TX_TYPE_COIN_BASE               6
+#define       WALLET_TX_TYPE_NORMAL                  0
+#define       WALLET_TX_TYPE_PUSH_OFFER              1
+#define       WALLET_TX_TYPE_UPDATE_OFFER            2
+#define       WALLET_TX_TYPE_CANCEL_OFFER            3
+#define       WALLET_TX_TYPE_NEW_ALIAS               4
+#define       WALLET_TX_TYPE_UPDATE_ALIAS            5
+#define       WALLET_TX_TYPE_COIN_BASE               6
 
 
 
@@ -801,11 +801,7 @@ namespace currency
     wide_difficulty_type pow_diff;
   };
 
-  boost::multiprecision::uint1024_t get_a_to_b_relative_cumulative_difficulty(const wide_difficulty_type& difficulty_pos_at_split_point,
-    const wide_difficulty_type& difficulty_pow_at_split_point,
-    const difficulties& a_diff, 
-    const difficulties& b_diff
-  );
+
 
   boost::multiprecision::uint1024_t get_a_to_b_relative_cumulative_difficulty_native(const wide_difficulty_type& difficulty_pos_at_split_point,
     const wide_difficulty_type& difficulty_pow_at_split_point,

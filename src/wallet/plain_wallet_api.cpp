@@ -140,25 +140,15 @@ namespace plain_wallet
   
   std::string get_wallets_folder()
   {
-#ifdef CAKEWALLET    
-    std::string path = "";    
-#elif WIN32
     std::string path = get_bundle_working_dir() + "/" + WALLETS_FOLDER_NAME + "/";
-#else
-    std::string path = get_bundle_working_dir() + "/" + WALLETS_FOLDER_NAME + "/";
-#endif // WIN32
+
     return path;
   }
 
   std::string get_app_config_folder()
   {
-#ifdef CAKEWALLET    
-    std::string path = "";
-#elif WIN32
     std::string path = get_bundle_working_dir() + "/" + APP_CONFIG_FOLDER + "/";
-#else
-    std::string path = get_bundle_working_dir() + "/" + APP_CONFIG_FOLDER + "/";
-#endif // WIN32
+
     return path;
   }
 #ifdef ANDROID_BUILD
@@ -289,7 +279,6 @@ namespace plain_wallet
     LOG_PRINT_L0("[INIT PLAIN_WALLET_INSTANCE] Ver:" << PROJECT_VERSION_LONG << "(" << BUILD_TYPE << ")" << ENDL << "Working dir: " << working_dir << ENDL << "URL: " << ip << ",  port: " << port);
 
 
-#ifndef CAKEWALLET
     std::string wallets_folder = get_wallets_folder();
     boost::system::error_code ec;
     boost::filesystem::create_directories(wallets_folder, ec);
@@ -310,15 +299,11 @@ namespace plain_wallet
       err_result.error.message = LOCATION_STR + " \nmessage:" + ec.message();
       return sanitized_store_to_json(err_result);
     }
-#endif
     std::atomic_store(&ginstance_ptr, ptr);
-#ifndef CAKEWALLET
     epee::json_rpc::response<view::api_responce_return_code, epee::json_rpc::dummy_error> ok_response = AUTO_VAL_INIT(ok_response);
     ok_response.result.return_code = API_RETURN_CODE_OK;
     return sanitized_store_to_json(ok_response);
-#else
-    return API_RETURN_CODE_OK;
-#endif
+
   }
 
   std::string init(const std::string& address, const std::string& working_dir, int log_level)

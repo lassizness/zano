@@ -164,7 +164,6 @@ public:
   void subscribe_to_core_events(currency::i_core_event_handler* pevents_handler);
   //void unsubscribe_to_core_events();
 #endif
-  void get_gui_options(view::gui_options& opt);
   std::string get_wallet_log_prefix(size_t wallet_id) const;
   bool is_qt_logs_enabled() const { return m_qt_logs_enbaled; }
   std::string get_qt_dev_tools_option() const { return m_qt_dev_tools; }
@@ -252,7 +251,6 @@ private:
 
   std::string m_daemon_address;
   std::string m_data_dir;
-  view::gui_options m_ui_opt;
   
 #ifndef MOBILE_WALLET_BUILD
   //daemon stuff
