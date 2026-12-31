@@ -14,6 +14,7 @@
 #include <boost/filesystem/fstream.hpp>
 #include <iostream>
 #include <boost/utility/value_init.hpp>
+#include "crypto/native_aead.h"
 #include "include_base_utils.h"
 #include "net/levin_client.h"
 #include "net/levin_socks5.h"
@@ -551,7 +552,6 @@ void wallet2::process_new_transaction(const currency::transaction& tx_from_block
     ptc.i++;
   }
 
-  ptc.max_out_unlock_time = 0;
 
   std::vector<wallet_out_info> outs;
   //uint64_t sum_of_native_outs = 0;   // TODO:  @#@# correctly calculate tx_money_got_in_outs for post-HF4
@@ -886,7 +886,6 @@ void wallet2::prepare_wti(wallet_public::wallet_transfer_info& wti, const proces
 
   wti.height = tx_process_context.height;
   wti.employed_entries = tx_process_context.employed_entries;
-  wti.unlock_time = 0;
   wti.timestamp = tx_process_context.timestamp;
   wti.tx_blob_size = static_cast<uint32_t>(currency::get_tx_real_blobsize(wti.tx));
   wti.tx_hash = tx_process_context.tx_hash();
@@ -945,7 +944,6 @@ bool wallet2::process_payment_id_for_wti_and_populate_subtransfers(wallet_public
     {
       pd.m_tx_hash = wti.tx_hash;
       pd.m_block_height = wti.height;
-      pd.m_unlock_time = ptc.max_out_unlock_time;
       payment_id_t pid = convert_payment_id(intrinsic_payment_id);
       m_payments.emplace(pid, pd);
       WLT_LOG_L2("Payment added, id (hex): " << epee::string_tools::buff_to_hex_nodelimer(pid) << ", tx: " << pd.m_tx_hash << ", native coins: " << print_money_brief(pd.m_amount) << ", subtransfers: " << pd.subtransfers.size());
@@ -1378,7 +1376,7 @@ void wallet2::transfer(uint64_t amount, const currency::account_public_address& 
   dst.back().addr.push_back(acc);
   dst.back().amount = amount;
   dst.back().asset_id = asset_id;
-  this->transfer(dst, 0, 0, TX_DEFAULT_FEE, extra, attachments, get_current_split_strategy(), tools::tx_dust_policy(DEFAULT_DUST_THRESHOLD), result_tx);
+  this->transfer(dst, 0, TX_DEFAULT_FEE, extra, attachments, get_current_split_strategy(), tools::tx_dust_policy(DEFAULT_DUST_THRESHOLD), result_tx);
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::transfer(uint64_t amount, size_t fake_outs_count, const currency::account_public_address& acc, uint64_t fee /* = TX_DEFAULT_FEE*/,
@@ -1393,7 +1391,7 @@ void wallet2::transfer(uint64_t amount, size_t fake_outs_count, const currency::
   dst.back().addr.push_back(acc);
   dst.back().amount = amount;
   dst.back().asset_id = asset_id;
-  this->transfer(dst, fake_outs_count, 0, fee, extra, attachments, get_current_split_strategy(), tools::tx_dust_policy(DEFAULT_DUST_THRESHOLD), result_tx);
+  this->transfer(dst, fake_outs_count, fee, extra, attachments, get_current_split_strategy(), tools::tx_dust_policy(DEFAULT_DUST_THRESHOLD), result_tx);
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::transfer(uint64_t amount, const currency::account_public_address& acc, const crypto::public_key& asset_id /* = currency::native_coin_asset_id */)
@@ -3061,7 +3059,11 @@ void wallet2::sign_transfer(const std::string& tx_sources_blob, std::string& sig
   THROW_IF_FALSE_WALLET_EX(!m_watch_only, error::wallet_common_error, "watch-only wallet is unable to sign transfers, you need to use normal wallet for that");
 
   // decrypt the blob
-  std::string decrypted_src_blob = crypto::chacha_crypt_legacy(tx_sources_blob, m_account.get_keys().view_secret_key);
+  std::string decrypted_src_blob;
+  THROW_IF_FALSE_WALLET_EX(crypto::native_aead::open(tx_sources_blob,
+    crypto::native_aead::bytes(m_account.get_keys().view_secret_key), crypto::native_aead::purpose::unsigned_tx,
+    decrypted_src_blob, crypto::native_aead::bytes(m_account.get_keys().account_address.spend_public_key)),
+    error::wallet_common_error, "Invalid native unsigned transaction envelope");
 
   // deserialize args
   currency::finalized_tx ft{};
@@ -3106,7 +3108,10 @@ void wallet2::sign_transfer(const std::string& tx_sources_blob, std::string& sig
 
   // serialize and encrypt the result
   signed_tx_blob = t_serializable_object_to_blob(ft);
-  crypto::chacha_crypt_legacy(signed_tx_blob, m_account.get_keys().view_secret_key);
+  THROW_IF_FALSE_WALLET_EX(crypto::native_aead::seal(signed_tx_blob,
+    crypto::native_aead::bytes(m_account.get_keys().view_secret_key), crypto::native_aead::purpose::signed_tx,
+    signed_tx_blob, crypto::native_aead::bytes(m_account.get_keys().account_address.spend_public_key)),
+    error::wallet_common_error, "Failed to encrypt signed transaction envelope");
 
   tx = ft.tx;
 }
@@ -3234,7 +3239,11 @@ void wallet2::submit_transfer(const std::string& signed_tx_blob, currency::trans
   THROW_IF_FALSE_WALLET_EX(m_watch_only, error::wallet_common_error, "submit_transfer should be called in watch-only wallet only");
 
   // decrypt sources
-  std::string decrypted_src_blob = crypto::chacha_crypt_legacy(signed_tx_blob, m_account.get_keys().view_secret_key);
+  std::string decrypted_src_blob;
+  THROW_IF_FALSE_WALLET_EX(crypto::native_aead::open(signed_tx_blob,
+    crypto::native_aead::bytes(m_account.get_keys().view_secret_key), crypto::native_aead::purpose::signed_tx,
+    decrypted_src_blob, crypto::native_aead::bytes(m_account.get_keys().account_address.spend_public_key)),
+    error::wallet_common_error, "Invalid native signed transaction envelope");
 
   // deserialize tx data
   currency::finalized_tx ft = AUTO_VAL_INIT(ft);
@@ -3450,7 +3459,6 @@ void wallet2::wti_to_csv_entry(std::ostream& ss, const wallet_public::wallet_tra
       ss << "]" << ",";
       ss << wti.tx_hash << ",";
       ss << wti.height << ",";
-      ss << wti.unlock_time << ",";
       ss << wti.tx_blob_size << ",";
       ss << "[";
       std::copy(wti.remote_aliases.begin(), wti.remote_aliases.end(), std::ostream_iterator<std::string>(ss, " "));
@@ -3527,7 +3535,7 @@ void wallet2::export_transaction_history(std::ostream& ss, const std::string& fo
   else
   {
     //csv by default
-    ss << "N, Date, Amount, AssetID, Comment, Address, ID, Height, Unlock timestamp, Tx size, Alias, PaymentID, In/Out, Flags, Type, Fee" << ENDL;
+    ss << "N, Date, Amount, AssetID, Comment, Address, ID, Height, Tx size, Alias, PaymentID, In/Out, Flags, Type, Fee" << ENDL;
   }
 
 
@@ -3558,12 +3566,12 @@ bool wallet2::get_transfer_address(const std::string& adr_str, currency::address
   return m_core_proxy->get_transfer_address(adr_str, addr, payment_id);
 }
 //----------------------------------------------------------------------------------------------------
-bool wallet2::is_transfer_okay_for_pos(const transfer_details& tr, uint64_t& stake_unlock_time) const
+bool wallet2::is_transfer_okay_for_pos(const transfer_details& tr) const
 {
 
   if (!tr.is_zc() || !tr.is_native_coin() || !tr.is_spendable())
     return false;
-  if (!is_transfer_unlocked(tr, true, stake_unlock_time))
+  if (!is_transfer_unlocked(tr))
     return false;
   const uint64_t chain_size = get_blockchain_current_size();
   const uint64_t source_height = tr.m_ptx_wallet_info->m_block_height;
@@ -3596,8 +3604,7 @@ size_t wallet2::get_pos_entries_count()
   {
     auto& td = tr.second;
 
-    uint64_t stake_unlock_time = 0;
-    if (!is_transfer_okay_for_pos(td, stake_unlock_time))
+    if (!is_transfer_okay_for_pos(td))
       continue;
 
     ++counter;
@@ -3613,8 +3620,7 @@ bool wallet2::get_pos_entries(std::vector<currency::pos_entry>& entries)
     uint64_t i = td.first;
     auto& tr = td.second;
 
-    uint64_t stake_unlock_time = 0;
-    if (!is_transfer_okay_for_pos(tr, stake_unlock_time))
+    if (!is_transfer_okay_for_pos(tr))
       continue;
 
     pos_entry pe = AUTO_VAL_INIT(pe);
@@ -3622,7 +3628,6 @@ bool wallet2::get_pos_entries(std::vector<currency::pos_entry>& entries)
     pe.g_index = tr.m_global_output_index;
     pe.keyimage = tr.m_key_image;
     pe.wallet_index = i;
-    pe.stake_unlock_time = stake_unlock_time;
     pe.block_timestamp = tr.m_ptx_wallet_info->m_block_timestamp;
     entries.push_back(pe);
   }
@@ -3755,7 +3760,6 @@ void wallet2::plan_decoy_batches_for_sources(const std::vector<uint64_t>& select
       batch_idx = req4.batches.size();
       req4.batches.emplace_back();
       auto& batch = req4.batches.back();
-      batch.input_amount = 0;
       append_heights_with_distribution(batch.heights, target_outputs + 1,
         td.m_ptx_wallet_info->m_block_height, 0, decoy_selection_generator::dist_kind::regular);
     }
@@ -3886,7 +3890,6 @@ bool wallet2::prepare_pos_zc_input_and_ring(const transfer_details& td, const cu
     decoys_req.batches.resize(1);
     {
       auto& batch = decoys_req.batches.at(0);
-      batch.input_amount = 0;
       batch.heights.resize(required_decoys_count + 1);  // request outs by heights distribution
       build_distribution_for_input(batch.heights, td.m_ptx_wallet_info->m_block_height, 0, decoy_selection_generator::dist_kind::coinbase);
     }
@@ -4217,7 +4220,6 @@ bool wallet2::build_minted_block(const mining_context& cxt, const currency::acco
   tmpl_req.pe.block_timestamp = td.m_ptx_wallet_info->m_block_timestamp;
   tmpl_req.pe.g_index = td.m_global_output_index;
   tmpl_req.pe.keyimage = td.m_key_image;
-  tmpl_req.pe.stake_unlock_time = cxt.stake_unlock_time;
   tmpl_req.pe.tx_id = td.tx_hash();
   tmpl_req.pe.tx_out_index = td.m_internal_output_index;
   tmpl_req.pe.wallet_index = cxt.index;
@@ -4374,22 +4376,16 @@ currency::core_runtime_config& wallet2::get_core_runtime_config()
 //----------------------------------------------------------------------------------------------------
 bool wallet2::is_transfer_unlocked(const transfer_details& td) const
 {
-  uint64_t stub = 0;
-  return is_transfer_unlocked(td, false, stub);
-}
-//----------------------------------------------------------------------------------------------------
-bool wallet2::is_transfer_unlocked(const transfer_details& td, bool for_pos_mining, uint64_t& stake_lock_time) const
-{
   if (td.m_flags & WALLET_TRANSFER_DETAIL_FLAG_BLOCKED)
     return false;
 
-  if (td.m_ptx_wallet_info->m_block_height + WALLET_DEFAULT_TX_SPENDABLE_AGE > get_blockchain_current_size())
+  const uint64_t height = td.m_ptx_wallet_info->m_block_height;
+  const uint64_t chain_size = get_blockchain_current_size();
+  if (height >= chain_size || chain_size - height < WALLET_DEFAULT_TX_SPENDABLE_AGE)
     return false;
 
 
 
-  if (for_pos_mining)
-    stake_lock_time = 0;
   return true;
 }
 //----------------------------------------------------------------------------------------------------
@@ -4405,7 +4401,7 @@ void wallet2::push_offer(const bc_services::offer_details_ex& od, currency::tran
   bc_services::put_offer_into_attachment(static_cast<bc_services::offer_details>(od), attachments);
 
   destinations.push_back(tx_dest);
-  transfer(destinations, 0, 0, od.fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), res_tx);
+  transfer(destinations, 0, od.fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), res_tx);
 }
 //----------------------------------------------------------------------------------------------------
 const transaction& wallet2::get_transaction_by_id(const crypto::hash& tx_hash)
@@ -4435,7 +4431,7 @@ void wallet2::cancel_offer_by_id(const crypto::hash& tx_id, uint64_t of_ind, uin
   crypto::generate_signature(crypto::cn_fast_hash(sig_blob.data(), sig_blob.size()), ephemeral.pub, ephemeral.sec, co.sig);
   bc_services::put_offer_into_attachment(co, attachments);
 
-  transfer(std::vector<currency::tx_destination_entry>(), 0, 0, fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), res_tx);
+  transfer(std::vector<currency::tx_destination_entry>(), 0, fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), res_tx);
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::update_offer_by_id(const crypto::hash& tx_id, uint64_t of_ind, const bc_services::offer_details_ex& od, currency::transaction& res_tx)
@@ -4461,7 +4457,7 @@ void wallet2::update_offer_by_id(const crypto::hash& tx_id, uint64_t of_ind, con
   bc_services::put_offer_into_attachment(uo, attachments);
 
   destinations.push_back(tx_dest);
-  transfer(destinations, 0, 0, od.fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), res_tx);
+  transfer(destinations, 0, od.fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), res_tx);
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::push_alias_info_to_extra_according_to_hf_status(const currency::extra_alias_entry& ai, std::vector<currency::extra_v>& extra)
@@ -4537,7 +4533,7 @@ void wallet2::request_alias_registration(currency::extra_alias_entry& ai, curren
   tx_dest_alias_reward.flags |= tx_destination_entry_flags::tdef_explicit_native_asset_id | tx_destination_entry_flags::tdef_zero_amount_blinding_mask;
   destinations.push_back(tx_dest_alias_reward);
 
-  transfer(destinations, 0, 0, fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), res_tx, CURRENCY_TO_KEY_OUT_RELAXED, false);
+  transfer(destinations, 0, fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), res_tx, CURRENCY_TO_KEY_OUT_RELAXED, false);
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::set_native_asset_operation_version(currency::asset_descriptor_operation& asset_reg_info)
@@ -4806,7 +4802,7 @@ void wallet2::request_alias_update(currency::extra_alias_entry& ai, currency::tr
 
   push_alias_info_to_extra_according_to_hf_status(ai, extra);
 
-  transfer(destinations, 0, 0, fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), res_tx, CURRENCY_TO_KEY_OUT_RELAXED, false);
+  transfer(destinations, 0, fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), res_tx, CURRENCY_TO_KEY_OUT_RELAXED, false);
 }
 //----------------------------------------------------------------------------------------------------
 bool wallet2::check_available_sources(std::list<uint64_t>& amounts)
@@ -4985,7 +4981,10 @@ bool wallet2::build_ionic_swap_template(const wallet_public::ionic_swap_proposal
   ispc.gen_context = finalize_result.ftp.gen_context;
   //ispc.one_time_skey = finalize_result.one_time_key;
   std::string proposal_context_blob = t_serializable_object_to_blob(ispc);
-  proposal.encrypted_context = crypto::chacha_crypt_legacy(static_cast<const std::string&>(proposal_context_blob), finalize_result.derivation);
+  const auto template_hash = get_transaction_hash(proposal.tx_template);
+  THROW_IF_FALSE_WALLET_INT_ERR_EX(crypto::native_aead::seal(proposal_context_blob,
+    crypto::native_aead::bytes(finalize_result.derivation), crypto::native_aead::purpose::ionic_context,
+    proposal.encrypted_context, crypto::native_aead::bytes(template_hash)), "Failed to encrypt Ionic Swap context");
   return true;
 }
 //----------------------------------------------------------------------------------------------------
@@ -5017,7 +5016,11 @@ bool wallet2::get_ionic_swap_proposal_info(const wallet_public::ionic_swap_propo
   }
 
   //decrypt context
-  std::string decrypted_raw_context = crypto::chacha_crypt_legacy(proposal.encrypted_context, derivation);
+  std::string decrypted_raw_context;
+  const auto template_hash = get_transaction_hash(tx);
+  THROW_IF_FALSE_WALLET_INT_ERR_EX(crypto::native_aead::open(proposal.encrypted_context,
+    crypto::native_aead::bytes(derivation), crypto::native_aead::purpose::ionic_context,
+    decrypted_raw_context, crypto::native_aead::bytes(template_hash)), "Invalid native Ionic Swap context envelope");
   r = t_unserializable_object_from_blob(ionic_context, decrypted_raw_context);
   THROW_IF_FALSE_WALLET_INT_ERR_EX(r, "Failed to unserialize decrypted ionic_context");
 
@@ -6110,19 +6113,19 @@ std::vector<std::string> wallet2::get_aliases_for_address(const std::string& add
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::transfer(const std::vector<currency::tx_destination_entry>& dsts, size_t fake_outputs_count,
-  uint64_t unlock_time, uint64_t fee, const std::vector<currency::extra_v>& extra,
+  uint64_t fee, const std::vector<currency::extra_v>& extra,
   const std::vector<currency::attachment_v>& attachments,
   currency::transaction& tx)
 {
-  transfer(dsts, fake_outputs_count, unlock_time, fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), tx);
+  transfer(dsts, fake_outputs_count, fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), tx);
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::transfer(const std::vector<currency::tx_destination_entry>& dsts, size_t fake_outputs_count,
-  uint64_t unlock_time, uint64_t fee, const std::vector<currency::extra_v>& extra,
+  uint64_t fee, const std::vector<currency::extra_v>& extra,
   const std::vector<currency::attachment_v>& attachments)
 {
   currency::transaction tx;
-  transfer(dsts, fake_outputs_count, unlock_time, fee, extra, attachments, tx);
+  transfer(dsts, fake_outputs_count, fee, extra, attachments, tx);
 }
 //----------------------------------------------------------------------------------------------------
 bool wallet2::is_connected_to_net()
@@ -6508,7 +6511,6 @@ bool wallet2::prepare_transaction(construct_tx_param& ctp, currency::finalize_tx
     ftp.sources.back().separately_signed_tx_complete = true;
 
 
-  ftp.unlock_time = ctp.unlock_time;
   ftp.extra = ctp.extra; // TODO consider move semantic
   ftp.attachments = ctp.attachments; // TODO consider move semantic
   ftp.crypt_address = ctp.crypt_address;
@@ -6553,7 +6555,7 @@ void wallet2::finalize_transaction(currency::finalize_tx_param& ftp, currency::f
   bool r = currency::construct_tx(m_account.get_keys(),
     ftp, result);
   //TIME_MEASURE_FINISH_MS(construct_tx_time);
-  THROW_IF_FALSE_WALLET_EX(r, error::tx_not_constructed, ftp.sources, ftp.prepared_destinations, ftp.unlock_time, get_assets_decimal_points_map());
+  THROW_IF_FALSE_WALLET_EX(r, error::tx_not_constructed, ftp.sources, ftp.prepared_destinations, get_assets_decimal_points_map());
   uint64_t effective_fee = 0;
   THROW_IF_FALSE_WALLET_CMN_ERR_EX(!get_tx_fee(result.tx, effective_fee) || effective_fee <= WALLET_TX_MAX_ALLOWED_FEE, "tx fee is WAY too big: " << print_money_brief(effective_fee) << ", maximum allowed is " << print_money_brief(WALLET_TX_MAX_ALLOWED_FEE) << ".");
 
@@ -6578,15 +6580,14 @@ void wallet2::finalize_transaction(currency::finalize_tx_param& ftp, currency::f
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::transfer(const std::vector<currency::tx_destination_entry>& dsts, size_t fake_outputs_count,
-  uint64_t unlock_time, uint64_t fee, const std::vector<currency::extra_v>& extra, const std::vector<currency::attachment_v>& attachments, detail::split_strategy_id_t destination_split_strategy_id, const tx_dust_policy& dust_policy)
+  uint64_t fee, const std::vector<currency::extra_v>& extra, const std::vector<currency::attachment_v>& attachments, detail::split_strategy_id_t destination_split_strategy_id, const tx_dust_policy& dust_policy)
 {
   currency::transaction tx;
-  transfer(dsts, fake_outputs_count, unlock_time, fee, extra, attachments, destination_split_strategy_id, dust_policy, tx);
+  transfer(dsts, fake_outputs_count, fee, extra, attachments, destination_split_strategy_id, dust_policy, tx);
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::transfer(const std::vector<currency::tx_destination_entry>& dsts,
   size_t fake_outputs_count,
-  uint64_t unlock_time,
   uint64_t fee,
   const std::vector<currency::extra_v>& extra,
   const std::vector<currency::attachment_v>& attachments,
@@ -6613,7 +6614,6 @@ void wallet2::transfer(const std::vector<currency::tx_destination_entry>& dsts,
   ctp.shuffle = shuffle;
   ctp.split_strategy_id = destination_split_strategy_id;
   ctp.tx_outs_attr = tx_outs_attr;
-  ctp.unlock_time = unlock_time;
   //TIME_MEASURE_FINISH(precalculation_time);
   transfer(ctp, tx, send_to_network, p_unsigned_filename_or_tx_blob_str);
 }
@@ -6639,7 +6639,10 @@ bool wallet2::store_unsigned_tx_to_file_and_reserve_transfers(const currency::fi
 {
   TIME_MEASURE_START(store_unsigned_tx_time);
   blobdata bl = t_serializable_object_to_blob(ftp);
-  crypto::chacha_crypt_legacy(bl, m_account.get_keys().view_secret_key);
+  CHECK_AND_ASSERT_MES(crypto::native_aead::seal(bl,
+    crypto::native_aead::bytes(m_account.get_keys().view_secret_key), crypto::native_aead::purpose::unsigned_tx,
+    bl, crypto::native_aead::bytes(m_account.get_keys().account_address.spend_public_key)), false,
+    "Failed to encrypt unsigned transaction envelope");
 
   if (!filename.empty())
   {
@@ -6883,7 +6886,6 @@ void wallet2::sweep_below(const crypto::public_key& asset_id, size_t fake_outs_c
   // ftp.sources -- will be filled in try_construct_tx
   ftp.spend_pub_key = m_account.get_public_address().spend_public_key; // needed for offline signing
   ftp.tx_outs_attr = CURRENCY_TO_KEY_OUT_RELAXED;
-  ftp.unlock_time = 0;
 
   enum try_construct_result_t { rc_ok = 0, rc_too_few_outputs = 1, rc_too_many_outputs = 2, rc_create_tx_failed = 3 };
   auto get_result_t_str = [](try_construct_result_t t) -> const char*

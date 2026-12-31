@@ -126,7 +126,6 @@ namespace currency
 
      bool is_key_image_spent(const crypto::key_image& key_im);
 
-     bool is_tx_spendtime_unlocked(uint64_t unlock_time);
      bool update_miner_block_template();
      bool handle_command_line(const boost::program_options::variables_map& vm);
      bool on_update_blocktemplate_interval();

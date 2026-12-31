@@ -64,11 +64,6 @@ namespace crypto
   static_assert(sizeof(chacha_key) == CHACHA_KEY_SIZE && sizeof(chacha_iv) == CHACHA_IV_SIZE, "Invalid structure size");
   static_assert(sizeof(chacha_key) == sizeof(hash), "crypto::hash and crypto::chacha_key size missmatch");
 
-  inline void chacha8(const void* data, std::size_t length, const chacha_key& key, const chacha_iv& iv, void* cipher)
-  {
-    chacha(8, data, length, reinterpret_cast<const uint8_t*>(&key), reinterpret_cast<const uint8_t*>(&iv), reinterpret_cast<char*>(cipher));
-  }
-
   inline void chacha20(const void* data, std::size_t length, const chacha_key& key, const chacha_iv& iv, void* cipher)
   {
     chacha(20, data, length, reinterpret_cast<const uint8_t*>(&key), reinterpret_cast<const uint8_t*>(&iv), reinterpret_cast<char*>(cipher));
@@ -124,75 +119,6 @@ namespace crypto
     chacha20(&pod_object, sizeof pod_object, key, iv, &pod_object);
   }
 
-
-  //
-  // legacy functions
-  //
-
-  inline void generate_chacha_key_legacy(const void* password_data, size_t password_data_size, chacha_key& key)
-  {
-    char pwd_hash[HASH_SIZE];
-    //TODO: change wallet encryption algo
-    crypto::cn_fast_hash(password_data, password_data_size, pwd_hash);
-    static_assert(sizeof key.data == sizeof pwd_hash);
-    memcpy(&key.data, pwd_hash, sizeof(key.data));
-    memset(pwd_hash, 0, sizeof(pwd_hash));
-  }
-
-  inline void generate_chacha_key_legacy(std::string password, chacha_key& key) 
-  {
-    generate_chacha_key_legacy(password.data(), password.size(), key);
-  }
-
-  inline bool chacha_crypt_legacy(const void* src_buff, size_t sz, void* target_buff, const void* key_buff, size_t key_buff_size)
-  {
-    crypto::chacha_key key;
-    crypto::chacha_iv iv;
-    memset(&iv, 0, sizeof(iv));
-    crypto::generate_chacha_key_legacy(key_buff, key_buff_size, key);
-    crypto::chacha8(src_buff, sz, key, iv, (char*)target_buff);
-    return true;
-  }
-
-  inline bool chacha_crypt_legacy(std::string& buff, const std::string& pass)
-  {
-
-    std::string decrypted_buff;
-    decrypted_buff.resize(buff.size());
-    chacha_crypt_legacy(buff.data(), buff.size(), (void*)decrypted_buff.data(), pass.data(), pass.size());
-    buff = decrypted_buff;
-    return true;
-  }
-
-  template<typename pod_to_encrypt, typename pod_pass>
-  inline bool chacha_crypt_legacy(pod_to_encrypt& crypt, const pod_pass& pass)
-  {
-    std::string buff;
-    buff.resize(sizeof(pod_to_encrypt));
-    chacha_crypt_legacy(&crypt, sizeof(crypt), (void*)buff.data(), &pass, sizeof(pass));
-    memcpy(&crypt, buff.data(), sizeof(crypt));
-    return true;
-  }
-
-  template<typename pod_pass>
-  inline bool chacha_crypt_legacy(std::string& buff, const pod_pass& pass)
-  {
-    std::string buff_target;
-    buff_target.resize(buff.size());
-    chacha_crypt_legacy(buff.data(), buff.size(), (void*)buff_target.data(), &pass, sizeof(pass));
-    buff = buff_target;
-    return true;
-  }
-
-  template<typename pod_pass>
-  inline std::string chacha_crypt_legacy(const std::string& input, const pod_pass& pass)
-  {
-    std::string result;
-    result.resize(input.size());
-    if (chacha_crypt_legacy(input.data(), input.size(), (void*)result.data(), &pass, sizeof pass))
-      return result;
-    return "";
-  }
 
 } // namespace crypto
 

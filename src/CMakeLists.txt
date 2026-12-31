@@ -123,13 +123,6 @@ if(NOT MSVC AND NOT APPLE AND NOT CLANG)  # TODO(unassigned): do we really need 
    target_compile_options(common PRIVATE -fno-var-tracking-assignments)
 endif()
 
-# disable specific warning in order not to touch original code by D. J. Bernstein
-if(MSVC)
-  set_source_files_properties("crypto/chacha8_stream.c" PROPERTIES COMPILE_FLAGS "/wd4018")
-else()
-  set_source_files_properties("crypto/chacha8_stream.c" PROPERTIES COMPILE_FLAGS "-Wno-sign-compare -Wno-strict-prototypes")
-endif()
-
 if(WIN32)
   set(BCRYPT_LIB bcrypt)
 endif()
@@ -137,7 +130,7 @@ endif()
 add_library(crypto ${CRYPTO})
 if(USE_BITCOIN_SECP256K1_FOR_ECDSA)
   add_dependencies(crypto secp256k1)
-  target_link_libraries(crypto secp256k1 ${BCRYPT_LIB})
+  target_link_libraries(crypto secp256k1 OpenSSL::Crypto ${BCRYPT_LIB})
 else()
   add_dependencies(crypto OpenSSL::Crypto)
   target_link_libraries(crypto OpenSSL::Crypto ${BCRYPT_LIB})

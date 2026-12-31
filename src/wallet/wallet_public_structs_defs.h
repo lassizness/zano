@@ -109,7 +109,6 @@ namespace tools::wallet_public
     uint64_t      timestamp = 0;
     crypto::hash  tx_hash = currency::null_hash;
     uint64_t      height = 0;          //if height == 0 then tx is unconfirmed
-    uint64_t      unlock_time = 0;
     uint32_t      tx_blob_size = 0;
     std::string   comment;
     bool          is_service = false;
@@ -138,7 +137,6 @@ namespace tools::wallet_public
     BEGIN_KV_SERIALIZE_MAP()
       KV_SERIALIZE_POD_AS_HEX_STRING(tx_hash)     DOC_DSCR("Transaction ID(hash)")  DOC_EXMP("5509650e12c8f901e6731a2bfaf3abfd64409e3e1366d3d94cd11db8beddb0c3")   DOC_END
       KV_SERIALIZE(height)                        DOC_DSCR("Height of the block that included transaction(0 i  transaction is unconfirmed)")  DOC_EXMP(0)   DOC_END
-      KV_SERIALIZE(unlock_time)                   DOC_DSCR("Unlock time of this transfer (if present)")  DOC_EXMP(0)   DOC_END
       KV_SERIALIZE(tx_blob_size)                  DOC_DSCR("Size of transaction in bytes")  DOC_EXMP(0)   DOC_END
       KV_SERIALIZE(comment)                       DOC_DSCR("Some human-readable comment")  DOC_EXMP("Comment here")   DOC_END
       KV_SERIALIZE(timestamp)                     DOC_DSCR("Timestamp of the block that included transaction in blockchain, 0 for unconfirmed")  DOC_EXMP(1712590951)   DOC_END
@@ -173,7 +171,6 @@ namespace tools::wallet_public
       BOOST_SERIALIZE(comment)
       BOOST_SERIALIZE(selected_indicies)
       BOOST_SERIALIZE(marketplace_entries)
-      BOOST_SERIALIZE(unlock_time)
       BOOST_SERIALIZE(service_entries)
       BOOST_SERIALIZE(subtransfers_by_pid)
     END_BOOST_SERIALIZATION_TOTAL_FIELDS(22)
@@ -722,7 +719,6 @@ namespace tools::wallet_public
       std::list<currency::transfer_destination> destinations;
       uint64_t fee;
       uint64_t mixin;
-      std::string payment_id; // must be empty; reject older clients instead of silently losing payment IDs
       std::string comment; 
       bool service_entries_permanent;
       std::vector<currency::tx_service_attachment> service_entries;
@@ -730,10 +726,10 @@ namespace tools::wallet_public
       std::string proof_anchor_root; // optional 32-byte root, hex encoded
 
       BEGIN_KV_SERIALIZE_MAP()
+        if constexpr (!is_store) native_rpc::require_fields(stg, hparent_section, {"destinations", "fee", "mixin", "comment", "service_entries", "service_entries_permanent", "out_ids_to_spend", "proof_anchor_root"});
         KV_SERIALIZE(destinations)     DOC_DSCR("List of destinations") DOC_EXMP_AUTO(1)     DOC_END
         KV_SERIALIZE(fee)              DOC_DSCR("Fee to be paid on behalf of sender's wallet(paid in native coins)") DOC_EXMP_AUTO(10000000000)     DOC_END
         KV_SERIALIZE(mixin)            DOC_DSCR("Requested number of decoys; native consensus enforces its minimum.") DOC_EXMP(15)     DOC_END
-        KV_SERIALIZE(payment_id)       DOC_HIDE
         KV_SERIALIZE(comment)          DOC_DSCR("Text comment that is displayed in UI") DOC_EXMP_AUTO("Thanks for the coffe")     DOC_END
         KV_SERIALIZE(service_entries)  DOC_DSCR("Service entries that might be used by different apps that works on top of Zano network, not part of consensus") DOC_EXMP_AUTO(1)     DOC_END
         KV_SERIALIZE(service_entries_permanent) DOC_DSCR("Point to wallet that service_entries should be placed to 'extra' section of transaction(which won't be pruned after checkpoints)") DOC_EXMP_AUTO(1)     DOC_END
@@ -818,7 +814,6 @@ namespace tools::wallet_public
     std::string tx_hash;
     uint64_t amount;
     uint64_t block_height;
-    uint64_t unlock_time;
     std::vector<payment_subtransfer> payment_subtransfers;
 
     BEGIN_KV_SERIALIZE_MAP()
@@ -826,7 +821,6 @@ namespace tools::wallet_public
       KV_SERIALIZE(tx_hash)        DOC_DSCR("Transaction ID that is holding this payment") DOC_EXMP("01220e8304d46b940a86e383d55ca5887b34f158a7365bbcdd17c5a305814a93")     DOC_END
       KV_SERIALIZE(amount)         DOC_DSCR("Amount of native coins transfered (native coins are always accounted in this field)") DOC_EXMP(100000000000)     DOC_END
       KV_SERIALIZE(block_height)   DOC_DSCR("Block height that holds transaction") DOC_EXMP(12321)     DOC_END
-      KV_SERIALIZE(unlock_time)    DOC_DSCR("Timestamp/blocknumber after which this money would become availabe, recommended don't count transfers that has this field not 0") DOC_EXMP(0)     DOC_END
       KV_SERIALIZE(payment_subtransfers) DOC_DSCR("List of subtransfers that this payment has (only for assets being transferred)") DOC_EXMP_AUTO(1)     DOC_END
     END_KV_SERIALIZE_MAP()
   };
@@ -843,7 +837,7 @@ namespace tools::wallet_public
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(payment_id)                  DOC_DSCR("Hex-encoded payment ID that is used to identify transfers") DOC_EXMP("1dfe5a88ff9effb3")     DOC_END
-        KV_SERIALIZE(allow_locked_transactions)   DOC_DSCR("Says to wallet if locked transfers should be included or not (false is strongly recomennded)") DOC_EXMP(false)     DOC_END
+        KV_SERIALIZE(allow_locked_transactions)   DOC_DSCR("Include payments that have not yet reached the native spendable age") DOC_EXMP(false)     DOC_END
       END_KV_SERIALIZE_MAP()
     };
 
@@ -871,7 +865,7 @@ namespace tools::wallet_public
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(payment_ids)                DOC_DSCR("Hex-encoded payment IDs that is used to identify transfers")  DOC_EXMP_AUTO(2, "1dfe5a88ff9effb3")     DOC_END
         KV_SERIALIZE(min_block_height)           DOC_DSCR("Minimal block height to consider")  DOC_EXMP(0)     DOC_END
-        KV_SERIALIZE(allow_locked_transactions)  DOC_DSCR("Says to wallet if locked transfers should be included or not (false is strongly recomennded)") DOC_EXMP(false)     DOC_END
+        KV_SERIALIZE(allow_locked_transactions)  DOC_DSCR("Include payments that have not yet reached the native spendable age") DOC_EXMP(false)     DOC_END
       END_KV_SERIALIZE_MAP()
     };
 
@@ -937,17 +931,16 @@ namespace tools::wallet_public
       uint64_t    mixin;
       std::string address;
       uint64_t    amount;
-      std::string payment_id_hex;
       uint64_t    fee;
       uint64_t    max_inputs;
       uint64_t    min_outputs;
       crypto::public_key asset_id = currency::native_coin_asset_id;
 
       BEGIN_KV_SERIALIZE_MAP()
+        if constexpr (!is_store) native_rpc::require_fields(stg, hparent_section, {"mixin", "address", "amount", "fee", "max_inputs", "min_outputs", "asset_id"});
         KV_SERIALIZE(mixin)              DOC_DSCR("Number of outputs from the blockchain to mix with when sending a transaction to improve privacy. Auditable wallets use no decoys. Confidential spends use the mandatory network minimum.") DOC_EXMP(15) DOC_END
         KV_SERIALIZE(address)            DOC_DSCR("Public address for sending or receiving native coins.") DOC_EXMP("ZxBvJDuQjMG9R2j4WnYUhBYNrwZPwuyXrC7FHdVmWqaESgowDvgfWtiXeNGu8Px9B24pkmjsA39fzSSiEQG1ekB225ZnrMTBp") DOC_END
         KV_SERIALIZE(amount)             DOC_DSCR("Threshold amount of native coins to sweep.") DOC_EXMP(1000000000000) DOC_END
-        KV_SERIALIZE(payment_id_hex)     DOC_DSCR("Must be empty. Nonempty transaction-wide payment IDs are rejected; use an integrated address for the recipient.") DOC_EXMP_AUTO("")     DOC_END
         KV_SERIALIZE(fee)                DOC_DSCR("Transaction fee required for processing the transaction.") DOC_EXMP(10000000000) DOC_END
         KV_SERIALIZE(max_inputs)         DOC_DSCR("[optional] Maximum number of inputs in sweeping transaction. Default is the maximum possible. Asset sweeps require at least two inputs: one native fee input and one asset input.") DOC_EXMP(5) DOC_END
         KV_SERIALIZE(min_outputs)        DOC_DSCR("[optional] Minimum number of outputs in sweeping transaction. Default is the minimum possible.") DOC_EXMP(3) DOC_END

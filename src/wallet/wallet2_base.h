@@ -203,7 +203,6 @@ namespace tools
     bool mark_tx_as_complete = false;
 
     // constructing tx
-    uint64_t unlock_time = 0;
     std::vector<currency::extra_v> extra;
     std::vector<currency::attachment_v> attachments;
     currency::account_public_address crypt_address;
@@ -441,14 +440,12 @@ namespace tools
     crypto::hash m_tx_hash = currency::null_hash;
     uint64_t m_amount = 0;                                 // native coins amount
     uint64_t m_block_height = 0;
-    uint64_t m_unlock_time = 0;
     std::vector<payment_details_subtransfer> subtransfers; //subtransfers added for confidential asset only, native amount should be stored in m_amount (for space saving)
 
     BEGIN_BOOST_SERIALIZATION()
       BOOST_SERIALIZE(m_tx_hash)
       BOOST_SERIALIZE(m_amount)
       BOOST_SERIALIZE(m_block_height)
-      BOOST_SERIALIZE(m_unlock_time)
       BOOST_SERIALIZE(subtransfers)
     END_BOOST_SERIALIZATION_TOTAL_FIELDS(5)
   };

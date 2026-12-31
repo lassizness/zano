@@ -22,6 +22,7 @@ using namespace epee;
 #include "currency_core/currency_config.h"
 #include "miner.h"
 #include "crypto/crypto.h"
+#include "crypto/native_aead.h"
 #include "crypto/hash.h"
 #include "common/int-util.h"
 #include "common/base58.h"
@@ -463,7 +464,6 @@ namespace currency
 
     if (pos)
     {
-      CHECK_AND_ASSERT_MES(pe.stake_unlock_time == 0, false, "Explicit stake timelocks are not supported");
       uint64_t amount = destinations.empty() ? pe.amount + block_reward : pe.amount;  // combine stake and reward into one output if no destinations were generated above
       destinations.push_back(tx_destination_entry(amount, stakeholder_address));
       destinations.back().flags |= tx_destination_entry_flags::tdef_explicit_native_asset_id; // don't use asset id blinding as it's obvious which asset it is
@@ -1132,12 +1132,11 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
     const std::vector<attachment_v>& attachments,    
     transaction& tx,
     uint64_t tx_version,
-    uint64_t unlock_time,
     uint8_t tx_outs_attr /* = CURRENCY_TO_KEY_OUT_RELAXED */, 
     bool shuffle /* = true */)
   {
     crypto::secret_key one_time_secret_key{};
-    return construct_tx(sender_account_keys, sources, destinations, std::vector<extra_v>(), attachments, tx, tx_version, one_time_secret_key, unlock_time, tx_outs_attr, shuffle);
+    return construct_tx(sender_account_keys, sources, destinations, std::vector<extra_v>(), attachments, tx, tx_version, one_time_secret_key, tx_outs_attr, shuffle);
   }
   //---------------------------------------------------------------
 
@@ -1178,420 +1177,221 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
   //---------------------------------------------------------------
 
 
+  // Authentication context binds private payloads to their transaction and service.
+  static std::string service_payload_context(const crypto::public_key& tx_pub, const tx_service_attachment& sa)
+  {
+    std::string result(crypto::native_aead::bytes(tx_pub));
+    result += std::to_string(sa.service_id.size()) + ":" + sa.service_id;
+    result += std::to_string(sa.instruction.size()) + ":" + sa.instruction;
+    result.push_back(static_cast<char>(sa.flags));
+    return result;
+  }
+
+  static uint32_t payload_derivation_hint(const crypto::key_derivation& derivation)
+  {
+    const crypto::hash hash = crypto::cn_fast_hash(&derivation, sizeof derivation);
+    uint32_t hint = 0;
+    std::memcpy(&hint, &hash, sizeof hint);
+    return hint;
+  }
+
   struct encrypt_payload_items_visitor : public boost::static_visitor<void>
   {
-    bool& m_was_crypted_entries;
-    const crypto::secret_key& m_tx_sec_key;
-    const account_public_address& m_destination_addr;
-    const crypto::key_derivation& m_derivation;
-    const account_keys& m_sender_account_keys;
+    bool& encrypted;
+    const crypto::key_derivation& derivation;
+    const keypair& tx_key;
+    const account_public_address& destination;
+    const account_keys& sender;
+    bool append_mode;
 
-    crypto::chacha_key m_chacha_key;
-    crypto::chacha_iv m_chacha_iv;
+    encrypt_payload_items_visitor(bool& e, const crypto::key_derivation& d, const keypair& k,
+      const account_public_address& dest, const account_keys& s, bool append = false)
+      : encrypted(e), derivation(d), tx_key(k), destination(dest), sender(s), append_mode(append) {}
 
-    encrypt_payload_items_visitor(bool& was_crypted_entries, const crypto::key_derivation& derivation, const crypto::secret_key& tx_sec_key, const account_public_address& destination_addr, const account_keys& sender_account_keys)
-      : m_was_crypted_entries(was_crypted_entries)
-      , m_derivation(derivation)
-      , m_tx_sec_key(tx_sec_key)
-      , m_destination_addr(destination_addr)
-      , m_sender_account_keys(sender_account_keys)
-    {
-      crypto::chacha_generate_key_and_iv(CRYPTO_HDS_CHACHA_TX_PAYLOAD_ITEMS, &derivation, sizeof derivation, 0, m_chacha_key, m_chacha_iv);
-    }
-    
     void operator()(tx_comment& comment)
     {
-      crypto::chacha20_inplace(m_chacha_key, m_chacha_iv, comment.comment);
-      ++m_chacha_iv;
-      m_was_crypted_entries = true;
+      CHECK_AND_ASSERT_THROW_MES(crypto::native_aead::seal(comment.comment, crypto::native_aead::bytes(derivation),
+        crypto::native_aead::purpose::comment, comment.comment, crypto::native_aead::bytes(tx_key.pub)),
+        "Failed to encrypt native comment");
+      encrypted = true;
     }
 
     void operator()(tx_service_attachment& sa)
     {
-      const std::string original_body = sa.body;
-      if (sa.flags&TX_SERVICE_ATTACHMENT_DEFLATE_BODY)
-      {
-        zlib_helper::pack(sa.body);
-      }
+      CHECK_AND_ASSERT_THROW_MES((sa.flags & ~uint8_t(7)) == 0, "Unsupported service attachment flags");
+      const bool encrypt = (sa.flags & TX_SERVICE_ATTACHMENT_ENCRYPT_BODY) != 0;
+      const bool isolated = (sa.flags & TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE) != 0;
+      CHECK_AND_ASSERT_THROW_MES(!isolated || (encrypt && !append_mode), "Isolated encryption requires an initial transaction and encrypted body");
+      if (sa.flags & TX_SERVICE_ATTACHMENT_DEFLATE_BODY)
+        CHECK_AND_ASSERT_THROW_MES(zlib_helper::pack(sa.body), "Failed to compress attachment");
+      if (!encrypt) return;
 
-      if (sa.flags&TX_SERVICE_ATTACHMENT_ENCRYPT_BODY)
+      const std::string context = service_payload_context(tx_key.pub, sa);
+      if (isolated)
       {
-        static_assert(sizeof(crypto::public_key) == sizeof(crypto::key_derivation), "size missmatch, sa.security cannot be used by the code below");
-        crypto::key_derivation derivation_local = m_derivation;
-        if (sa.flags&TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE)
-        {
-          CHECK_AND_ASSERT_THROW_MES(m_destination_addr.spend_public_key != currency::null_pkey, "encrypt with TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE: spend_public_key is null");
-          CHECK_AND_ASSERT_THROW_MES(m_tx_sec_key != currency::null_skey, "encrypt with TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE: m_tx_sec_key is null");
-          // in this mode normal shared secret is overriden by (8 * tx_sec * spend_pub), so auditable/wo wallet cannot decrypt it
-          bool r = crypto::generate_key_derivation(m_destination_addr.spend_public_key, m_tx_sec_key, derivation_local);
-          CHECK_AND_ASSERT_THROW_MES(r, "encrypt with TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE: Failed to make derivation");
-          
-          crypto::chacha_key chacha_tmp_key{};
-          crypto::chacha_iv stub{};
-          crypto::chacha_generate_key_and_iv(CRYPTO_HDS_CHACHA_TX_PI_ISOLATE_AUDITABLE, &derivation_local, sizeof derivation_local, 0, chacha_tmp_key, stub);
-          crypto::chacha20_inplace(chacha_tmp_key, m_chacha_iv, sa.body);
-          // intentionnally skip incrementing m_chacha_iv here
-          
-          // add derivation encrypted with sender spend secret key, so sender can derive information later if the wallet got restored from the seed
-          crypto::chacha_generate_key_and_iv(CRYPTO_HDS_CHACHA_TX_PI_ISOLATE_AUDITABLE, &m_sender_account_keys.spend_secret_key, sizeof m_sender_account_keys.spend_secret_key, 0, chacha_tmp_key, stub);
-          crypto::chacha20_pod_inplace(chacha_tmp_key, m_chacha_iv, derivation_local);
-          ++m_chacha_iv;
-          sa.security.push_back(*(crypto::public_key*)&derivation_local);
-        }
-        else
-        {
-          crypto::chacha20_inplace(m_chacha_key, m_chacha_iv, sa.body);
-          ++m_chacha_iv;
-        }
-
-        //if (sa.flags&TX_SERVICE_ATTACHMENT_ENCRYPT_ADD_PROOF)
-        //{
-        //  // add proof:
-        //  // sa.security = Hs( sa.body || Hs(derivation_local) )
-        //  //take hash from derivation and use it as a salt
-        //  crypto::hash derivation_hash = crypto::cn_fast_hash(&derivation_local, sizeof(derivation_local));
-        //  std::string salted_body = original_body;
-        //  string_tools::append_pod_to_strbuff(salted_body, derivation_hash);
-        //  crypto::hash proof_hash = crypto::cn_fast_hash(salted_body.data(), salted_body.size());
-        //  sa.security.push_back(*(crypto::public_key*)&proof_hash);
-        //}
-        m_was_crypted_entries = true;
+        crypto::key_derivation private_derivation{}, sender_derivation{};
+        CHECK_AND_ASSERT_THROW_MES(crypto::generate_key_derivation(destination.spend_public_key, tx_key.sec, private_derivation),
+          "Failed to derive isolated attachment key");
+        CHECK_AND_ASSERT_THROW_MES(crypto::generate_key_derivation(tx_key.pub, sender.spend_secret_key, sender_derivation),
+          "Failed to derive sender attachment key");
+        std::string wrapped;
+        CHECK_AND_ASSERT_THROW_MES(crypto::native_aead::seal(crypto::native_aead::bytes(private_derivation),
+          crypto::native_aead::bytes(sender_derivation), crypto::native_aead::purpose::isolated_sender_key, wrapped, context),
+          "Failed to wrap isolated attachment key");
+        CHECK_AND_ASSERT_THROW_MES(crypto::native_aead::seal(sa.body, crypto::native_aead::bytes(private_derivation),
+          crypto::native_aead::purpose::isolated_body, sa.body, context), "Failed to encrypt isolated attachment");
+        // The fixed-size authenticated key frame precedes the body frame.
+        // security remains exclusively available for service ownership keys.
+        sa.body.insert(0, wrapped);
       }
+      else
+        CHECK_AND_ASSERT_THROW_MES(crypto::native_aead::seal(sa.body, crypto::native_aead::bytes(derivation),
+          crypto::native_aead::purpose::service_body, sa.body, context), "Failed to encrypt service attachment");
+      encrypted = true;
     }
 
-    template<typename T>
-    void operator()(T& payload_item)
-    {}
+    template<typename T> void operator()(T&) {}
   };
 
   struct decrypt_payload_items_visitor : public boost::static_visitor<void>
   {
-    const bool m_is_income;
-    const transaction& m_tx;
-    const account_keys& m_sender_account_keys;
-    const crypto::public_key& m_tx_onetime_pubkey;
-    const crypto::key_derivation& m_derivation;
-    std::vector<payload_items_v>& decrypted_items;
-    crypto::chacha_key m_chacha_key;
-    crypto::chacha_iv  m_chacha_iv;
+    const crypto::key_derivation& derivation;
+    std::vector<payload_items_v>& items;
+    const account_keys& account;
+    bool incoming;
+    const crypto::public_key& tx_pub;
 
-    decrypt_payload_items_visitor(const crypto::key_derivation& derivation, std::vector<payload_items_v>& decrypted_att, const account_keys& sender_account_keys, bool is_income, const transaction& tx,
-      const crypto::public_key& tx_onetime_pubkey = null_pkey)
-      : m_derivation(derivation)
-      , m_tx(tx)
-      , m_is_income(is_income)
-      , decrypted_items(decrypted_att)
-      , m_sender_account_keys(sender_account_keys)
-      , m_tx_onetime_pubkey(tx_onetime_pubkey)
+    decrypt_payload_items_visitor(const crypto::key_derivation& d, std::vector<payload_items_v>& out,
+      const account_keys& a, bool income, const crypto::public_key& pub)
+      : derivation(d), items(out), account(a), incoming(income), tx_pub(pub) {}
+
+    void operator()(const tx_comment& value)
     {
-      crypto::chacha_generate_key_and_iv(CRYPTO_HDS_CHACHA_TX_PAYLOAD_ITEMS, &derivation, sizeof derivation, 0, m_chacha_key, m_chacha_iv);
+      if (derivation == null_derivation) return;
+      tx_comment clear{};
+      if (crypto::native_aead::open(value.comment, crypto::native_aead::bytes(derivation),
+          crypto::native_aead::purpose::comment, clear.comment, crypto::native_aead::bytes(tx_pub)))
+        items.emplace_back(std::move(clear));
     }
 
-    void operator()(const tx_comment& encrypted_comment)
+    void operator()(const tx_service_attachment& value)
     {
-      tx_comment decrypted_comment{};
-      decrypted_comment.comment = crypto::chacha20(m_chacha_key, m_chacha_iv, encrypted_comment.comment);
-      ++m_chacha_iv;
-      decrypted_items.push_back(decrypted_comment);
-    }
-
-    void operator()(const tx_service_attachment& sa)
-    {
-      tx_service_attachment local_sa = sa;
-      crypto::key_derivation derivation_local = m_derivation;
-
-      if (sa.flags&TX_SERVICE_ATTACHMENT_ENCRYPT_BODY)
+      tx_service_attachment clear = value;
+      if (value.flags & TX_SERVICE_ATTACHMENT_ENCRYPT_BODY)
       {
-        if (sa.flags&TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE)
+        if (derivation == null_derivation) return;
+        const std::string context = service_payload_context(tx_pub, value);
+        if (value.flags & TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE)
         {
-          // in this mode normal shared secret is overriden by (8 * spend_sec * tx_pub), so auditable/wo wallet cannot decrypt it
-          crypto::chacha_key chacha_tmp_key{};
-          crypto::chacha_iv stub{};
-          crypto::chacha_iv chacha_iv_for_decryption = m_chacha_iv;
-          ++m_chacha_iv; // increment here and one time intentionally, to avoid missed increments
-
-          if (!m_is_income)
+          if (account.spend_secret_key == null_skey) return;
+          constexpr size_t wrapped_size = sizeof(crypto::key_derivation) + crypto::native_aead::overhead;
+          if (value.body.size() < wrapped_size + crypto::native_aead::overhead) return;
+          crypto::key_derivation private_derivation{};
+          if (incoming)
           {
-            // outgoing tx -- try to decrypt shared secret key from sa.security[0]
-            if (sa.security.size() < 1)
-              return; // invisible for the sender, skip
-            derivation_local = *(crypto::key_derivation*)&sa.security[0];
-            crypto::chacha_generate_key_and_iv(CRYPTO_HDS_CHACHA_TX_PI_ISOLATE_AUDITABLE, &m_sender_account_keys.spend_secret_key, sizeof m_sender_account_keys.spend_secret_key, 0, chacha_tmp_key, stub);
-            crypto::chacha20_pod_inplace(chacha_tmp_key, chacha_iv_for_decryption, derivation_local);
+            if (!crypto::generate_key_derivation(tx_pub, account.spend_secret_key, private_derivation)) return;
           }
           else
           {
-            // incoming tx -- calculate shared secret key normally as (8 * spend_sec * tx_pub)
-            if (m_sender_account_keys.spend_secret_key == currency::null_skey)
-              return; // invisible for watch-only receiver, skip
-            CHECK_AND_ASSERT_THROW_MES(m_sender_account_keys.spend_secret_key != currency::null_skey, "decrypt with TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE: spend_secret_key is null");
-            CHECK_AND_ASSERT_THROW_MES(m_tx_onetime_pubkey != currency::null_pkey, "decrypt with TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE: m_tx_onetime_pubkey is null");
-            bool r = crypto::generate_key_derivation(m_tx_onetime_pubkey, m_sender_account_keys.spend_secret_key, derivation_local);
-            CHECK_AND_ASSERT_THROW_MES(r, "decrypt with TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE: generate_key_derivation failed");
+            crypto::key_derivation sender_derivation{};
+            if (!crypto::generate_key_derivation(tx_pub, account.spend_secret_key, sender_derivation)) return;
+            std::string key;
+            if (!crypto::native_aead::open(std::string_view(value.body).substr(0, wrapped_size),
+              crypto::native_aead::bytes(sender_derivation), crypto::native_aead::purpose::isolated_sender_key, key, context)
+              || key.size() != sizeof(private_derivation)) return;
+            std::memcpy(&private_derivation, key.data(), key.size());
+            OPENSSL_cleanse(key.data(), key.size());
           }
-
-          crypto::chacha_generate_key_and_iv(CRYPTO_HDS_CHACHA_TX_PI_ISOLATE_AUDITABLE, &derivation_local, sizeof derivation_local, 0, chacha_tmp_key, stub);
-          crypto::chacha20_inplace(chacha_tmp_key, chacha_iv_for_decryption, local_sa.body);
+          if (!crypto::native_aead::open(std::string_view(value.body).substr(wrapped_size),
+              crypto::native_aead::bytes(private_derivation), crypto::native_aead::purpose::isolated_body, clear.body, context)) return;
         }
-        else
-        {
-          crypto::chacha20_inplace(m_chacha_key, m_chacha_iv, local_sa.body);
-          ++m_chacha_iv;
-        }  
+        else if (!crypto::native_aead::open(value.body, crypto::native_aead::bytes(derivation),
+            crypto::native_aead::purpose::service_body, clear.body, context)) return;
       }
-
-      if (sa.flags&TX_SERVICE_ATTACHMENT_DEFLATE_BODY)
-      {
-        zlib_helper::unpack(local_sa.body);
-      }
-
-      //if (sa.flags&TX_SERVICE_ATTACHMENT_ENCRYPT_BODY && sa.flags&TX_SERVICE_ATTACHMENT_ENCRYPT_ADD_PROOF)
-      //{
-      //  CHECK_AND_ASSERT_MES(sa.security.size() >= 1, void(), "Unexpected key in tx_service_attachment with TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE");
-      //  //take hash from derivation and use it as a salt
-      //  crypto::hash derivation_hash = crypto::cn_fast_hash(&derivation_local, sizeof(derivation_local));
-      //  std::string salted_body = local_sa.body;
-      //  string_tools::append_pod_to_strbuff(salted_body, derivation_hash);
-      //  crypto::hash proof_hash = crypto::cn_fast_hash(salted_body.data(), salted_body.size()); // proof_hash = Hs(local_sa.body || Hs(8 * s * R)), s - spend secret, R - tx pub
-      //  CHECK_AND_ASSERT_MES(*(crypto::public_key*)&proof_hash == sa.security.back(), void(), "Proof hash missmatch on decrypting with TX_SERVICE_ATTACHMENT_ENCRYPT_ADD_PROOF");
-      //}
-
-      decrypted_items.push_back(local_sa);
+      if ((value.flags & TX_SERVICE_ATTACHMENT_DEFLATE_BODY) && !zlib_helper::unpack(clear.body)) return;
+      items.emplace_back(std::move(clear));
     }
 
-    template<typename T>
-    void operator()(const T& payload_item)
-    {
-      decrypted_items.push_back(payload_item);
-    }
+    template<typename T> void operator()(const T& value) { items.emplace_back(value); }
   };
 
-//---------------------------------------------------------------
-
-
-  struct encrypt_attach_visitor_legacy : public boost::static_visitor<void>
-  {
-    bool& m_was_crypted_entries;
-    const keypair& m_onetime_keypair;
-    const account_public_address& m_destination_addr;
-    const crypto::key_derivation& m_key;
-    const account_keys& m_sender_account_keys;
-
-    encrypt_attach_visitor_legacy(bool& was_crypted_entries, const crypto::key_derivation& key, const  keypair& onetime_keypair, const account_public_address& destination_addr, const account_keys& sender_account_keys) :
-      m_was_crypted_entries(was_crypted_entries), m_key(key), m_onetime_keypair(onetime_keypair), m_destination_addr(destination_addr), m_sender_account_keys(sender_account_keys)
-    {}
-    void operator()(tx_comment& comment)
-    {
-      crypto::chacha_crypt_legacy(comment.comment, m_key);
-      m_was_crypted_entries = true;
-    }
-    void operator()(tx_service_attachment& sa)
-    {
-      const std::string original_body = sa.body;
-      if (sa.flags&TX_SERVICE_ATTACHMENT_DEFLATE_BODY)
-      {
-        zlib_helper::pack(sa.body);
-      }
-
-      if (sa.flags&TX_SERVICE_ATTACHMENT_ENCRYPT_BODY)
-      {
-        crypto::key_derivation derivation_local = m_key;
-        if (sa.flags&TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE)
-        {
-          CHECK_AND_ASSERT_THROW_MES(m_destination_addr.spend_public_key != currency::null_pkey && m_onetime_keypair.sec != currency::null_skey, "tx_service_attachment with TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE: keys uninitialized");
-          //encrypt with "spend keys" only, to prevent auditable watchers decrypt it
-          bool r = crypto::generate_key_derivation(m_destination_addr.spend_public_key, m_onetime_keypair.sec, derivation_local);
-          CHECK_AND_ASSERT_THROW_MES(r, "tx_service_attachment with TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE: Failed to make derivation");
-          crypto::chacha_crypt_legacy(sa.body, derivation_local);
-          //we add derivation encrypted with sender spend key, so sender can derive information later if the wallet got restored from seed
-          sa.security.push_back(*(crypto::public_key*)&derivation_local);
-          crypto::chacha_crypt_legacy(sa.security.back(), m_sender_account_keys.spend_secret_key);
-        }
-        else
-        {
-          crypto::chacha_crypt_legacy(sa.body, derivation_local);
-        }
-        if (sa.flags&TX_SERVICE_ATTACHMENT_ENCRYPT_ADD_PROOF)
-        {
-          //take hash from derivation and use it as a salt
-          crypto::hash derivation_hash = crypto::cn_fast_hash(&derivation_local, sizeof(derivation_local));
-          std::string salted_body = original_body;
-          string_tools::append_pod_to_strbuff(derivation_hash, salted_body);
-          crypto::hash proof_hash = crypto::cn_fast_hash(salted_body.data(), salted_body.size());
-          sa.security.push_back(*(crypto::public_key*)&proof_hash);
-        }
-        m_was_crypted_entries = true;
-      }
-    }
-
-    template<typename attachment_t>
-    void operator()(attachment_t& comment)
-    {}
-  };
-
-  //---------------------------------------------------------------
-  void encrypt_decrypt_key_derivation_for_sender(const crypto::public_key& tx_pub, const crypto::secret_key& spend_sec, crypto::key_derivation& in_out)
-  {
-    crypto::key_derivation tmp_derivation;
-    bool r = crypto::generate_key_derivation(tx_pub, spend_sec, tmp_derivation); // tmp_derivation = 8 * spend_sec * tx_pub
-    CHECK_AND_ASSERT_THROW_MES(r, "generate_key_derivation failed");
-    crypto::chacha_key ck{};
-    crypto::chacha_iv civ{};
-    crypto::chacha_generate_key_and_iv(CRYPTO_HDS_CHACHA_TX_PAYLOAD_SENDER_DER, &tmp_derivation, sizeof tmp_derivation, 0, ck, civ);
-    crypto::chacha20_pod_inplace(ck, civ, in_out);
-  }
-  //---------------------------------------------------------------
   bool is_derivation_used_to_encrypt(const transaction& tx, const crypto::key_derivation& derivation)
   {
-    tx_crypto_checksum crypto_info = AUTO_VAL_INIT(crypto_info);
-    if (!get_type_in_variant_container(tx.extra, crypto_info) && !get_type_in_variant_container(tx.attachment, crypto_info))
-    {
-      //no crypt info in tx
-      return false;
-    }
-    //validate derivation we here.
-    crypto::hash hash_for_check_sum = crypto::cn_fast_hash(&derivation, sizeof(derivation));
-    if (*(uint32_t*)&hash_for_check_sum == crypto_info.derivation_hash)
-      return true;
-
-    return false;
+    tx_crypto_checksum info{};
+    return (get_type_in_variant_container(tx.extra, info) || get_type_in_variant_container(tx.attachment, info))
+      && payload_derivation_hint(derivation) == info.derivation_hash;
   }
-  //---------------------------------------------------------------
+
   crypto::key_derivation get_encryption_key_derivation(bool is_income, const transaction& tx, const account_keys& acc_keys)
   {
-    crypto::key_derivation derivation = null_derivation;
-    crypto::public_key tx_pub_key = currency::get_tx_pub_key_from_extra(tx);
-
+    crypto::key_derivation derivation{};
+    const auto tx_pub = get_tx_pub_key_from_extra(tx);
+    tx_crypto_checksum info{};
+    const bool has_info = get_type_in_variant_container(tx.extra, info) || get_type_in_variant_container(tx.attachment, info);
     if (is_income)
     {
-      bool r = crypto::generate_key_derivation(tx_pub_key, acc_keys.view_secret_key, derivation); // derivation = 8 * view_secret * tx_pub_key
-      CHECK_AND_ASSERT_MES(r, null_derivation, "failed to generate_key_derivation");
-
-      tx_crypto_checksum crypto_info{};
-      if (get_type_in_variant_container(tx.extra, crypto_info) || get_type_in_variant_container(tx.attachment, crypto_info))
-      {
-        crypto::hash hash_for_check_sum = crypto::cn_fast_hash(&derivation, sizeof(derivation));
-        if (*(uint32_t*)&hash_for_check_sum != crypto_info.derivation_hash)
-          return null_derivation; // Derivation hash missmatched, meaning this receiver cannot decrypt encrypted payload items, because they were crypted using different derivation (for other receiver)
-      }
-
-      LOG_PRINT_GREEN("DECRYPTING ON KEY: " << epee::string_tools::pod_to_hex(derivation) << ", key derived from destination addr: " << currency::get_account_address_as_str(acc_keys.account_address), LOG_LEVEL_0);
+      if (!crypto::generate_key_derivation(tx_pub, acc_keys.view_secret_key, derivation)) return null_derivation;
+      if (has_info && payload_derivation_hint(derivation) != info.derivation_hash) return null_derivation;
       return derivation;
     }
-    else
-    {
-      tx_crypto_checksum crypto_info = AUTO_VAL_INIT(crypto_info);
-      if (!get_type_in_variant_container(tx.extra, crypto_info) && !get_type_in_variant_container(tx.attachment, crypto_info))
-      {
-        //no crypt info in tx
-        return null_derivation;
-      }
-      if (acc_keys.spend_secret_key == currency::null_skey)
-      {
-        //traceable wallet and outgoing transfer - skip
-        return null_derivation;
-      }
-
-      derivation = crypto_info.encrypted_key_derivation;
-      {
-encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key, derivation);
-}
-      LOG_PRINT_GREEN("DECRYPTING ON KEY: " << epee::string_tools::pod_to_hex(derivation) << ", key decrypted from sender address: " << currency::get_account_address_as_str(acc_keys.account_address), LOG_LEVEL_0);
-      //validate derivation we here. Yoda style
-      crypto::hash hash_for_check_sum = crypto::cn_fast_hash(&derivation, sizeof(derivation));
-      bool valid = *(uint32_t*)&hash_for_check_sum == crypto_info.derivation_hash;
-      CHECK_AND_ASSERT_MES(valid, null_derivation, "Derivation hash missmatched in tx id " << currency::get_transaction_hash(tx));
-      return derivation;
-    }
+    if (!has_info || acc_keys.spend_secret_key == null_skey) return null_derivation;
+    crypto::key_derivation sender_key{};
+    std::string clear;
+    if (!crypto::generate_key_derivation(tx_pub, acc_keys.spend_secret_key, sender_key)
+      || !crypto::native_aead::open(info.encrypted_key_derivation, crypto::native_aead::bytes(sender_key),
+        crypto::native_aead::purpose::sender_derivation, clear, crypto::native_aead::bytes(tx_pub))
+      || clear.size() != sizeof(derivation)) return null_derivation;
+    std::memcpy(&derivation, clear.data(), clear.size());
+    OPENSSL_cleanse(clear.data(), clear.size());
+    return payload_derivation_hint(derivation) == info.derivation_hash ? derivation : null_derivation;
   }
-  //---------------------------------------------------------------
-  template<class total_t_container>
-  struct back_inserter : public boost::static_visitor<void>
-  {
-    total_t_container& ttc;
-    back_inserter(total_t_container& tt) :ttc(tt)
-    {}
-    template<typename attachment_t>
-    void operator()(const attachment_t& att)
-    {
-      ttc.push_back(att);
-    }
-  };
-  //---------------------------------------------------------------
-  bool decrypt_payload_items(bool is_income, const transaction& tx, const account_keys& acc_keys, std::vector<payload_items_v>& decrypted_items, crypto::key_derivation& derivation)
-  {
-    PROFILE_FUNC("currency::decrypt_payload_items");
-    derivation = get_encryption_key_derivation(is_income, tx, acc_keys);
-    if (derivation == null_derivation)
-    {
-      back_inserter<std::vector<payload_items_v> > v(decrypted_items);
-      for (auto& a : tx.extra)
-        boost::apply_visitor(v, a);
 
-      for (auto& a : tx.attachment)
-        boost::apply_visitor(v, a);
-      
-      return true;
-    }
-    const crypto::public_key onetime_pub = get_tx_pub_key_from_extra(tx);
-    
-    {
-      // new encryption
-      decrypt_payload_items_visitor v(derivation, decrypted_items, acc_keys, is_income, tx, onetime_pub);
-      for (auto& a : tx.extra)
-        boost::apply_visitor(v, a);
-      for (auto& a : tx.attachment)
-        boost::apply_visitor(v, a);
-    }
+  bool decrypt_payload_items(bool is_income, const transaction& tx, const account_keys& acc_keys,
+    std::vector<payload_items_v>& decrypted_items, crypto::key_derivation& derivation)
+  {
+    derivation = get_encryption_key_derivation(is_income, tx, acc_keys);
+    const auto tx_pub = get_tx_pub_key_from_extra(tx);
+    decrypt_payload_items_visitor v(derivation, decrypted_items, acc_keys, is_income, tx_pub);
+    for (const auto& a : tx.extra) boost::apply_visitor(v, a);
+    for (const auto& a : tx.attachment) boost::apply_visitor(v, a);
     return true;
   }
-  //---------------------------------------------------------------
+
   bool decrypt_payload_items(bool is_income, const transaction& tx, const account_keys& acc_keys, std::vector<payload_items_v>& decrypted_items)
   {
-    crypto::key_derivation derivation = {};
+    crypto::key_derivation derivation{};
     return decrypt_payload_items(is_income, tx, acc_keys, decrypted_items, derivation);
   }
-  //---------------------------------------------------------------
-  void encrypt_payload_items(transaction& tx, const account_keys& sender_keys, const account_public_address& destination_addr, const keypair& tx_random_key, crypto::key_derivation& derivation)
+
+  void encrypt_payload_items(transaction& tx, const account_keys& sender_keys, const account_public_address& destination_addr,
+    const keypair& tx_random_key, crypto::key_derivation& derivation)
   {
-    bool r = crypto::generate_key_derivation(destination_addr.view_public_key, tx_random_key.sec, derivation);
-    CHECK_AND_ASSERT_MES(r, void(), "failed to generate_key_derivation");
-    bool was_attachment_crypted_entries = false;
-    bool was_extra_crypted_entries = false;
-
+    CHECK_AND_ASSERT_THROW_MES(crypto::generate_key_derivation(destination_addr.view_public_key, tx_random_key.sec, derivation),
+      "Failed to derive native payload key");
+    bool encrypted = false;
+    encrypt_payload_items_visitor v(encrypted, derivation, tx_random_key, destination_addr, sender_keys);
+    for (auto& a : tx.extra) boost::apply_visitor(v, a);
+    const bool encrypted_extra = encrypted;
+    for (auto& a : tx.attachment) boost::apply_visitor(v, a);
+    if (encrypted)
     {
-      // new encryption, mind the order in which the containers are encrypted
-      bool was_crypted_items = false;
-      encrypt_payload_items_visitor v(was_crypted_items, derivation, tx_random_key.sec, destination_addr, sender_keys);
-      for (auto& a : tx.extra)
-        boost::apply_visitor(v, a);
-      was_extra_crypted_entries = was_crypted_items;
-      was_crypted_items = false;
-      for (auto& a : tx.attachment)
-        boost::apply_visitor(v, a);
-      was_attachment_crypted_entries = was_crypted_items;
-
-      if (was_attachment_crypted_entries || was_extra_crypted_entries)
-      {
-        crypto::hash hash_for_check_sum = crypto::cn_fast_hash(&derivation, sizeof(derivation));
-        tx_crypto_checksum chs;
-        //put derivation hash to be sure that we decrypting right way
-        chs.derivation_hash = *(uint32_t*)&hash_for_check_sum;
-        //put encrypted derivation to let sender decrypt all this data from attachment/extra
-        chs.encrypted_key_derivation = derivation;
-        encrypt_decrypt_key_derivation_for_sender(tx_random_key.pub, sender_keys.spend_secret_key, chs.encrypted_key_derivation);
-        if (was_extra_crypted_entries)
-          tx.extra.push_back(chs);
-        else
-          tx.attachment.push_back(chs);
-      }
+      tx_crypto_checksum info{};
+      info.derivation_hash = payload_derivation_hint(derivation);
+      crypto::key_derivation sender_key{};
+      CHECK_AND_ASSERT_THROW_MES(crypto::generate_key_derivation(tx_random_key.pub, sender_keys.spend_secret_key, sender_key),
+        "Failed to derive native sender payload key");
+      CHECK_AND_ASSERT_THROW_MES(crypto::native_aead::seal(crypto::native_aead::bytes(derivation), crypto::native_aead::bytes(sender_key),
+        crypto::native_aead::purpose::sender_derivation, info.encrypted_key_derivation, crypto::native_aead::bytes(tx_random_key.pub)),
+        "Failed to wrap native payload key");
+      if (encrypted_extra) tx.extra.emplace_back(std::move(info));
+      else tx.attachment.emplace_back(std::move(info));
     }
   }
-  //---------------------------------------------------------------
+
   void encrypt_payload_items(transaction& tx, const account_keys& sender_keys, const account_public_address& destination_addr, const keypair& tx_random_key)
   {
-    crypto::key_derivation derivation = AUTO_VAL_INIT(derivation);
-    return encrypt_payload_items(tx, sender_keys, destination_addr, tx_random_key, derivation);
+    crypto::key_derivation derivation{};
+    encrypt_payload_items(tx, sender_keys, destination_addr, tx_random_key, derivation);
   }
   //---------------------------------------------------------------
   void load_wallet_transfer_info_flags(tools::wallet_public::wallet_transfer_info& x)
@@ -1675,7 +1475,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     transaction& tx,
     uint64_t tx_version,
     crypto::secret_key& one_time_secret_key,
-    uint64_t unlock_time,
     uint8_t tx_outs_attr,
     bool shuffle,
     uint64_t flags)
@@ -1686,7 +1485,7 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     //in case if there is no real targets we use sender credentials to encrypt attachments
     account_public_address crypt_destination_addr = get_crypt_address_from_destinations(sender_account_keys, destinations);
 
-    return construct_tx(sender_account_keys, sources, destinations, extra, attachments, tx, tx_version, one_time_secret_key, unlock_time,
+    return construct_tx(sender_account_keys, sources, destinations, extra, attachments, tx, tx_version, one_time_secret_key,
       crypt_destination_addr,
       0,
       tx_outs_attr,
@@ -1701,7 +1500,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     transaction& tx,
     uint64_t tx_version,
     crypto::secret_key& one_time_secret_key,
-    uint64_t unlock_time,
     const account_public_address& crypt_destination_addr,
     uint64_t expiration_time,
     uint8_t tx_outs_attr,
@@ -1715,7 +1513,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     ftp.prepared_destinations = destinations;
     ftp.extra = extra;
     ftp.attachments = attachments;
-    ftp.unlock_time = unlock_time;
     ftp.crypt_address = crypt_destination_addr;
     ftp.expiration_time = expiration_time;
     ftp.tx_outs_attr = tx_outs_attr;
@@ -2022,7 +1819,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     const std::vector<tx_destination_entry>& destinations = ftp.prepared_destinations;
     const std::vector<extra_v>& extra = ftp.extra;
     const std::vector<attachment_v>& attachments = ftp.attachments;
-    const uint64_t& unlock_time = ftp.unlock_time;
     const account_public_address& crypt_destination_addr = ftp.crypt_address;
     const uint64_t& expiration_time = ftp.expiration_time;
     const uint8_t& tx_outs_attr = ftp.tx_outs_attr;
@@ -2036,9 +1832,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     result.ftp = ftp;
     CHECK_AND_ASSERT_MES(sources.size() <= CURRENCY_TX_MAX_ALLOWED_INPUTS,    false, "Too many inputs: "  << sources.size()      << ", max allowed: " << CURRENCY_TX_MAX_ALLOWED_INPUTS << ". Tx cannot be constructed.");
     CHECK_AND_ASSERT_MES(ftp.tx_version == CURRENT_TRANSACTION_VERSION, false, "Unsupported transaction version");
-    CHECK_AND_ASSERT_MES(unlock_time == 0, false, "Explicit transaction timelocks are not supported by native v1");
-    for (const auto& dest : destinations)
-      CHECK_AND_ASSERT_MES(dest.unlock_time == 0, false, "Explicit output timelocks are not supported by native v1");
     uint64_t tx_max_allowed_outs = CURRENCY_TX_MAX_ALLOWED_OUTS;
     CHECK_AND_ASSERT_MES(destinations.size() <= tx_max_allowed_outs, false, "Too many outputs: " << destinations.size() << ", max allowed: " << tx_max_allowed_outs   << ". Tx cannot be constructed.");
 
@@ -2171,12 +1964,16 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
       std::vector<extra_v> extra_local = extra;
       std::vector<attachment_v> attachments_local = attachments;
 
-      encrypt_attach_visitor_legacy v(was_attachment_crypted_entries, derivation, gen_context.tx_key, account_public_address(), sender_account_keys);
-      for (auto& a : attachments_local)
-        boost::apply_visitor(v, a);
+      encrypt_payload_items_visitor v(was_attachment_crypted_entries, derivation, gen_context.tx_key,
+        crypt_destination_addr, sender_account_keys, true);
+      // A partial transaction keeps the original routing key; per-item random
+      // nonces avoid stream-counter reuse or dependence on insertion order.
       for (auto& a : extra_local)
         boost::apply_visitor(v, a);
-
+      for (auto& a : attachments_local)
+        boost::apply_visitor(v, a);
+      CHECK_AND_ASSERT_MES(!was_attachment_crypted_entries || is_derivation_used_to_encrypt(tx, derivation),
+        false, "Cannot append encrypted payload without an existing native sender key envelope");
 
       tx.attachment.insert(tx.attachment.end(), attachments_local.begin(), attachments_local.end());
       tx.extra.insert(tx.extra.end(), extra_local.begin(), extra_local.end());
@@ -2523,18 +2320,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     return false;
   }
   //------------------------------------------------------------------
-  bool is_tx_spendtime_unlocked(uint64_t unlock_time, uint64_t current_blockchain_size, uint64_t current_time)
-  {
-    if (unlock_time < CURRENCY_MAX_BLOCK_NUMBER)
-    {
-      //interpret as block index
-      return unlock_time <= current_blockchain_size - 1 + CURRENCY_LOCKED_TX_ALLOWED_DELTA_BLOCKS;
-    }
-
-    //interpret as time
-    return unlock_time <= current_time + CURRENCY_LOCKED_TX_ALLOWED_DELTA_SECONDS;
-  }
-  //-----------------------------------------------------------------------------------------------
   bool check_outs_valid(const transaction& tx)
   {
     for (const auto& vo : tx.vout)

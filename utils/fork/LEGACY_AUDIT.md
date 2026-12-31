@@ -150,3 +150,23 @@ archive 144, peer storage archive 127, wallet archive 176. Прежние
 - `tests/performance_tests/is_out_to_acc.h`
 - `tests/performance_tests/multi_tx_test_base.h`
 - `tests/unit_tests/basic_struct_packing.cpp`
+
+
+## Дополнение: native encryption / RPC boundary
+
+Production ChaCha8 stream, legacy wrappers and obsolete encryption filters removed.
+Active payload paths, offline signing, swap contexts and protected mnemonic backups use
+OpenSSL AEAD with purpose separation. The old protected mnemonic format is refused;
+unprotected 26-word backups still recover the same keys. Removed absolute-lock fields
+through wallet, CLI, RPC, GUI adapter and constructor types; mandatory output maturity
+and PoS remain. Removed obsolete decoy selectors and transaction-wide payment ID
+parameters; strict field checks apply to affected requests. Isolated payload append is
+not supported; appending private payload requires an existing authenticated key envelope.
+
+Native archive versions: DB 126.3, wallet 177, pool 145; new network UUID derivation
+separates the new wire profile from earlier devnet binaries. Use separate data directories.
+Standalone AEAD/RPC helper tests plus six existing standalone C++ tests passed under
+UBSan. Python boundary/configuration tests passed. Linked transaction, actual
+serializer integration, full build and running devnet remain unverified. Historical
+upstream fixtures and GUI submodule are still pending dedicated port/removal; the
+source boundary check is not a claim that the repository contains no legacy code.

@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include "common/native_rpc_fields.h"
 #include <type_traits>
 #include <boost/variant.hpp>
 #include <boost/functional/hash/hash.hpp>
@@ -425,7 +426,7 @@ namespace currency
   {
     //we put tx encrypted key_derivation into tx attachment/extra, to let sender decrypt attachments that had been encrypted. 
     // key_derivation encrypted on sender private send address
-    crypto::key_derivation encrypted_key_derivation;
+    std::string encrypted_key_derivation; // native authenticated key frame
     uint32_t derivation_hash;
 
     BEGIN_SERIALIZE()
@@ -464,7 +465,7 @@ namespace currency
       KV_SERIALIZE(instruction)                    DOC_DSCR("Instruction that make sence for this particular service") DOC_EXMP("K")              DOC_END
       KV_SERIALIZE_BLOB_AS_HEX_STRING(body)        DOC_DSCR("Hex-encoded body of the attachment") DOC_EXMP("dcfd7e055a6a3043ea3541a571a57a63e25dcc64e4a270f14fa9a58ac5dbec85dcfd7e055a6a3043ea3541a571a57a63e25dcc64e4a270f14fa9a58ac5dbec85")              DOC_END
       KV_SERIALIZE_CONTAINER_POD_AS_HEX(security)  DOC_DSCR("Hex-encoded public key of the owner, optional") DOC_EXMP("d8f6e37f28a632c06b0b3466db1b9d2d1b36a580ee35edfd971dc1423bc412a5")              DOC_END
-      KV_SERIALIZE(flags)                          DOC_DSCR("Flags that help wallet to automatically process some properties of the attachment(combination of TX_SERVICE_ATTACHMENT_ENCRYPT_BODY=1, TX_SERVICE_ATTACHMENT_DEFLATE_BODY=2, TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE=4,TX_SERVICE_ATTACHMENT_ENCRYPT_ADD_PROOF=8 )")  DOC_END
+      KV_SERIALIZE(flags)                          DOC_DSCR("Flags that help wallet to automatically process some properties of the attachment(combination of TX_SERVICE_ATTACHMENT_ENCRYPT_BODY=1, TX_SERVICE_ATTACHMENT_DEFLATE_BODY=2, TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE=4 )")  DOC_END
     END_KV_SERIALIZE_MAP()
   };
 
@@ -474,8 +475,6 @@ namespace currency
 
 // with this flag enabled body encrypted/decrypted with the key created as a derivation of tx public key and receiver's _spend_ secret key
 #define TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE  static_cast<uint8_t>(1 << 2)  
-// add proof of content, without revealing secrete
-#define TX_SERVICE_ATTACHMENT_ENCRYPT_ADD_PROOF               static_cast<uint8_t>(1 << 3)  
 
   //,
 
@@ -981,7 +980,6 @@ namespace currency
     uint64_t g_index;              // global output index. (could be WALLET_GLOBAL_OUTPUT_INDEX_UNDEFINED)
     crypto::key_image keyimage;
     uint64_t block_timestamp;
-    uint64_t stake_unlock_time;
 
     crypto::hash tx_id;          // stake output source tx id
     uint64_t tx_out_index;       // stake output local index in its tx
@@ -991,9 +989,9 @@ namespace currency
     uint64_t wallet_index;       // transfer id index
 
     BEGIN_KV_SERIALIZE_MAP()
+      if constexpr (!is_store) native_rpc::require_fields(stg, hparent_section, {"amount", "g_index", "block_timestamp", "keyimage", "tx_id", "tx_out_index"});
       KV_SERIALIZE(amount)
       KV_SERIALIZE(g_index)
-      KV_SERIALIZE(stake_unlock_time)
       KV_SERIALIZE(block_timestamp)
       KV_SERIALIZE_VAL_POD_AS_BLOB_FORCE(keyimage)
       KV_SERIALIZE(tx_id)

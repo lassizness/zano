@@ -5,6 +5,7 @@
 #pragma once
 
 
+#include "crypto/native_aead.h"
 #include <cstdint>
 #include <map>
 #include <string>
@@ -81,7 +82,7 @@ namespace currency
     DEFINE_TERMS(one, extra, tx_comment);
     DEFINE_TERMS(many, extra, tx_derivation_hint);
     DEFINE_TERMS(many, extra|attach, std::string);
-    DEFINE_TERMS(many, extra|attach, tx_crypto_checksum);
+    DEFINE_TERMS(one, extra|attach, tx_crypto_checksum);
     DEFINE_TERMS(one, extra, etc_tx_time);
     DEFINE_TERMS(one, extra, etc_tx_details_expiration_time);
     DEFINE_TERMS(one, extra, etc_tx_details_flags);
@@ -112,6 +113,7 @@ namespace currency
     {
       uint8_t m_container_type = 0;
       std::map<std::type_index, size_t> m_type_occurence_count;
+      bool encrypted_payload = false;
 
       template<typename T>
       bool operator()(const T& value)
@@ -123,6 +125,30 @@ namespace currency
             LOG_ERROR("Transaction-wide payment ID service is not supported");
             return false;
           }
+        }
+        if constexpr (std::is_same_v<T, tx_service_attachment>)
+        {
+          const bool encrypt = (value.flags & TX_SERVICE_ATTACHMENT_ENCRYPT_BODY) != 0;
+          const bool isolated = (value.flags & TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE) != 0;
+          if ((value.flags & ~uint8_t(7)) || (isolated && !encrypt)) return false;
+          if (encrypt)
+          {
+            const std::string_view body(value.body);
+            constexpr size_t wrapped = sizeof(crypto::key_derivation) + crypto::native_aead::overhead;
+            if (isolated && (body.size() < wrapped || !crypto::native_aead::has_frame(body.substr(0, wrapped)))) return false;
+            if (!crypto::native_aead::has_frame(isolated ? body.substr(wrapped) : body)) return false;
+            encrypted_payload = true;
+          }
+        }
+        if constexpr (std::is_same_v<T, tx_comment>)
+        {
+          if (!crypto::native_aead::has_frame(value.comment)) return false;
+          encrypted_payload = true;
+        }
+        if constexpr (std::is_same_v<T, tx_crypto_checksum>)
+        {
+          if (value.encrypted_key_derivation.size() != sizeof(crypto::key_derivation) + crypto::native_aead::overhead
+              || !crypto::native_aead::has_frame(value.encrypted_key_derivation)) return false;
         }
         using t_traits = type_terms_traits<T>;
 
@@ -224,6 +250,8 @@ namespace currency
       }
     }
 
+    if (vstr.encrypted_payload != (vstr.m_type_occurence_count[std::type_index(typeid(tx_crypto_checksum))] == 1))
+      return false;
     return native_proof_anchor::validate(tx);
   }
 

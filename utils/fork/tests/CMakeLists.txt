@@ -8,6 +8,8 @@ set(native_test_targets
   native_transaction_terms_test
   pos_wallet_policy_test
   proof_anchor_codec_test
+  native_aead_test
+  native_rpc_fields_test
 )
 
 foreach(t IN LISTS native_test_targets)
@@ -20,6 +22,8 @@ foreach(t IN LISTS native_test_targets)
   endif()
   add_test(NAME native_${t} COMMAND ${t})
 endforeach()
+
+target_link_libraries(native_aead_test OpenSSL::Crypto)
 
 add_dependencies(native_transaction_terms_test version)
 target_link_libraries(native_transaction_terms_test

@@ -95,7 +95,6 @@ namespace currency
     uint64_t amount = 0;                                // money
     std::list<address_v>   addr;                        // destination address (one per output)
     uint64_t amount_to_provide = 0;                     // amount money that provided by initial creator of tx, used with partially created transactions
-    uint64_t unlock_time = 0;
     crypto::public_key asset_id = currency::native_coin_asset_id; // not blinded, not premultiplied
     uint64_t flags = 0;                                 // set of flags (see tx_destination_entry_flags)
     uint64_t payment_id = 0;                            // intrinsic payment id
@@ -103,7 +102,6 @@ namespace currency
     tx_destination_entry() = default;
     tx_destination_entry(uint64_t a, const account_public_address& ad) : amount(a), addr(1, ad) {}
     tx_destination_entry(uint64_t a, const account_public_address& ad, const crypto::public_key& aid) : amount(a), addr(1, ad), asset_id(aid) {}
-    tx_destination_entry(uint64_t a, const account_public_address& ad, uint64_t ut) : amount(a), addr(1, ad), unlock_time(ut) {}
     tx_destination_entry(uint64_t a, const address_v& addr) : amount(a), addr(1, addr) {}
     tx_destination_entry(uint64_t a, const address_v& addr, const crypto::public_key& aid) : amount(a), addr(1, addr), asset_id(aid) {}
 
@@ -120,7 +118,6 @@ namespace currency
       FIELD(amount)
       FIELD(addr)
       FIELD(amount_to_provide)
-      FIELD(unlock_time)
       FIELD(asset_id)
       FIELD(flags)
       FIELD(payment_id)
@@ -173,14 +170,8 @@ namespace currency
     update_or_add_field_to_extra(tx.extra, e);
   }
   //---------------------------------------------------------------
-  inline bool should_unlock_value_be_treated_as_block_height(uint64_t v) { return v < CURRENCY_MAX_BLOCK_NUMBER; }
   inline uint64_t get_tx_flags(const transaction& tx) { return get_tx_x_detail<etc_tx_details_flags>(tx); }
   inline uint64_t get_tx_expiration_time(const transaction& tx) {return get_tx_x_detail<etc_tx_details_expiration_time>(tx); }
-  // Compatibility for callers of the old API: native transactions cannot carry explicit timelocks.
-  inline void set_tx_unlock_time(transaction&, uint64_t v)
-  {
-    CHECK_AND_ASSERT_THROW_MES(v == 0, "Explicit transaction timelocks are not supported");
-  }
   inline void set_tx_flags(transaction& tx, uint64_t v) { set_tx_x_detail<etc_tx_details_flags>(tx, v); }
   inline void set_tx_expiration_time(transaction& tx, uint64_t v) { set_tx_x_detail<etc_tx_details_expiration_time>(tx, v); }
   account_public_address get_crypt_address_from_destinations(const account_keys& sender_account_keys, const std::vector<tx_destination_entry>& destinations);

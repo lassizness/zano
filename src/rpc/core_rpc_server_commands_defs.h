@@ -19,6 +19,7 @@
 #include <currency_core/currency_format_utils_transactions.h>
 #include <currency_protocol/blobdatatype.h>
 #include "common/error_codes.h"
+#include "common/native_rpc_fields.h"
 #include <cstdint>
 #include <list>
 #include <string>
@@ -584,26 +585,22 @@ namespace currency
     DOC_COMMAND("Retrieve native confidential decoy outputs by block heights.");
     struct request_batch
     {
-      uint64_t input_amount = 0;
       std::vector<uint64_t> heights;
-      std::vector<uint64_t> global_offsets{};
-      uint64_t ring_size = 0;
       BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(input_amount)            DOC_DSCR("Must be zero: native outputs have hidden amounts.") DOC_EXMP_AUTO(0) DOC_END
+        if constexpr (!is_store) native_rpc::require_fields(stg, hparent_section, {"heights"});
         KV_SERIALIZE(heights)                 DOC_DSCR("Array of heights to be processed in the batch.") DOC_EXMP_AUTO(1) DOC_END
-        KV_SERIALIZE(global_offsets)          DOC_DSCR("Removed legacy selector; must be empty.") DOC_EXMP_AUTO(0) DOC_END
-        KV_SERIALIZE(ring_size)               DOC_DSCR("Removed legacy selector; must be zero.") DOC_EXMP_AUTO(0) DOC_END
       END_KV_SERIALIZE_MAP()
     };
 
     struct request
     {
-      std::vector<request_batch> batches;               // multiple amounts with heights to be processed in a single call
+      std::vector<request_batch> batches;               // multiple batches of heights to be processed in a single call
       uint64_t              height_upper_limit = 0;     // applies to all height-based batches
       std::string           look_up_strategy;           // LOOK_UP_STRATEGY_REGULAR_TX or LOOK_UP_STRATEGY_POS_COINBASE
 
       BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(batches)                 DOC_DSCR("List of request batches, each containing an amount and corresponding heights to be processed.") DOC_EXMP_AUTO(1) DOC_END
+        if constexpr (!is_store) native_rpc::require_fields(stg, hparent_section, {"batches", "height_upper_limit", "look_up_strategy"});
+        KV_SERIALIZE(batches)                 DOC_DSCR("List of request batches, each containing heights to be processed.") DOC_EXMP_AUTO(1) DOC_END
         KV_SERIALIZE(height_upper_limit)      DOC_DSCR("Maximum blockchain height. If nonzero, decoys must be at this height or older.") DOC_EXMP(2555000) DOC_END
         KV_SERIALIZE(look_up_strategy)        DOC_DSCR("LOOK_UP_STRATEGY_REGULAR_TX or LOOK_UP_STRATEGY_POS_COINBASE") DOC_EXMP("LOOK_UP_STRATEGY_REGULAR_TX") DOC_END
 

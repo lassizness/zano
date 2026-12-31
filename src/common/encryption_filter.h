@@ -11,7 +11,6 @@
 #include <boost/iostreams/operations.hpp>  // boost::iostreams::write, boost::iostreams::read
 #include "include_base_utils.h"
 #include "crypto/chacha.h"
-#include "crypto/chacha8_stream.h"
 #include "crypto/crypto.h"
 
 
@@ -26,181 +25,6 @@ namespace tools
   }
   /************************************************************************/
   /*                                                                      */
-  /************************************************************************/
-
-  class encrypt_chacha8_processer_base
-  {
-  public:
-    typedef char                          char_type;
-    //typedef boost::iostreams::multichar_output_filter_tag    category;
-    //typedef boost::iostreams::flushable_tag    category;
-    static const uint32_t block_size = ECRYPT_BLOCKLENGTH;
-
-    encrypt_chacha8_processer_base(std::string const &pass, const crypto::chacha_iv& iv)
-      : m_iv(iv)
-      , m_ctx{}
-    {
-      crypto::generate_chacha_key_legacy(pass, m_key);
-      ECRYPT_keysetup(&m_ctx, &m_key.data[0], sizeof(m_key.data) * 8, sizeof(m_iv.data) * 8);
-      ECRYPT_ivsetup(&m_ctx, &m_iv.data[0]);
-    }
-
-    encrypt_chacha8_processer_base(std::string const& pass, const crypto::chacha_iv& iv, const char(&/*hdss*/)[32])
-      : m_iv(iv)
-      , m_ctx{}
-    {
-      crypto::generate_chacha_key_legacy(pass, m_key);
-      ECRYPT_keysetup(&m_ctx, &m_key.data[0], sizeof(m_key.data) * 8, sizeof(m_iv.data) * 8);
-      ECRYPT_ivsetup(&m_ctx, &m_iv.data[0]);
-    }
-
-
-    ~encrypt_chacha8_processer_base()
-    {
-      crypto::wipe(m_ctx);
-      // m_key wipes itself
-    }
-
-    template<typename cb_handler>
-    std::streamsize process(char_type const * const buf, std::streamsize const n, cb_handler cb) const
-    {
-      if (n == 0)
-        return n;
-      if (n%ECRYPT_BLOCKLENGTH == 0 && m_buff.empty())
-      {
-        std::vector<char_type> buff(n);
-        ECRYPT_encrypt_blocks(&m_ctx, (u8*)buf, (u8*)&buff[0], (u32)(n / ECRYPT_BLOCKLENGTH));
-        cb(&buff[0], n);
-        //m_underlying_stream.write(&buff[0], n);
-        return n;
-      }
-      else
-      {
-        m_buff.append(buf, n);
-        size_t encr_count = m_buff.size() - m_buff.size() % ECRYPT_BLOCKLENGTH;
-        if (!encr_count)
-          return n;
-        std::vector<char_type> buff(encr_count);
-        ECRYPT_encrypt_blocks(&m_ctx, (u8*)m_buff.data(), (u8*)&buff[0], (u32)(m_buff.size() / ECRYPT_BLOCKLENGTH));
-        //m_underlying_stream.write(&buff[0], encr_count);
-        cb(&buff[0], encr_count);
-        m_buff.erase(0, encr_count);
-        return encr_count;
-      }
-
-    }
-
-    template<typename cb_handler>
-    bool flush(cb_handler cb)
-    {
-      if (m_buff.empty())
-        return true;
-
-      std::vector<char_type> buff(m_buff.size());
-      ECRYPT_encrypt_bytes(&m_ctx, (u8*)m_buff.data(), (u8*)&buff[0], (u32)m_buff.size());
-      cb(&buff[0], m_buff.size());
-      //m_underlying_stream.write(&buff[0], m_buff.size());
-      return true;
-    }
-
-  private:
-    const crypto::chacha_iv& m_iv;
-    mutable ECRYPT_ctx m_ctx;
-    //std::ostream &m_underlying_stream;
-    crypto::chacha_key m_key;
-    mutable std::string m_buff;
-  };
-
-
-  /************************************************************************/
-  /*  ChaCha20 processor base with domain separator support               */
-  /************************************************************************/
-
-  class encrypt_chacha20_processer_base
-  {
-  public:
-    typedef char                          char_type;
-    static const uint32_t block_size = 64; // ChaCha20 block size
-
-    encrypt_chacha20_processer_base(std::string const& pass, const crypto::chacha_iv& iv, const char(&hdss)[32])
-      : m_total_written(0)
-      , m_base_iv(iv)
-    {
-      crypto::chacha_generate_key(hdss, pass.data(), pass.size(), 0, m_key);
-    }
-
-    ~encrypt_chacha20_processer_base()
-    {
-      crypto::wipe(m_base_iv);
-      // m_key wipes itself
-    }
-
-    template<typename cb_handler>
-    std::streamsize process(char_type const* const buf, std::streamsize const n, cb_handler cb) const
-    {
-      if (n == 0)
-        return 0;
-
-      size_t current_block_number = m_total_written / block_size;
-      size_t offset_in_current_block = m_total_written % block_size;
-
-      size_t bytes_left = n;
-
-      std::vector<char_type> local_buf(n);
-      while (bytes_left)
-      {
-
-        uint8_t keystream[block_size];
-        generate_keystream_block(current_block_number, keystream);
-        size_t to_process = std::min(bytes_left, block_size - offset_in_current_block);
-        size_t process_i_until = offset_in_current_block + to_process;
-
-        for( size_t i = offset_in_current_block; i < process_i_until; ++i)
-        {
-          size_t local_offset = n - bytes_left;
-          if (local_offset > to_size(n))
-          {
-            // This should never happen, but we check it just in case
-            throw std::runtime_error("Local offset exceeds buffer size");
-          }
-          local_buf[local_offset] = buf[local_offset] ^ keystream[i];
-          bytes_left -= sizeof(char_type);
-        }
-        
-        offset_in_current_block = 0;
-        current_block_number++;
-      }
-
-      cb(&local_buf[0], n);
-      m_total_written += n;
-      return n;
-    }
-
-    template<typename cb_handler>
-    bool flush(cb_handler cb)
-    {
-      return true;
-    }
-
-  private:
-
-    void generate_keystream_block(uint64_t block_num, uint8_t* keystream) const
-    {
-      crypto::chacha_iv block_iv = m_base_iv;
-      block_iv.u64 += block_num;
-
-      std::memset(keystream, 0, block_size);
-      crypto::chacha20(keystream, block_size, m_key, block_iv, keystream);
-    }
-
-    mutable crypto::chacha_iv m_base_iv;
-    crypto::chacha_key m_key{};
-    //mutable std::string m_buff;
-    mutable uint64_t m_total_written = 0;
-  };
-
-  /************************************************************************/
-  /*  ChaCha20 processor base with domain separator support               */
   /************************************************************************/
 
   class encrypt_chacha20_v2_processer_base
@@ -483,12 +307,8 @@ namespace tools
   };
 
 
-  typedef encrypt_chacha_in_filter_t<encrypt_chacha8_processer_base> encrypt_chacha8_in_filter;
-  typedef encrypt_chacha_in_filter_t<encrypt_chacha20_processer_base> encrypt_chacha20_in_filter;
   typedef encrypt_chacha_in_filter_t<encrypt_chacha20_v2_processer_base> encrypt_chacha20_v2_in_filter;
 
-  typedef encrypt_chacha_out_filter_t<encrypt_chacha8_processer_base> encrypt_chacha8_out_filter;
-  typedef encrypt_chacha_out_filter_t<encrypt_chacha20_processer_base> encrypt_chacha20_out_filter;
   typedef encrypt_chacha_out_filter_t<encrypt_chacha20_v2_processer_base> encrypt_chacha20_v2_out_filter;
 
 } // namespace tools

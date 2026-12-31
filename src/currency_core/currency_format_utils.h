@@ -133,7 +133,6 @@ namespace currency
 
   struct finalize_tx_param
   {
-    uint64_t unlock_time;
     std::vector<currency::extra_v> extra;
     std::vector<currency::attachment_v> attachments;
     currency::account_public_address crypt_address;
@@ -156,7 +155,6 @@ namespace currency
 
 
     BEGIN_SERIALIZE_OBJECT()
-      FIELD(unlock_time)
       FIELD(extra)
       FIELD(attachments)
       FIELD(crypt_address)
@@ -300,7 +298,6 @@ namespace currency
     const std::vector<attachment_v>& attachments,
     transaction& tx, 
     uint64_t tx_version,
-    uint64_t unlock_time, 
     uint8_t tx_outs_attr = CURRENCY_TO_KEY_OUT_RELAXED, 
     bool shuffle = true);
 
@@ -312,7 +309,6 @@ namespace currency
     transaction& tx, 
     uint64_t tx_version,
     crypto::secret_key& one_time_secret_key,
-    uint64_t unlock_time,
     uint8_t tx_outs_attr = CURRENCY_TO_KEY_OUT_RELAXED, 
     bool shuffle = true,
     uint64_t flags = 0);
@@ -325,7 +321,6 @@ namespace currency
     transaction& tx,
     uint64_t tx_version,
     crypto::secret_key& one_time_secret_key,
-    uint64_t unlock_time,
     const account_public_address& crypt_account,
     uint64_t expiration_time,
     uint8_t tx_outs_attr = CURRENCY_TO_KEY_OUT_RELAXED,
@@ -368,7 +363,6 @@ namespace currency
 
   std::string short_hash_str(const crypto::hash& h);
   bool is_mixattr_applicable_for_fake_outs_counter(uint64_t out_tx_version, uint8_t out_mix_attr, uint64_t fake_outputs_count, const core_runtime_config& rtc);
-  bool is_tx_spendtime_unlocked(uint64_t unlock_time, uint64_t current_blockchain_size, uint64_t current_time);
   crypto::key_derivation get_encryption_key_derivation(bool is_income, const transaction& tx, const account_keys& acc_keys);
   bool decrypt_payload_items(bool is_income, const transaction& tx, const account_keys& acc_keys, std::vector<payload_items_v>& decrypted_items);
   bool decrypt_payload_items(bool is_income, const transaction& tx, const account_keys& acc_keys, std::vector<payload_items_v>& decrypted_items, crypto::key_derivation& derivation);
@@ -854,7 +848,7 @@ namespace currency
       tv.type = "crypto_checksum";
       tv.short_view = std::string("derivation_hash: ") + epee::string_tools::pod_to_hex(ee.derivation_hash);
       tv.details_view = std::string("derivation_hash: ") + epee::string_tools::pod_to_hex(ee.derivation_hash) + "\n"
-        + "encrypted_key_derivation: " + epee::string_tools::pod_to_hex(ee.encrypted_key_derivation);
+        + "encrypted_key_derivation: " + epee::string_tools::buff_to_hex_nodelimer(ee.encrypted_key_derivation);
 
       return true;
     }

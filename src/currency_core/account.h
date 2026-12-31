@@ -12,8 +12,8 @@
 
 #define BRAINWALLET_DEFAULT_SEED_SIZE 32 
 #define ACCOUNT_RESTORE_DATA_SIZE     BRAINWALLET_DEFAULT_SEED_SIZE    
-#define SEED_PHRASE_V1_WORDS_COUNT 25
-#define SEED_PHRASE_V2_WORDS_COUNT 26
+#define SEED_PHRASE_WORDS_COUNT 26
+#define PROTECTED_SEED_PHRASE_WORDS_COUNT 62
 
 
 #ifndef FORCE_HEADER_ONLY 
@@ -87,7 +87,6 @@ namespace currency
     static std::vector<unsigned char> string_to_vector_of_chars(const std::string& v) { return std::vector<unsigned char>(v.begin(), v.end()); }
     static bool is_seed_password_protected(const std::string& seed_phrase, bool& is_password_protected);
     static bool is_seed_tracking(const std::string& seed_phrase);
-    static void crypt_with_pass(const void* scr_data, std::size_t src_length, void* dst_data, const std::string& password);
 
 
     BEGIN_KV_SERIALIZE_MAP()

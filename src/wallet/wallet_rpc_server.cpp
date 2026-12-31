@@ -592,12 +592,7 @@ namespace tools
       return false;
     }
 
-    if (!req.payment_id.empty())
-    {
-      er.code = WALLET_RPC_ERROR_CODE_WRONG_PAYMENT_ID;
-      er.message = std::string("Transaction-wide payment ID is not supported; use a destination payment ID: ") + req.payment_id;
-      return false; ///
-    }
+
 
 
     construct_tx_param ctp = w.get_wallet()->get_default_construct_tx_param_inital();
@@ -734,19 +729,15 @@ namespace tools
     w.get_wallet()->get_payments(payment_id, payment_list);
     for (auto payment : payment_list)
     {
-      if (payment.m_unlock_time && !req.allow_locked_transactions)
-      {
-        //check that transaction don't have locking for time longer then 10 blocks ahead
-        //TODO: add code for "unlock_time" set as timestamp, now it's all being filtered
-        if (payment.m_unlock_time > payment.m_block_height + WALLET_DEFAULT_TX_SPENDABLE_AGE)
-          continue;
-      }
+      const uint64_t chain_size = w.get_wallet()->get_blockchain_current_size();
+      if (!req.allow_locked_transactions && (payment.m_block_height >= chain_size ||
+          chain_size - payment.m_block_height < WALLET_DEFAULT_TX_SPENDABLE_AGE))
+        continue;
       wallet_public::payment_details rpc_payment{};
       rpc_payment.payment_id   = req.payment_id;
       rpc_payment.tx_hash      = epee::string_tools::pod_to_hex(payment.m_tx_hash);
       rpc_payment.amount       = payment.m_amount;
       rpc_payment.block_height = payment.m_block_height;
-      rpc_payment.unlock_time  = payment.m_unlock_time;
       for (auto& st : payment.subtransfers)
       {
         auto& pst = rpc_payment.payment_subtransfers.emplace_back();
@@ -779,20 +770,16 @@ namespace tools
 
       for (auto & payment : payment_list)
       {
-        if (payment.m_unlock_time && !req.allow_locked_transactions)
-        {
-          //check that transaction don't have locking for time longer then 10 blocks ahead
-          //TODO: add code for "unlock_time" set as timestamp, now it's all being filtered
-          if (payment.m_unlock_time > payment.m_block_height + WALLET_DEFAULT_TX_SPENDABLE_AGE)
-            continue;
-        }
+        const uint64_t chain_size = w.get_wallet()->get_blockchain_current_size();
+        if (!req.allow_locked_transactions && (payment.m_block_height >= chain_size ||
+            chain_size - payment.m_block_height < WALLET_DEFAULT_TX_SPENDABLE_AGE))
+          continue;
 
         wallet_public::payment_details rpc_payment{};
         rpc_payment.payment_id    = payment_id_hex_str;
         rpc_payment.tx_hash       = epee::string_tools::pod_to_hex(payment.m_tx_hash);
         rpc_payment.amount        = payment.m_amount;
         rpc_payment.block_height  = payment.m_block_height;
-        rpc_payment.unlock_time   = payment.m_unlock_time;
         for (auto& st : payment.subtransfers)
         {
           auto& pst = rpc_payment.payment_subtransfers.emplace_back();
@@ -856,12 +843,7 @@ namespace tools
   bool wallet_rpc_server::on_sweep_below(const wallet_public::COMMAND_SWEEP_BELOW::request& req, wallet_public::COMMAND_SWEEP_BELOW::response& res, epee::json_rpc::error& er, connection_context& cntx)
   {
     WALLET_RPC_BEGIN_TRY_ENTRY();
-    if (!req.payment_id_hex.empty())
-    {
-      er.code = WALLET_RPC_ERROR_CODE_WRONG_PAYMENT_ID;
-      er.message = std::string("Transaction-wide payment ID is not supported; use a destination payment ID: ") + req.payment_id_hex;
-      return false;
-    }
+
 
     currency::account_public_address addr;
     currency::payment_id_t integrated_payment_id;

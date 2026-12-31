@@ -54,7 +54,7 @@ class ConfigTest(unittest.TestCase):
         valid = self.render(REPORT)
         genesis = "ab" * 32
         legacy_id = hashlib.sha256(("crypto-platform-devnet-v1:" + genesis).encode("ascii")).digest()[:16]
-        modern_id = hashlib.sha256(("crypto-platform-devnet-native-v1:" + genesis).encode("ascii")).digest()[:16]
+        modern_id = hashlib.sha256(("crypto-platform-devnet-native-v1:aead-v1:" + genesis).encode("ascii")).digest()[:16]
         self.assertNotEqual(legacy_id, modern_id)
         self.assertEqual(valid.splitlines()[-1], "#define FORK_DEVNET_NETWORK_ID_BYTES " + ", ".join(f"0x{x:02x}" for x in modern_id))
 

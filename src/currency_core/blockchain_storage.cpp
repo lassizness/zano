@@ -2484,12 +2484,6 @@ bool blockchain_storage::get_confidential_decoys(const COMMAND_RPC_GET_CONFIDENT
 
   TIME_MEASURE_START_MS(total_time_ms);
 
-  // No historical amount buckets exist in native v1. Reject legacy requests
-  // rather than silently using their fields as height-based candidates.
-  for (const auto& batch : req.batches)
-    if (batch.input_amount != 0 || !batch.global_offsets.empty() || batch.ring_size != 0)
-      return false;
-
   const uint64_t chain_size = get_current_blockchain_size();
   if (chain_size < CURRENCY_MINED_MONEY_UNLOCK_WINDOW)
     return false;
@@ -2558,7 +2552,7 @@ bool blockchain_storage::get_confidential_decoys(const COMMAND_RPC_GET_CONFIDENT
               if (is_block_fit_for_strategy(bei_ptr->bl, strategy))
               {
                 std::vector<confidential_decoy_data::out_entry> oe;
-                collect_all_outs_in_block(req.batches[i].input_amount, *bei_ptr, oe);
+                collect_all_outs_in_block(0, *bei_ptr, oe);
                 ++total_collects;
                 picked_heights.insert(candidate_height);
 
@@ -4763,10 +4757,6 @@ bool blockchain_storage::check_tx_inputs(const transaction& tx, const crypto::ha
   return true;
 }
 //------------------------------------------------------------------
-bool blockchain_storage::is_tx_spendtime_unlocked(uint64_t unlock_time) const
-{
-  return currency::is_tx_spendtime_unlocked(unlock_time, get_current_blockchain_size(), m_core_runtime_config.get_core_time());
-}
 //------------------------------------------------------------------
 void blockchain_storage::do_full_db_warm_up() const
 {

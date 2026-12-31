@@ -231,7 +231,6 @@ namespace tools
       bool          is_pos_sequence_factor_good = false;
 
       uint64_t      index = 0; // index in m_transfers 
-      uint64_t      stake_unlock_time = 0;
       uint64_t      height = 0;
       uint64_t      starter_timestamp = 0;
       crypto::hash  last_block_hash = currency::null_hash;
@@ -306,7 +305,6 @@ namespace tools
       std::vector<std::string> remote_aliases;
       crypto::public_key tx_pub_key = currency::null_pkey;
       uint64_t tx_expiration_ts_median = 0;
-      uint64_t max_out_unlock_time = 0;
 
       void handle_incoming_tx_input(size_t transfer_index, const transfer_details& td, size_t input_index);
       void handle_incoming_tx_output(const currency::wallet_out_info& woi, size_t transfer_index = SIZE_MAX);
@@ -430,7 +428,6 @@ namespace tools
 
     void transfer(const std::vector<currency::tx_destination_entry>& dsts,
                   size_t fake_outputs_count, 
-                  uint64_t unlock_time, 
                   uint64_t fee, 
                   const std::vector<currency::extra_v>& extra, 
                   const std::vector<currency::attachment_v>& attachments, 
@@ -439,7 +436,6 @@ namespace tools
 
     void transfer(const std::vector<currency::tx_destination_entry>& dsts,
       size_t fake_outputs_count,
-      uint64_t unlock_time,
       uint64_t fee,
       const std::vector<currency::extra_v>& extra,
       const std::vector<currency::attachment_v>& attachments,
@@ -454,14 +450,12 @@ namespace tools
 
     void transfer(const std::vector<currency::tx_destination_entry>& dsts, 
                   size_t fake_outputs_count, 
-                  uint64_t unlock_time, 
                   uint64_t fee, 
                   const std::vector<currency::extra_v>& extra, 
                   const std::vector<currency::attachment_v>& attachments);
     
     void transfer(const std::vector<currency::tx_destination_entry>& dsts, 
                   size_t fake_outputs_count, 
-                  uint64_t unlock_time, 
                   uint64_t fee, 
                   const std::vector<currency::extra_v>& extra, 
                   const std::vector<currency::attachment_v>& attachments, 
@@ -596,7 +590,6 @@ namespace tools
     bool reset_history();
     bool reset_pending_keyimages();
     bool is_transfer_unlocked(const transfer_details& td) const;
-    bool is_transfer_unlocked(const transfer_details& td, bool for_pos_mining, uint64_t& stake_lock_time) const;
     void get_mining_history(wallet_public::mining_history& hist, uint64_t timestamp_from = 0);
     void set_core_runtime_config(const currency::core_runtime_config& pc);  
     currency::core_runtime_config& get_core_runtime_config();
@@ -737,7 +730,7 @@ private:
     std::string get_alias_for_address(const std::string& addr);
     std::vector<std::string> get_aliases_for_address(const std::string& addr);
     bool is_connected_to_net();
-    bool is_transfer_okay_for_pos(const transfer_details& tr, uint64_t& stake_unlock_time) const;
+    bool is_transfer_okay_for_pos(const transfer_details& tr) const;
     bool scan_not_compliant_unconfirmed_txs();
     const currency::transaction& get_transaction_by_id(const crypto::hash& tx_hash);
     void rise_on_transfer2(const wallet_public::wallet_transfer_info& wti);
@@ -998,8 +991,7 @@ namespace tools
     {
       auto& tr = it->second;
 
-      uint64_t stake_unlock_time = 0;
-      if (!is_transfer_okay_for_pos(tr, stake_unlock_time))
+      if (!is_transfer_okay_for_pos(tr))
         continue;
 
       
@@ -1039,7 +1031,6 @@ namespace tools
         if (do_pos_mining_iteration(cxt, ts))
         {
           cxt.index = it->first;
-          cxt.stake_unlock_time = stake_unlock_time;
           cxt.status = API_RETURN_CODE_OK;
           return true;
         }

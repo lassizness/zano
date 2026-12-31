@@ -1254,8 +1254,6 @@ bool MainWindow::money_transfer(const view::transfer_event_info& tei)
   }
   if (tei.ti.is_mining)
     msg += m_localization[localization_id_mined];
-  else if (tei.ti.unlock_time)
-    msg += m_localization[localization_id_locked];
 
   
   show_notification(title, msg);

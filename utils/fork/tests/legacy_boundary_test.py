@@ -8,14 +8,14 @@ RETIRED_PATHS = (
     "src/common/pre_download.h", "src/wallet/wrap_service.h",
     "src/p2p/maintainers_info_boost_serialization.h",
     "src/p2p/p2p_networks.h", "src/currency_core/genesis.cpp",
-    "src/currency_core/genesis.h", "utils/premine_config.json",
+    "src/currency_core/genesis.h", "src/crypto/chacha8_stream.c", "src/crypto/chacha8_stream.h", "utils/premine_config.json",
 )
 # These are retired interfaces, not arbitrary words such as 'legacy',
 # cryptographic domain-separation constants, legal notices, or test data.
 RETIRED_SOURCE = re.compile(
     r"\b(?:hardfork_id|ALLOW_DEBUG_COMMANDS|COMMAND_RPC_GET_RANDOM_OUTS\w*|"
     r"COMMAND_RPC_GET_RANDOM_OUTPUTS\w*|m_return_legacy_full|m_return_compact|"
-    r"m_client_version|maintainers_entry|wrap_service|global_whitelist|pre_download)\b"
+    r"m_client_version|maintainers_entry|wrap_service|global_whitelist|pre_download|chacha8|chacha_crypt_legacy|generate_chacha_key_legacy|unlock_time|SEED_PHRASE_V1_WORDS_COUNT)\b"
     r"|(?:get_random_outs\w*\.bin|--no-predownload)"
 )
 

@@ -468,9 +468,6 @@ namespace currency
     {
       CHECK_RPC_LIMITS(req.batches[i].heights.size(), RPC_LIMIT_CONFIDENTIAL_DECOYS - total_requested_items);
       total_requested_items += req.batches[i].heights.size();
-      CHECK_RPC_LIMITS(req.batches[i].global_offsets.size(), RPC_LIMIT_CONFIDENTIAL_DECOYS - total_requested_items);
-      total_requested_items += req.batches[i].global_offsets.size();
-      CHECK_RPC_LIMITS(req.batches[i].ring_size, RPC_LIMIT_CONFIDENTIAL_DECOYS);
     }
     res.status = API_RETURN_CODE_FAIL;
     if (!m_core.get_blockchain_storage().get_confidential_decoys(req, res))

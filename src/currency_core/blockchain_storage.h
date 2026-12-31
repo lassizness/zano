@@ -512,7 +512,6 @@ namespace currency
     bool validate_all_aliases_for_new_median_mode();
     bool print_tx_outputs_lookup(const crypto::hash& tx_id) const;
     uint64_t get_last_x_block_height(bool pos)const;
-    bool is_tx_spendtime_unlocked(uint64_t unlock_time)const;
     void set_db_l2_cache_size(uint64_t ceched_elements) const;
     //experimental
     void do_full_db_warm_up() const;

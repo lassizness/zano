@@ -443,18 +443,16 @@ namespace tools
       typedef std::vector<currency::tx_source_entry> sources_t;
       typedef std::vector<currency::tx_destination_entry> destinations_t;
 
-      explicit tx_not_constructed(std::string&& loc, const sources_t& sources, const destinations_t& destinations, uint64_t unlock_time, const std::unordered_map<crypto::public_key, size_t>& asset_dp)
+      explicit tx_not_constructed(std::string&& loc, const sources_t& sources, const destinations_t& destinations, const std::unordered_map<crypto::public_key, size_t>& asset_dp)
         : transfer_error(std::move(loc), "transaction was not constructed")
         , m_sources(sources)
         , m_destinations(destinations)
-        , m_unlock_time(unlock_time)
         , m_asset_decimal_point(asset_dp)
       {
       }
 
       const sources_t& sources() const { return m_sources; }
       const destinations_t& destinations() const { return m_destinations; }
-      uint64_t unlock_time() const { return m_unlock_time; }
       size_t get_decimal_point(crypto::public_key asset_id) const 
       {
         auto it = m_asset_decimal_point.find(asset_id);
@@ -510,7 +508,6 @@ namespace tools
           ss << " asset_id: " << dst.asset_id;
         }
 
-        ss << "\nunlock_time: " << m_unlock_time;
 
         return ss.str();
       }
@@ -518,7 +515,6 @@ namespace tools
     private:
       sources_t m_sources;
       destinations_t m_destinations;
-      uint64_t m_unlock_time;
       std::unordered_map<crypto::public_key, size_t> m_asset_decimal_point;
     };
     //----------------------------------------------------------------------------------------------------

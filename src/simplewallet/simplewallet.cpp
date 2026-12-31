@@ -1691,7 +1691,7 @@ bool simple_wallet::show_payments(const std::vector<std::string> &args)
 
   message_writer() << "                            payment                             \t" <<
     "                          transaction                           \t" <<
-    "  height\t       amount        \tunlock time";
+    "  height\t       amount";
 
   bool payments_found = false;
   for (const std::string& arg : args)
@@ -1721,8 +1721,7 @@ bool simple_wallet::show_payments(const std::vector<std::string> &args)
         arg << '\t' <<
         pd.m_tx_hash << '\t' <<
         std::setw(8) << pd.m_block_height << '\t' <<
-        std::setw(21) << print_money(pd.m_amount) << '\t' <<
-        pd.m_unlock_time;
+        std::setw(21) << print_money(pd.m_amount);
     }
 //     else
 //     {
@@ -3200,25 +3199,15 @@ int custom_seed_builder()
 
   account_base acc;
   acc.generate();
-  std::string pass_protected_or_not = "";
-  std::vector<unsigned char> binary_from_seed = tools::mnemonic_encoding::text2binary(seed_24);
-  if (!binary_from_seed.size())
+  const std::vector<unsigned char> binary_from_seed = tools::mnemonic_encoding::text2binary(seed_24);
+  if (binary_from_seed.size() != BRAINWALLET_DEFAULT_SEED_SIZE)
   {
-    success_msg_writer() << "The seed phrase you have provided is not correct. (Please keep in mind that seed words is not compatible with bip39 dictionary)";
+    success_msg_writer() << "Expected exactly 24 valid seed words (not BIP39).";
     return EXIT_FAILURE;
   }
-  std::vector<unsigned char> processed_binary_from_seed = binary_from_seed;
-  if (!passphrase.empty())
-  {
-    //encrypt seed phrase binary data
-    account_base::crypt_with_pass(&binary_from_seed[0], binary_from_seed.size(), &processed_binary_from_seed[0], passphrase);
-    pass_protected_or_not = "(secured with passphrase)";
-  }
-  {
-    pass_protected_or_not = "(!without passphrase!)";
-  }
-  const std::string new_seed = acc.get_seed_phrase(passphrase, processed_binary_from_seed);
-  
+  const std::string pass_protected_or_not = passphrase.empty() ? " (without passphrase)" : " (secured with passphrase)";
+  const std::string new_seed = acc.get_seed_phrase(passphrase, binary_from_seed);
+
   success_msg_writer_no_log() << "Here is your seed"  << pass_protected_or_not << "\n " << new_seed;
   return EXIT_SUCCESS;
 }
@@ -3262,44 +3251,16 @@ int seed_doctor()
     i++;
   }
 
-  if (words.size() == SEED_PHRASE_V1_WORDS_COUNT)
+  if (words.size() != SEED_PHRASE_WORDS_COUNT)
   {
-    // 24 seed words + one timestamp word = 25 total
-    success_msg_writer() << "SEED_PHRASE_V1_WORDS_COUNT, checksum is unavailable";
-    if (address.empty())
-    {
-      success_msg_writer() << "With SEED_PHRASE_V1_WORDS_COUNT and address unknown it's not enough information to recover it, sorry";
-      return EXIT_FAILURE;
-    }
-  }
-  else if (words.size() == SEED_PHRASE_V2_WORDS_COUNT)
-  {
-    // 24 seed words + one timestamp word + one flags & checksum = 26 total
-
-    success_msg_writer() << "SEED_PHRASE_V2_WORDS_COUNT, checksum is available";
-    check_summ_available = true;
-  }
-  else if (words.size() == 24)
-  {
-    //seed only with no date, add date to it
-    std::string zero_word = tools::mnemonic_encoding::word_by_num(0);  //zero_word is likely to be "like"
-    words.push_back(zero_word); //
-  }
-  else
-  {
-    success_msg_writer() << "Impossible to recover something with " << words.size() << " words only";
+    success_msg_writer() << "Seed doctor supports only 26-word unprotected native backups; do not brute-force encrypted backups.";
     return EXIT_FAILURE;
   }
-
+  check_summ_available = true;
   bool pass_protected = false;
   account_base::is_seed_password_protected(seed, pass_protected);
-  success_msg_writer() << "SECURED_SEED: " << (pass_protected ? "true" : "false");
-
   if (pass_protected)
-  {
-    success_msg_writer() << "Please enter seed passphrase(if passphrase is wrong then chances to correct seed recovery is nearly zero):";
-    std::getline(std::cin, passphrase);
-  }
+    return EXIT_FAILURE;
 
   size_t global_candidates_count = 0;
 

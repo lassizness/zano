@@ -243,14 +243,6 @@ int main()
   if (!t_unserializable_object_from_blob(decoded_alias, alias_wire) ||
       get_object_hash(boost::get<extra_alias_entry>(decoded_alias)) != get_object_hash(alias))
     return 35;
-  transaction no_timelock{};
-  set_tx_unlock_time(no_timelock, 0);
-  bool rejected_timelock = false;
-  try { set_tx_unlock_time(no_timelock, 1); }
-  catch (...) { rejected_timelock = true; }
-  if (!rejected_timelock || !no_timelock.extra.empty())
-    return 36;
-
   if (!check_native_proof_fixture(native_proof_mode::pow)) return 39;
   if (!check_native_proof_fixture(native_proof_mode::transfer)) return 40;
   if (!check_native_proof_fixture(native_proof_mode::pos)) return 41;
@@ -277,6 +269,59 @@ int main()
   duplicate_generation.vin.emplace_back(txin_gen{});
   duplicate_generation.vin.emplace_back(txin_gen{});
   if (validate_native_transaction_types(duplicate_generation)) return 4;
+
+  // Raw plaintext, obsolete frames and missing sender metadata are not native payloads.
+  transaction plaintext = tx;
+  tx_comment comment{};
+  comment.comment = "native private comment";
+  plaintext.extra.emplace_back(comment);
+  if (validate_native_transaction_types(plaintext)) return 50;
+  account_base sender, recipient, unrelated, restored;
+  sender.generate();
+  recipient.generate();
+  unrelated.generate();
+  const auto plain_seed = sender.get_seed_phrase("");
+  const auto protected_seed = sender.get_seed_phrase("native-test-password");
+  if (!restored.restore_from_seed_phrase(plain_seed, "") ||
+      restored.get_public_address() != sender.get_public_address() ||
+      !restored.restore_from_seed_phrase(protected_seed, "native-test-password") ||
+      restored.get_public_address() != sender.get_public_address() ||
+      restored.restore_from_seed_phrase(protected_seed, "wrong-password")) return 51;
+  const auto payload_key = keypair::generate();
+  transaction encrypted = tx;
+  encrypted.extra.clear();
+  encrypted.extra.emplace_back(payload_key.pub);
+  encrypted.extra.emplace_back(comment);
+  tx_service_attachment service{};
+  service.service_id = "native-test";
+  service.instruction = "private";
+  service.body = "confidential attachment";
+  service.flags = TX_SERVICE_ATTACHMENT_ENCRYPT_BODY | TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE;
+  encrypted.attachment.emplace_back(service);
+  encrypt_payload_items(encrypted, sender.get_keys(), recipient.get_public_address(), payload_key);
+  if (!validate_native_transaction_types(encrypted)) return 52;
+  auto contains_clear = [&](bool incoming, const account_base& account, const transaction& tst, bool expected_comment, bool expected_service)
+  {
+    std::vector<payload_items_v> items;
+    decrypt_payload_items(incoming, tst, account.get_keys(), items);
+    bool got_comment = false, got_service = false;
+    for (const auto& item : items)
+    {
+      if (const auto* c = boost::get<tx_comment>(&item))
+        got_comment = c->comment == comment.comment;
+      if (const auto* a = boost::get<tx_service_attachment>(&item))
+        got_service = a->body == service.body;
+    }
+    return got_comment == expected_comment && got_service == expected_service;
+  };
+  if (!contains_clear(true, recipient, encrypted, true, true) ||
+      !contains_clear(false, sender, encrypted, true, true) ||
+      !contains_clear(true, unrelated, encrypted, false, false)) return 53;
+  transaction corrupt_payload = encrypted;
+  boost::get<tx_service_attachment>(corrupt_payload.attachment.front()).body.back() ^= 1;
+  if (!contains_clear(true, recipient, corrupt_payload, true, false)) return 54;
+  recipient.make_account_watch_only();
+  if (!contains_clear(true, recipient, encrypted, true, false)) return 55;
 
   // Old gateway address prefixes must not be accepted as spend destinations.
   constexpr uint64_t retired_gateway_prefix = 0x5d05, retired_integrated_gateway_prefix = 0x5d06;
