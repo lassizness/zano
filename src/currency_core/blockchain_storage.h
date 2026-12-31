@@ -169,7 +169,12 @@ namespace currency
       // All outputs share one global index space. Each alternative block owns
       // a contiguous range beginning at first_output_index.
       uint64_t first_output_index = 0;
-      std::vector<tx_out_v> outputs;
+      struct indexed_output
+      {
+        tx_out_zarcanum output;
+        bool coinbase;
+      };
+      std::vector<indexed_output> outputs;
 
       //date added to alt chain storage
       uint64_t timestamp; 
@@ -274,7 +279,7 @@ namespace currency
 
     
     bool create_block_template(const account_public_address& miner_address, const blobdata& ex_nonce, block& b, wide_difficulty_type& di, uint64_t& height) const;
-    bool create_block_template(const account_public_address& miner_address, const account_public_address& stakeholder_address, const blobdata& ex_nonce, bool pos, const pos_entry& pe, fill_block_template_func_t custom_fill_block_template_func, block& b, wide_difficulty_type& di, uint64_t& height, tx_generation_context* miner_tx_tgc_ptr = nullptr) const;
+    bool create_block_template(const account_public_address& miner_address, const account_public_address& stakeholder_address, const blobdata& ex_nonce, bool pos, const pos_entry& pe, block& b, wide_difficulty_type& di, uint64_t& height, tx_generation_context* miner_tx_tgc_ptr = nullptr) const;
     bool create_block_template(const create_block_template_params& params, create_block_template_response& resp) const;
 
     bool have_block(const crypto::hash& id) const;
@@ -624,7 +629,7 @@ namespace currency
       const uint64_t pos_block_timestamp,
       const wide_difficulty_type& pos_difficulty,
       uint64_t& ki_lookuptime, 
-      uint64_t* p_max_related_block_height = nullptr) const;
+      uint64_t* p_max_related_block_height = nullptr, bool* all_explicit_native_ids = nullptr) const;
     bool validate_alt_block_txs(const block& b, const crypto::hash& id, std::unordered_set<crypto::key_image>& collected_keyimages, alt_block_extended_info& abei, const alt_chain_type& alt_chain, uint64_t split_height, uint64_t& ki_lookup_time_total) const;
     bool update_alt_out_indexes_for_tx_in_block(const transaction& tx, alt_block_extended_info& abei)const;
     bool get_transaction_from_pool_or_db(const crypto::hash& tx_id, std::shared_ptr<transaction>& tx_ptr, uint64_t min_allowed_block_height = 0) const;
@@ -680,8 +685,9 @@ namespace currency
     uint64_t calculate_output_index_at_height(uint64_t split_height) const;
     void do_erase_altblock(alt_chain_container::iterator it);
     uint64_t get_blockchain_launch_timestamp()const;
-    bool is_output_allowed_for_input(const tx_out_v& out_v, const txin_v& in_v, uint64_t top_minus_source_height) const;
-    bool is_output_allowed_for_input(const tx_out_zarcanum& out, const txin_v& in_v) const;
+    bool validate_ring_reference(const tx_out_zarcanum& out, const txin_v& input,
+      uint64_t source_version, uint64_t source_height, bool coinbase,
+      uint64_t candidate_height, bool check_coinage) const;
 
 
     //POS
@@ -731,6 +737,7 @@ namespace currency
     CRITICAL_REGION_LOCAL(m_read_lock);
     TIME_MEASURE_START_PD(tx_check_inputs_loop_scan_outputkeys_get_item_size);
 
+    const uint64_t candidate_height = m_db_blocks.size();
     uint64_t outputs_count = m_db_outputs.size();
     TIME_MEASURE_FINISH_PD(tx_check_inputs_loop_scan_outputkeys_get_item_size);
     if (!outputs_count)
@@ -767,15 +774,9 @@ namespace currency
       VARIANT_SWITCH_BEGIN(tx_ptr->tx.vout[n]);
       VARIANT_CASE_CONST(tx_out_zarcanum, out_zc)
       {
-        bool r = is_output_allowed_for_input(out_zc, verified_input);
-        CHECK_AND_ASSERT_MES(r, false, "Input and output are incompatible");
-
-        r = is_mixattr_applicable_for_fake_outs_counter(tx_ptr->tx.version, out_zc.mix_attr, key_offsets.size() - 1, this->get_core_runtime_config());
-        CHECK_AND_ASSERT_MES(r, false, "tx input ref #" << output_index << " violates mixin restrictions: tx.version = " << tx_ptr->tx.version << ", mix_attr = " << static_cast<uint32_t>(out_zc.mix_attr) << ", key_offsets.size = " << key_offsets.size());
-
-        bool legit_output_key = validate_output_key_legit(out_zc.stealth_address);
-        CHECK_AND_ASSERT_MES(legit_output_key, false, "tx input ref #" << output_index << " violates public key restrictions: tx.version = " << tx_ptr->tx.version << ", outtk.key = " << out_zc.stealth_address);
-
+        CHECK_AND_ASSERT_MES(validate_ring_reference(out_zc, verified_input, tx_ptr->tx.version,
+          tx_ptr->m_keeper_block_height, is_coinbase(tx_ptr->tx), candidate_height, scan_context.check_coinage_rule),
+          false, "Invalid referenced output #" << output_index);
 
         TIME_MEASURE_START_PD(tx_check_inputs_loop_scan_outputkeys_loop_handle_output);
         if (!vis.handle_output(tx_ptr, validated_tx, out_zc, n))
@@ -801,7 +802,7 @@ namespace currency
     { 
 
       
-      if (this->get_current_blockchain_size() - max_related_block_height < CURRENCY_NATIVE_MIN_COINAGE)
+      if (max_related_block_height >= candidate_height || candidate_height - max_related_block_height < CURRENCY_NATIVE_MIN_COINAGE)
       {
         LOG_ERROR("Coinage rule is broken (mainblock): current blockchain size = " << this->get_current_blockchain_size() << ", max_related_block_height = " << max_related_block_height << ", tx: " << get_transaction_hash(validated_tx));
         return false;

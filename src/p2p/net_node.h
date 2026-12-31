@@ -89,6 +89,7 @@ namespace nodetool
     bool send_stop_signal();
     bool timed_wait_server_stop(size_t mseconds_wait){ return m_net_server.timed_wait_server_stop(mseconds_wait); }
 
+    bool is_offline_mode() const { return m_offline_mode; }
     uint32_t get_this_peer_port(){return m_listenning_port;}
     t_payload_net_handler& get_payload_object();
 

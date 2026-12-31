@@ -11,13 +11,15 @@ The native branch is an independent development network, not a released mainnet.
 | Encryption | CPA1/OpenSSL is the sole active encryption format. Removed internal ChaCha stream, legacy KDF and its bypass, encrypted wallet files/archives, local app config and wallet-data RPC replaced by authenticated, domain-separated AEAD; mandatory scrypt for password-protected local storage. |
 | Wallet | Only current archive accepted; previous wallet files deliberately not auto-migrated. Current confidential output indexes and selection only; removed old transparent amount buckets and mixed-input fallback. Seed format itself unchanged. |
 | RPC | Canonical JSON-RPC endpoint, one submitblock object request, confidential output lookup by index, one binary confidential decoy method; no old duplicate JSON routes or amount-specific output statistics. Binary synchronization remains. |
-| Storage | Formation 113, DB 128.3, wallet cache 179, pool 147, P2P archive 129, peerlist 120. Flat output index; per-block counts and alternative-chain ranges replace amount-keyed data. New network ID derived from genesis and native-full-validation-v1. |
+| Storage | Formation 114, DB 129.3, wallet cache 180, pool 148, P2P archive 130, peerlist 121. Flat output index; per-block counts and alternative-chain ranges replace amount-keyed data. New network ID derived from genesis and native-ring-policy-v1. |
 | Network | Removed inherited minimum peer build 600, debug peer bypass, UPnP and NTP code/options; explicit peers and peer median time remain. No remote build-number schedule; network ID and native validation determine compatibility. |
 | Full node | Checkpoints and irreversible pruning removed, including RPC/P2P/CLI switches and validation bypasses. Full signatures/proofs/attachments retained. Ordinary service entries have one canonical attachment route; the old permanence flag is rejected. Stratum requires an actually synchronized core. |
 | Archive | Exact current versions, without transition macros or older layouts. Fixed serialization version emission/validation. |
-| Dead code / builds | Removed obsolete overloads, reward parameters, seed helpers, retired crypto and network source files and miniupnp gitlink. Replaced mandatory Python genesis configuration and boundary tests with CMake/Bash. |
+| Ring consensus | Main and alternative branches use the same reference checker, with exact candidate height, source height, coinbase maturity, output key, mix attributes, and minimum decoys. Alternative PoS also applies the last-PoW reference cutoff; ordinary alternative transactions check attachments and explicit asset IDs. |
+| Access policy | Removed historical signature RPC format label, weak-password and unauthenticated wallet-RPC flags, and arbitrary connectivity override. Explicit offline operation only on loopback; status reports offline, not synchronized. |
+| Dead code / builds | Removed obsolete overloads, reward parameters, seed helpers, retired crypto and network source files and miniupnp gitlink; unused CLSAG-GG and commented GGXG, test-only block-template callback, timestamp toggle, and test-generator access removed. Replaced mandatory Python genesis configuration and boundary tests with CMake/Bash. |
 | Native functionality retained | Assets, proof anchors, alias, marketplace, swap, payment IDs, maturity, confidential proofs, hybrid consensus, native CLI and wallet RPC. |
-| Verification | Source cleanup completed in one package; full linked build and fresh-chain acceptance still required. See NATIVE_INTEGRATION_GATE.md. |
+| Verification | Source cleanup and shared ring-policy correction complete for enumerated findings; full linked build and fresh-chain acceptance still required. See NATIVE_INTEGRATION_GATE.md. |
 
 ## Non-legacy elements deliberately preserved
 
@@ -31,7 +33,7 @@ The native branch is an independent development network, not a released mainnet.
 
 ## Verification
 
-- Current Bash source-boundary and shell syntax checks passed. CMake report generator/test and linked tests require the build environment. The native AEAD standalone executable covers all domains,
+- Current Bash source-boundary and shell syntax checks passed. CMake report generator/test and linked tests require the build environment. Standalone ring-policy boundary test passed under UBSan. The native AEAD standalone executable covers all domains,
   multi-record wallet archives, mutation, wrong context/password, truncation,
   reordering, and empty archives.
 - Native CTest includes linked proof/wire, RPC serializer and fork-choice tests.

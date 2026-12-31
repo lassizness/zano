@@ -46,7 +46,6 @@ namespace currency
   {
     const command_line::arg_descriptor<std::string> arg_rpc_bind_ip         ("rpc-bind-ip",         "", "127.0.0.1");
     const command_line::arg_descriptor<std::string> arg_rpc_bind_port       ("rpc-bind-port",       "", std::to_string(RPC_DEFAULT_PORT));
-    const command_line::arg_descriptor<bool> arg_rpc_ignore_offline_status  ("rpc-ignore-offline",  "Let rpc calls despite online/offline status");
     const command_line::arg_descriptor<bool> arg_rpc_enable_admin_api       ("rpc-enable-admin-api", "Enable API commands that can alter pool or daemon state (reset pool, remove txs, etc.)");
 
   }
@@ -55,7 +54,6 @@ namespace currency
   {
     command_line::add_arg(desc, arg_rpc_bind_ip);
     command_line::add_arg(desc, arg_rpc_bind_port);
-    command_line::add_arg(desc, arg_rpc_ignore_offline_status);
     command_line::add_arg(desc, arg_rpc_enable_admin_api);
   }
   //------------------------------------------------------------------------------------------------------------------------------
@@ -77,10 +75,8 @@ namespace currency
                 << "proxies that are properly configured with security measures--such as rate limiting--to protect the service.", LOG_LEVEL_0, LOG_COLOR_RED);
     }
     m_port = command_line::get_arg(vm, arg_rpc_bind_port);
-    if (command_line::has_arg(vm, arg_rpc_ignore_offline_status))
-    {
-      m_ignore_offline_status = command_line::get_arg(vm, arg_rpc_ignore_offline_status);
-    }
+    CHECK_AND_ASSERT_MES(!m_p2p.is_offline_mode() || m_bind_ip == "127.0.0.1" || m_bind_ip == "::1",
+      false, "Offline mode requires a loopback RPC bind address");
     if (command_line::has_arg(vm, arg_rpc_enable_admin_api))
     {
       m_enabled_admin_api = command_line::get_arg(vm, arg_rpc_enable_admin_api);
@@ -108,9 +104,9 @@ namespace currency
   //------------------------------------------------------------------------------------------------------------------------------
   bool core_rpc_server::check_core_ready_(const std::string& calling_method)
   {
-    if (m_ignore_offline_status)
+    if (m_p2p.is_offline_mode())
       return true;
-    if(!m_p2p.get_payload_object().is_synchronized())
+    if (!m_p2p.get_payload_object().is_synchronized() || !m_p2p.get_payload_object().get_synchronized_connections_count())
     {
       LOG_PRINT_L0("[" << calling_method << "]Core busy cz is_synchronized");
       return false;
@@ -149,19 +145,14 @@ namespace currency
     res.alias_count = m_core.get_blockchain_storage().get_aliases_count();
     res.current_max_allowed_block_size = m_core.get_blockchain_storage().get_current_comulative_blocksize_limit();
     res.version = PROJECT_VERSION_LONG;
-    if(m_ignore_offline_status)
-    { 
+    if (m_p2p.is_offline_mode())
+      res.daemon_network_state = COMMAND_RPC_GET_INFO::daemon_network_state_offline;
+    else if (!total_conn)
+      res.daemon_network_state = COMMAND_RPC_GET_INFO::daemon_network_state_connecting;
+    else if (m_p2p.get_payload_object().is_synchronized() && res.synchronized_connections_count)
       res.daemon_network_state = COMMAND_RPC_GET_INFO::daemon_network_state_online;
-    }
     else
-    {
-      if (!res.outgoing_connections_count)
-        res.daemon_network_state = COMMAND_RPC_GET_INFO::daemon_network_state_connecting;
-      else if (m_p2p.get_payload_object().is_synchronized())
-        res.daemon_network_state = COMMAND_RPC_GET_INFO::daemon_network_state_online;
-      else
-        res.daemon_network_state = COMMAND_RPC_GET_INFO::daemon_network_state_synchronizing;
-    }
+      res.daemon_network_state = COMMAND_RPC_GET_INFO::daemon_network_state_synchronizing;
     res.max_net_seen_height = std::max(m_p2p.get_payload_object().get_max_seen_height(), res.height);
     res.synchronization_start_height = std::min(m_p2p.get_payload_object().get_core_inital_height(), res.max_net_seen_height);
 
@@ -609,11 +600,9 @@ namespace currency
 
     if (!crypto::check_signature(h, pkey, req.sig))
     {
-      res.sig_format.clear();
       res.status = API_RETURN_CODE_FAIL;
       return true;
     }
-    res.sig_format = "v2";
     res.status = API_RETURN_CODE_OK;
     return true;
   }
@@ -621,11 +610,12 @@ namespace currency
   //------------------------------------------------------------------------------------------------------------------------------
   bool core_rpc_server::on_get_pos_mining_details(const COMMAND_RPC_GET_POS_MINING_DETAILS::request& req, COMMAND_RPC_GET_POS_MINING_DETAILS::response& res, connection_context& cntx)
   {
-    if (!m_ignore_offline_status && !m_p2p.get_connections_count())
+    if (!m_p2p.is_offline_mode() && !m_p2p.get_connections_count())
     {
       res.status = API_RETURN_CODE_DISCONNECTED;
       return true;
     }
+    CHECK_CORE_READY();
     res.pos_mining_allowed = true;
 
     res.pos_sequence_factor_is_good = true;
@@ -1036,7 +1026,7 @@ namespace currency
       tx_blob = req.tx_as_base64;
     }
 
-    if (!m_ignore_offline_status && !m_p2p.get_payload_object().get_synchronized_connections_count())
+    if (!m_p2p.is_offline_mode() && !m_p2p.get_payload_object().get_synchronized_connections_count())
     {
       LOG_PRINT_L0("[on_send_raw_tx]: Failed to send, daemon not connected to net");
       res.status = API_RETURN_CODE_DISCONNECTED;
@@ -1216,7 +1206,6 @@ namespace currency
     params.pe = req.pe;
     //params.pe.keyimage key image will be set in the wallet
     //params.pe.wallet_index is not included in serialization map, TODO: refactoring here
-    params.pcustom_fill_block_template_func = nullptr;
     if (req.explicit_transaction.size())
     {
       transaction tx = AUTO_VAL_INIT(tx);

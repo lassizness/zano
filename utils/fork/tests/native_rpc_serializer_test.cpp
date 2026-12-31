@@ -33,5 +33,9 @@ int main()
   assert(!accepts<transfer>(R"({"service_entries_permanent":true})"));
   using sweep = tools::wallet_public::COMMAND_SWEEP_BELOW::request;
   assert(!accepts<sweep>(R"({"payment_id_hex":""})"));
+  currency::COMMAND_VALIDATE_SIGNATURE::response signature_response{};
+  signature_response.status = "OK";
+  const auto json = epee::serialization::store_t_to_json(signature_response);
+  assert(json.find("status") != std::string::npos && json.find("sig_format") == std::string::npos);
   assert(!accepts<currency::pos_entry>(R"({"stake_unlock_time":0})"));
 }

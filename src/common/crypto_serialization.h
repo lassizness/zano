@@ -82,21 +82,6 @@ namespace crypto
     END_BOOST_SERIALIZATION()
   };
 
-  struct CLSAG_GG_signature_serialized : public CLSAG_GG_signature
-  {
-    BEGIN_SERIALIZE_OBJECT()
-      FIELD(c)
-      FIELD((std::vector<scalar_t>&)(r))
-      FIELD(K1)
-    END_SERIALIZE()
-
-    BEGIN_BOOST_SERIALIZATION()
-      BOOST_SERIALIZE(c)
-      BOOST_SERIALIZE((std::vector<scalar_t>&)(r))
-      BOOST_SERIALIZE(K1)
-    END_BOOST_SERIALIZATION()
-  };
-
   struct CLSAG_GGX_signature_serialized : public CLSAG_GGX_signature
   {
     BEGIN_SERIALIZE_OBJECT()

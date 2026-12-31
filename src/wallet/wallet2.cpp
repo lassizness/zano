@@ -2021,6 +2021,8 @@ bool wallet2::backup_keys(const std::string& path)
 //----------------------------------------------------------------------------------------------------
 bool wallet2::reset_password(const std::string& pass)
 {
+  if (!currency::validate_password(pass, WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH))
+    return false;
   m_password = pass;
   return true;
 }
@@ -2142,6 +2144,7 @@ void wallet2::assign_account(const currency::account_base& acc)
 //----------------------------------------------------------------------------------------------------
 void wallet2::generate(const std::wstring& path, const std::string& pass, bool auditable_wallet)
 {
+  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(currency::validate_password(pass, WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH), "Password does not meet wallet password policy");
   clear();
   prepare_file_names(path);
 
@@ -2160,6 +2163,7 @@ void wallet2::generate(const std::wstring& path, const std::string& pass, bool a
 //----------------------------------------------------------------------------------------------------
 void wallet2::restore(const std::wstring& path, const std::string& pass, const std::string& seed_or_tracking_seed, bool tracking_wallet, const std::string& seed_password)
 {
+  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(currency::validate_password(pass, WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH), "Password does not meet wallet password policy");
   bool r = false;
   clear();
   prepare_file_names(path);
@@ -2186,6 +2190,7 @@ void wallet2::restore(const std::wstring& path, const std::string& pass, const s
 //----------------------------------------------------------------------------------------------------
 void wallet2::restore(const std::wstring& path, const std::string& pass, const std::string& secret_derivation, bool is_auditabe_wallet, uint64_t creation_timestamp)
 {
+  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(currency::validate_password(pass, WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH), "Password does not meet wallet password policy");
   bool r = false;
   clear();
   prepare_file_names(path);
@@ -2304,6 +2309,9 @@ void wallet2::store(const std::wstring& path)
 //----------------------------------------------------------------------------------------------------
 void wallet2::store(const std::wstring& path_to_save, const std::string& password)
 {
+  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(password == m_password ||
+    currency::validate_password(password, WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH),
+    "Password does not meet wallet password policy");
   LOG_PRINT_L0("(before storing: pending_key_images: " << m_pending_key_images.size() << ", pki file elements: " << m_pending_key_images_file_container.size() << ", tx_keys: " << m_tx_keys.size() << ")");
 
   std::string ascii_path_to_save = epee::string_encoding::convert_to_ansii(path_to_save);
@@ -2409,6 +2417,7 @@ void wallet2::set_use_deffered_global_outputs(bool use)
 //----------------------------------------------------------------------------------------------------
 void wallet2::store_watch_only(const std::wstring& path_to_save, const std::string& password) const
 {
+  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(currency::validate_password(password, WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH), "Password does not meet wallet password policy");
   WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(path_to_save != m_wallet_file, "trying to save watch-only wallet to the same wallet file!");
   WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(!m_watch_only, "saving watch-only wallet into a watch-only wallet is not allowed");
 
@@ -6036,14 +6045,6 @@ void wallet2::process_genesis_if_needed(const currency::block& genesis, const st
 
   WLT_LOG_L2("Processing genesis block: " << genesis_hash);
   process_new_transaction(genesis.miner_tx, 0, genesis, pglobal_indexes);
-}
-//----------------------------------------------------------------------------------------------------
-void wallet2::set_genesis(const crypto::hash& genesis_hash)
-{
-  THROW_IF_TRUE_WALLET_EX(genesis_hash != gdefault_genesis, error::wallet_internal_error, "Wrong devnet genesis");
-  THROW_IF_TRUE_WALLET_EX(get_blockchain_current_size() != 1, error::wallet_internal_error, "Can't change wallet genesis hash once the blockchain has been populated");
-  WLT_LOG_L0("Changing genesis hash for wallet " << m_account.get_public_address_str() << ":" << ENDL << "    " << m_chain.get_genesis() << " -> " << genesis_hash);
-  m_chain.set_genesis(genesis_hash);
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::print_tx_sent_message(const currency::transaction& tx, const std::string& description, bool broadcasted, uint64_t fee /* = UINT64_MAX */)

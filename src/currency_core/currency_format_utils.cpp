@@ -15,6 +15,7 @@ using namespace epee;
 
 #include "print_fixed_point_helper.h"
 #include "currency_format_utils.h"
+#include "native_ring_policy.h"
 #include "native_reward_accounting.h"
 #include "currency_format_utils_transactions.h"
 #include "serialization/binary_utils.h"
@@ -632,9 +633,8 @@ namespace currency
   bool is_mixattr_applicable_for_fake_outs_counter(uint64_t out_tx_version, uint8_t mix_attr, uint64_t fake_outputs_count, const core_runtime_config& rtc)
   {
     CHECK_AND_ASSERT_MES(out_tx_version == CURRENT_TRANSACTION_VERSION, false, "Unsupported output transaction version");
-    if (mix_attr != CURRENCY_TO_KEY_OUT_FORCED_NO_MIX)
-      return fake_outputs_count >= rtc.minimum_decoys;
-    return fake_outputs_count == 0;
+    return native_ring_policy::decoy_count_allowed(mix_attr == CURRENCY_TO_KEY_OUT_FORCED_NO_MIX,
+      fake_outputs_count, rtc.minimum_decoys);
   }
   //---------------------------------------------------------------
   bool parse_amount(const std::string& str_amount_, uint64_t& amount, const size_t decimal_point /* = CURRENCY_DISPLAY_DECIMAL_POINT */)
@@ -2622,77 +2622,8 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
       }
     }
   }
-  void print_reward_change_short()
-  {
-//     std::cout << std::endl << "Reward change for 20 days:" << std::endl;
-//     std::cout << std::setw(10) << std::left << "day" << std::setw(19) << "block reward" << std::setw(19) << "generated coins" << std::endl;
-// 
-//     const boost::multiprecision::uint128_t& already_generated_coins = PREMINE_AMOUNT;
-//     //uint64_t total_money_supply = TOTAL_MONEY_SUPPLY;
-//     uint64_t h = 0;
-//     for (uint64_t day = 0; day != 20; ++day)
-//     {
-//       uint64_t emission_reward = 0;
-// 
-//       std::cout << std::left
-//         << std::setw(10) << day
-//         << std::setw(19) << print_money(emission_reward)
-//         << std::setw(4) << print_money(already_generated_coins)//std::string(std::to_string(GET_PERECENTS_BIG_NUMBERS((already_generated_coins), total_money_supply)) + "%")
-//         << std::endl;
-// 
-// 
-// 
-//       for (size_t i = 0; i != 720; i++)
-//       {
-//         h++;
-//         already_generated_coins += emission_reward;
-//           break;
-//       }
-//     }
-  }
-  
-  std::string print_reward_change_first_blocks(size_t n_of_first_blocks)
-  {
-    std::stringstream ss;
-    ss << std::endl << "Reward change for the first " << n_of_first_blocks << " blocks:" << std::endl;
-    ss << std::setw(10) << std::left << "block #" << std::setw(20) << "block reward" << std::setw(20) << "generated coins" << std::setw(8) << "type" << std::endl;
-
-    boost::multiprecision::uint128_t already_generated_coins = 0;
-    uint64_t total_generated_pos = 0;
-    uint64_t total_generated_pow = 0;
-
-    for (size_t h = 0; h != n_of_first_blocks; ++h)
-    {
-      bool is_pos = h < 10 ? false : h % 2 == 0;
-      uint64_t emission_reward = 0;
-
-      if (h == 0)
-      {
-        emission_reward = PREMINE_AMOUNT;
-      }
-      else
-      {
-        currency::get_block_reward(0, 0, emission_reward, h);
-        (is_pos ? total_generated_pos : total_generated_pow) += emission_reward;
-      }
-
-      already_generated_coins += emission_reward;
-
-      ss << std::left
-        << std::setw(10) << h
-        << std::setw(20) << currency::print_money(emission_reward)
-        << std::setw(20) << currency::print_money(already_generated_coins)
-        << std::setw(8) << (h == 0 ? "genesis" : (is_pos ? "PoS" : "PoW"))
-        << std::endl;
-    }
-    ss << "total generated PoW: " << currency::print_money(total_generated_pow) << std::endl;
-    ss << "total generated PoS: " << currency::print_money(total_generated_pos) << std::endl;
-    return ss.str();
-  }
-  //------------------------------------------------------------------
   void print_currency_details()
   {
-    //for future forks 
 
     std::cout << "Currency name: \t\t" << CURRENCY_NAME << "(" << CURRENCY_NAME_SHORT << ")" << std::endl;
     std::cout << "Money supply: \t\t " << CURRENCY_BLOCK_REWARD * CURRENCY_BLOCKS_PER_DAY * 365 << " coins per year" << std::endl;
@@ -2701,11 +2632,7 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
     std::cout << "Total blocks per day: \t" << CURRENCY_BLOCKS_PER_DAY << " seconds" << std::endl;
     std::cout << "Default p2p port: \t" << P2P_DEFAULT_PORT << std::endl;
     std::cout << "Default rpc port: \t" << RPC_DEFAULT_PORT << std::endl;
-#ifndef TEST_FAST_EMISSION_CURVE
     print_reward_change();
-#else
-    print_reward_change_short();
-#endif
   }
   //------------------------------------------------------------------
   std::string dump_patch(const std::map<uint64_t, crypto::hash>& patch)

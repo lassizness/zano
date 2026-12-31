@@ -132,8 +132,8 @@ if(DEFINED REPORT AND NOT REPORT STREQUAL "")
   set(has_genesis 1)
 endif()
 
-# Distinct network: full validation, fixed sync schema, no legacy peers.
-string(SHA256 digest "${network}:native-full-validation-v1:${genesis}")
+# Distinct network: shared ring-reference consensus, fixed sync schema, no legacy peers.
+string(SHA256 digest "${network}:native-ring-policy-v1:${genesis}")
 set(network_bytes "")
 foreach(i RANGE 0 15)
   math(EXPR offset "2 * ${i}")

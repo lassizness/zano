@@ -137,14 +137,12 @@ namespace currency
     bool get_aliases_from_tx_pool(std::list<extra_alias_entry>& aliases)const;
     bool get_aliases_from_tx_pool(std::map<std::string, size_t>& aliases)const;
     
-    bool remove_stuck_transactions(); // made public to be called from coretests
+    bool remove_stuck_transactions();
 
     void remove_incompatible_txs(); // made public to be called after the BCS is loaded and native rules are ready
 
     bool is_tx_blacklisted(const crypto::hash& id) const;
 
-#ifdef TX_POOL_USE_UNSECURE_TEST_FUNCTIONS
-#endif
 
   private:
     bool on_tx_add(crypto::hash tx_id, const transaction& tx, bool kept_by_block);

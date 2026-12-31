@@ -654,7 +654,7 @@ namespace
       currency::t_currency_protocol_handler<currency::core>* protocol = dynamic_cast<currency::t_currency_protocol_handler<currency::core>*>(proto);
       if (!protocol)
         return false;
-      return protocol->is_synchronized();
+      return protocol->is_synchronized() && protocol->get_synchronized_connections_count() != 0;
     }
 
     void set_vdiff_params(const vdiff_params_t& p)

@@ -40,7 +40,6 @@ namespace currency
     
     void set_rpc_chain_handler(epee::net_utils::http::i_chain_handler* prpc_chain_handler) { m_prpc_chain_handler = prpc_chain_handler; }
     bool on_get_blocks_direct(const COMMAND_RPC_GET_BLOCKS_DIRECT::request& req, COMMAND_RPC_GET_BLOCKS_DIRECT::response& res, connection_context& cntx);
-    void set_ignore_connectivity_status(bool ignore) { m_ignore_offline_status = ignore;}
     void set_enabled_admin_api(bool enabled) { m_enabled_admin_api = enabled; }
 
     bool on_get_height(const COMMAND_RPC_GET_HEIGHT::request& req, COMMAND_RPC_GET_HEIGHT::response& res, connection_context& cntx);
@@ -194,7 +193,6 @@ namespace currency
     bc_services::bc_offers_service& m_of;
     std::string m_port;
     std::string m_bind_ip;
-    bool m_ignore_offline_status = false;
     bool m_enabled_admin_api = false;
     epee::net_utils::http::i_chain_handler* m_prpc_chain_handler = nullptr;
   };

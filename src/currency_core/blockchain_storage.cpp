@@ -22,6 +22,7 @@
 #include "common/command_line.h"
 
 #include "blockchain_storage.h"
+#include "native_ring_policy.h"
 #include "native_reward_accounting.h"
 #include "native_proof_anchor.h"
 #include "currency_format_utils.h"
@@ -1144,7 +1145,7 @@ bool blockchain_storage::create_block_template(const account_public_address& min
                                                wide_difficulty_type& diffic, 
                                                uint64_t& height) const
 {
-  return create_block_template(miner_address, miner_address, ex_nonce, false, pos_entry(), nullptr, b, diffic, height);
+  return create_block_template(miner_address, miner_address, ex_nonce, false, pos_entry(), b, diffic, height);
 }
 //------------------------------------------------------------------
 bool blockchain_storage::create_block_template(const account_public_address& miner_address,
@@ -1152,7 +1153,6 @@ bool blockchain_storage::create_block_template(const account_public_address& min
                                                const blobdata& ex_nonce,
                                                bool pos,
                                                const pos_entry& pe,
-                                               fill_block_template_func_t custom_fill_block_template_func,
                                                block& b,
                                                wide_difficulty_type& diffic,
                                                uint64_t& height,
@@ -1164,7 +1164,6 @@ bool blockchain_storage::create_block_template(const account_public_address& min
   params.ex_nonce = ex_nonce;
   params.pos = pos;
   params.pe = pe;
-  params.pcustom_fill_block_template_func = custom_fill_block_template_func;
   create_block_template_response resp = AUTO_VAL_INIT(resp);
   bool r = create_block_template(params, resp);
 
@@ -1184,7 +1183,6 @@ bool blockchain_storage::create_block_template(const create_block_template_param
   bool pos = params.pos;
   pos_entry pe = params.pe; 
 
-  fill_block_template_func_t* pcustom_fill_block_template_func = params.pcustom_fill_block_template_func;
 
   uint64_t& height = resp.height;
   block& b = resp.b;
@@ -1224,7 +1222,7 @@ bool blockchain_storage::create_block_template(const create_block_template_param
 
   // check PoW block timestamp against the current blockchain timestamp median -- if it's not okay, don't create a new block
   // TODO (performance) both get_next_diff_conditional and get_last_n_blocks_timestamps obtains last N blocks, consider data reusing -- sowle
-  if (!pos && !params.ignore_pow_ts_check)
+  if (!pos)
   {
     uint64_t median_ts = get_last_n_blocks_timestamps_median(BLOCKCHAIN_TIMESTAMP_CHECK_WINDOW);
     if (b.timestamp < median_ts)
@@ -1241,11 +1239,8 @@ bool blockchain_storage::create_block_template(const create_block_template_param
 
   size_t txs_size = 0;
   uint64_t fee = 0;
-  bool block_filled = false;
-  if (pcustom_fill_block_template_func == nullptr)
-    block_filled = m_tx_pool.fill_block_template(b, pos, median_size, already_generated_coins, txs_size, fee, height, params.explicit_txs);
-  else
-    block_filled = (*pcustom_fill_block_template_func)(b, pos, median_size, already_generated_coins, txs_size, fee, height);
+  const bool block_filled = m_tx_pool.fill_block_template(b, pos, median_size, already_generated_coins,
+    txs_size, fee, height, params.explicit_txs);
 
   if (!block_filled)
   {
@@ -4543,33 +4538,12 @@ void blockchain_storage::do_full_db_warm_up() const
 struct outputs_visitor
 {
   blockchain_storage::scan_for_keys_context& m_scan_context;
-  const blockchain_storage& m_bch;
-
-  outputs_visitor(const blockchain_storage& bch, blockchain_storage::scan_for_keys_context& scan_context)
+  explicit outputs_visitor(blockchain_storage::scan_for_keys_context& scan_context)
     : m_scan_context(scan_context)
-    , m_bch(bch)
   {}
 
-  bool handle_output(std::shared_ptr<const transaction_chain_entry> source_tx_ptr, const transaction&, const tx_out_v& out_v, uint64_t out_i)
+  bool handle_output(std::shared_ptr<const transaction_chain_entry>, const transaction&, const tx_out_v& out_v, uint64_t)
   {
-    // Native coinbase outputs mature by confirmation count.
-    {
-      if (is_coinbase(source_tx_ptr->tx))
-      {
-        uint64_t required_confirmations = m_bch.get_core_runtime_config().min_coinstake_age;
-        uint64_t source_tx_block_height = source_tx_ptr->m_keeper_block_height;
-        uint64_t current_blockchain_size = m_bch.get_current_blockchain_size();
-        CHECK_AND_ASSERT_MES(current_blockchain_size >= source_tx_block_height, false, "internal error: current_blockchain_size=" << current_blockchain_size << " is less than source_tx_block_height=" << source_tx_block_height);
-        uint64_t confirmations = current_blockchain_size - source_tx_block_height;
-        if (confirmations < required_confirmations)
-        {
-          LOG_PRINT_L0("Source coinbase tx output #" << out_i << " has only " << confirmations << " confirmations, required are " << required_confirmations);
-          return false;
-        }
-      }
-    }
-    
-
     const auto* out_zc = boost::get<tx_out_zarcanum>(&out_v);
     CHECK_AND_ASSERT_MES(out_zc, false, "Unexpected referenced output type");
     m_scan_context.zc_outs.push_back(*out_zc);
@@ -4587,7 +4561,7 @@ bool blockchain_storage::get_output_keys_for_input_with_checks(const transaction
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
 
-  outputs_visitor vi(*this, scan_context);
+  outputs_visitor vi(scan_context);
   return scan_outputkeys_for_indexes(tx, verifying_input, vi, max_related_block_height, scan_context);
 }
 //------------------------------------------------------------------
@@ -4609,7 +4583,7 @@ bool blockchain_storage::check_tx_input(const transaction& tx, size_t in_index, 
   }
 
 
-  // here we don't need to check zc_in.k_image validity because it is checked in verify_CLSAG_GG()
+  // here we don't need to check zc_in.k_image validity because it is checked in verify_CLSAG_GGX()
 
   CHECK_AND_ASSERT_MES(scan_contex.zc_outs.size() == zc_in.key_offsets.size(), false, "incorrect number of referenced outputs found: " << scan_contex.zc_outs.size() << ", while " << zc_in.key_offsets.size() << " is expected.");
   CHECK_AND_ASSERT_MES(in_index < tx.signatures.size(), false, "tx.signatures.size (" << tx.signatures.size() << ") is less than or equal to in_index (" << in_index << ")");
@@ -6159,7 +6133,7 @@ bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
   const uint64_t pos_block_timestamp,
   const wide_difficulty_type& pos_difficulty,
   uint64_t& ki_lookuptime,
-  uint64_t* p_max_related_block_height /* = nullptr */) const
+  uint64_t* p_max_related_block_height, bool* all_explicit_native_ids) const
 {
   // Main and alt chain outline:
   //
@@ -6248,18 +6222,26 @@ bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
   vector<crypto::CLSAG_GGX_input_ref_t> zc_input_ring;                          // ZC outputs
   vector<crypto::CLSAG_GGXXG_input_ref_t> zarcanum_input_ring;                  // Zarcanum outputs
 
-  auto add_output_to_the_ring = [&](const tx_out_v& out_v, size_t index, uint64_t top_minus_source_height) -> bool {
-    const auto* zo = boost::get<tx_out_zarcanum>(&out_v);
-    CHECK_AND_ASSERT_MES(zo, false, "Unexpected alt-chain referenced output");
+  CHECK_AND_ASSERT_MES(alt_chain.size() <= std::numeric_limits<uint64_t>::max() - split_height, false, "Alternative height overflow");
+  const uint64_t candidate_height = split_height + alt_chain.size();
+
+  // All resolved references, whether from the common ancestor or the
+  // alternative branch, must satisfy the exact same main-chain rules.
+  auto add_output_to_the_ring = [&](const tx_out_zarcanum& out, uint64_t source_version,
+    uint64_t source_height, bool coinbase) -> bool
+  {
+    CHECK_AND_ASSERT_MES(validate_ring_reference(out, input_v, source_version, source_height,
+      coinbase, candidate_height, true), false, "Invalid alternative ring reference");
+    max_related_block_height = std::max(max_related_block_height, source_height);
+    if (all_explicit_native_ids && *all_explicit_native_ids &&
+      crypto::point_t(out.blinded_asset_id).modify_mul8().to_public_key() != native_coin_asset_id)
+      *all_explicit_native_ids = false;
     if (pos_miner_tx)
-      zarcanum_input_ring.emplace_back(zo->stealth_address, zo->amount_commitment, zo->blinded_asset_id, zo->concealing_point);
+      zarcanum_input_ring.emplace_back(out.stealth_address, out.amount_commitment, out.blinded_asset_id, out.concealing_point);
     else
-      zc_input_ring.emplace_back(zo->stealth_address, zo->amount_commitment, zo->blinded_asset_id);
+      zc_input_ring.emplace_back(out.stealth_address, out.amount_commitment, out.blinded_asset_id);
     return true;
   };
-
-
-  uint64_t height_of_current_alt_block = alt_chain.size() ? alt_chain.back()->second.height + 1 : split_height + 1;
 
   for (size_t pk_n = 0; pk_n < abs_key_offsets.size(); ++pk_n)
   {
@@ -6277,24 +6259,12 @@ bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
         const uint64_t first = (*alt_it)->second.first_output_index;
         if (offset_gindex >= first)
         {
-          //source tx found in altchain
-          //GOT IT!!
-          //TODO: At the moment we ignore check of mix_attr against mixing to simplify alt chain check, but in future consider it for stronger validation
-          uint64_t local_offset = offset_gindex - first;
-          auto& alt_outputs = (*alt_it)->second.outputs;            
+          const uint64_t local_offset = offset_gindex - first;
+          const auto& alt_outputs = (*alt_it)->second.outputs;
           CHECK_AND_ASSERT_MES(local_offset < alt_outputs.size(), false, "Alternative global output index is out of range");
-          const tx_out_v& out_in_alt = alt_outputs[local_offset];
-          
-          uint64_t height_of_source_block = (*alt_it)->second.height;
-          CHECK_AND_ASSERT_MES(height_of_current_alt_block > height_of_source_block, false, "Intenral error: height_of_current_alt_block > height_of_source_block failed");
-          uint64_t top_minus_source_height = height_of_current_alt_block - height_of_source_block;
-
-          bool r = is_output_allowed_for_input(out_in_alt, input_v, top_minus_source_height);
-          CHECK_AND_ASSERT_MES(r, false, "Input and output incompatible type");
-
-          r = add_output_to_the_ring(out_in_alt, pk_n, top_minus_source_height);
-          CHECK_AND_ASSERT_MES(r, false, "offset #" << pk_n << ": add_output_to_the_ring failed");
-          
+          const auto& entry = alt_outputs[local_offset];
+          CHECK_AND_ASSERT_MES(add_output_to_the_ring(entry.output, CURRENT_TRANSACTION_VERSION,
+            (*alt_it)->second.height, entry.coinbase), false, "Invalid alternative output #" << pk_n);
           found = true;
           break;
         }
@@ -6315,40 +6285,12 @@ bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
     const tx_out_v& out_in_main = p->tx.vout[out_n];
     output_tx_entries.push_back(p); // keeping the ownership till the end
 
-    uint64_t height_of_source_block = p->m_keeper_block_height;
-    CHECK_AND_ASSERT_MES(height_of_current_alt_block > height_of_source_block, false, "Intenral error: height_of_current_alt_block > height_of_source_block failed");
-    uint64_t top_minus_source_height = height_of_current_alt_block - height_of_source_block;
-
-    uint8_t mix_attr = 0;
-    if (get_mix_attr_from_tx_out_v(out_in_main, mix_attr))
-    {
-      // having a confidential output
-      bool mixattr_ok = is_mixattr_applicable_for_fake_outs_counter(p->tx.version, mix_attr, abs_key_offsets.size() - 1, this->get_core_runtime_config());
-      CHECK_AND_ASSERT_MES(mixattr_ok, false, "input offset #" << pk_n << " violates mixin restrictions: mix_attr = " << static_cast<uint32_t>(mix_attr) << ", input's key_offsets.size = " << abs_key_offsets.size());
-    }
-
-    // case b4 (make sure source tx in the main chain is preceding split point, otherwise this referece is invalid)
-    r = p->m_keeper_block_height < split_height;
-    CHECK_AND_ASSERT_MES(r, false, "input offset #" << pk_n << " refers to main chain tx " << tx_id << " at height " << p->m_keeper_block_height << " while split height is " << split_height);
-
-    r = is_output_allowed_for_input(out_in_main, input_v, top_minus_source_height);
-    CHECK_AND_ASSERT_MES(r, false, "Input and output incompatible type");
-
-    r = add_output_to_the_ring(out_in_main, pk_n, top_minus_source_height);
-    CHECK_AND_ASSERT_MES(r, false, "offset #" << pk_n << ": add_output_to_the_ring failed");
-
-    if (max_related_block_height < p->m_keeper_block_height)
-      max_related_block_height = p->m_keeper_block_height;
-
-    // make sure it was actually found
-
-    // let's disable this check due to missing equal check in main chain validation code
-
-    //CHECK_AND_ASSERT_MES(pk != null_pkey, false, "Can't determine output public key for offset " << pk_n << " in related tx: " << tx_id << ", out_n = " << out_n);
+    CHECK_AND_ASSERT_MES(p->m_keeper_block_height < split_height, false,
+      "Input refers to a main-chain output after the split");
+    const auto* out = boost::get<tx_out_zarcanum>(&out_in_main);
+    CHECK_AND_ASSERT_MES(out && add_output_to_the_ring(*out, p->tx.version,
+      p->m_keeper_block_height, is_coinbase(p->tx)), false, "Invalid common-ancestor output #" << pk_n);
   }
-
-
-
 
   // do input checks (attachment_info, ring signature and extra signature, etc.)
   VARIANT_SWITCH_BEGIN(input_v);
@@ -6361,6 +6303,8 @@ bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
       uint64_t last_pow_block_height = 0;
       r = build_stake_modifier(sm, alt_chain, split_height, nullptr, &last_pow_block_height);
       CHECK_AND_ASSERT_MES(r, false, "failed to build_stake_modifier");
+      CHECK_AND_ASSERT_MES(max_related_block_height <= last_pow_block_height, false,
+        "Stake references an output newer than the last PoW block");
       r = build_kernel(input_key_image, sk, sm, pos_block_timestamp);
       CHECK_AND_ASSERT_MES(r, false, "failed to build kernel_stake");
       crypto::hash kernel_hash = crypto::cn_fast_hash(&sk, sizeof(sk));
@@ -6395,31 +6339,20 @@ bool blockchain_storage::validate_alt_block_input(const transaction& input_tx,
   if (p_max_related_block_height != nullptr)
     *p_max_related_block_height = max_related_block_height;
 
-  uint64_t alt_bl_h = split_height + alt_chain.size() + 1;
-  {
-    if (alt_bl_h - max_related_block_height < CURRENCY_NATIVE_MIN_COINAGE)
-    {
-      LOG_ERROR("Coinage rule broken(altblock): h = " << alt_bl_h << ", max_related_block_height=" << max_related_block_height << ", tx: " << input_tx_hash);
-      return false;
-    }
-  }
-
-  
-  // TODO: consider checking input_tx for valid extra attachment info as it's checked in check_tx_inputs()
   return true;
 }
 //------------------------------------------------------------------
-bool blockchain_storage::is_output_allowed_for_input(const tx_out_v& out_v, const txin_v& in_v, uint64_t top_minus_source_height) const
+bool blockchain_storage::validate_ring_reference(const tx_out_zarcanum& out, const txin_v& input,
+  uint64_t source_version, uint64_t source_height, bool coinbase,
+  uint64_t candidate_height, bool check_coinage) const
 {
-  const auto* out = boost::get<tx_out_zarcanum>(&out_v);
-  CHECK_AND_ASSERT_MES(out, false, "Unexpected referenced output type");
-  return is_output_allowed_for_input(*out, in_v);
-}
-//------------------------------------------------------------------
-bool blockchain_storage::is_output_allowed_for_input(const tx_out_zarcanum& out, const txin_v& in_v) const
-{
-  CHECK_AND_ASSERT_MES(in_v.type() == typeid(txin_zc_input), false, "tx_out_zarcanum can only be referenced by txin_zc_input, not by " << in_v.type().name());
-  return true;
+  const auto* zc = boost::get<txin_zc_input>(&input);
+  CHECK_AND_ASSERT_MES(zc && source_version == CURRENT_TRANSACTION_VERSION, false, "Unexpected referenced output or input type/version");
+  CHECK_AND_ASSERT_MES(validate_output_key_legit(out.stealth_address), false, "Invalid referenced output key");
+  const auto& config = get_core_runtime_config();
+  return native_ring_policy::reference_allowed(candidate_height, source_height, coinbase, config.min_coinstake_age,
+    check_coinage, CURRENCY_NATIVE_MIN_COINAGE, out.mix_attr == CURRENCY_TO_KEY_OUT_FORCED_NO_MIX,
+    zc->key_offsets.size(), config.minimum_decoys);
 }
 //------------------------------------------------------------------
 bool blockchain_storage::get_transaction_from_pool_or_db(const crypto::hash& tx_id, std::shared_ptr<transaction>& tx_ptr, uint64_t min_allowed_block_height /* = 0 */) const
@@ -6446,7 +6379,7 @@ bool blockchain_storage::update_alt_out_indexes_for_tx_in_block(const transactio
   for (const auto& ov : tx.vout)
     CHECK_AND_ASSERT_MES(ov.type() == typeid(tx_out_zarcanum), false, "Non-native alternative-chain output");
   for (const auto& ov : tx.vout)
-    abei.outputs.emplace_back(boost::get<tx_out_zarcanum>(ov));
+    abei.outputs.push_back({boost::get<tx_out_zarcanum>(ov), is_coinbase(tx)});
   return true;
 }
 //------------------------------------------------------------------
@@ -6490,10 +6423,8 @@ bool blockchain_storage::validate_alt_block_txs(const block& b, const crypto::ha
 
     ki_lookup_time_total += ki_lookup;
 
-    {
-      CHECK_AND_ASSERT_MES(height - max_related_block_height >= CURRENCY_NATIVE_MIN_COINAGE, false, "Coinage rule broken (altblock): h = " <<
-        abei.height << ", max_related_block_height=" << max_related_block_height << ", miner tx: " << get_transaction_hash(b.miner_tx));
-    }
+    CHECK_AND_ASSERT_MES(native_ring_policy::age_at_least(height, max_related_block_height, CURRENCY_NATIVE_MIN_COINAGE),
+      false, "Coinage rule broken in alternative PoS block");
   }
   CHECK_AND_ASSERT_MES(update_alt_out_indexes_for_tx_in_block(b.miner_tx, abei), false, "Failed to index alternative miner transaction outputs");
 
@@ -6515,12 +6446,13 @@ bool blockchain_storage::validate_alt_block_txs(const block& b, const crypto::ha
 
     fees.push_back(get_tx_fee(tx));
 
+    bool all_explicit_native_ids = true;
     for (size_t n = 0; n < tx.vin.size(); ++n)
     {
       if (tx.vin[n].type() == typeid(txin_zc_input))
       {
         uint64_t ki_lookup = 0;
-        r = validate_alt_block_input(tx, collected_keyimages, id, tx_id, n, split_height, alt_chain, alt_chain_block_ids, 0, 0 /* <= both are not required for normal txs*/, ki_lookup);
+        r = validate_alt_block_input(tx, collected_keyimages, id, tx_id, n, split_height, alt_chain, alt_chain_block_ids, 0, 0, ki_lookup, nullptr, &all_explicit_native_ids);
         CHECK_AND_ASSERT_MES(r, false, "tx " << tx_id << ", input #" << n << ": validation failed");
         ki_lookup_time_total += ki_lookup;
       }
@@ -6530,6 +6462,10 @@ bool blockchain_storage::validate_alt_block_txs(const block& b, const crypto::ha
       }
     }
 
+    CHECK_AND_ASSERT_MES((get_tx_flags(tx) & TX_FLAG_SIGNATURE_MODE_SEPARATE) ||
+      validate_attachment_info(tx.extra, tx.attachment, false), false, "Invalid alternative transaction attachments");
+    CHECK_AND_ASSERT_MES(check_tx_explicit_asset_id_rules(tx, all_explicit_native_ids), false,
+      "Invalid alternative transaction explicit asset IDs");
     CHECK_AND_ASSERT_MES(validate_native_transaction(tx, tx_id, height), false, "tx " << tx_id << ": fixed protocol validation failed");
     
     // Updating abei (and not updating alt_chain) during this cycle is safe because txs in the same block can't reference one another,

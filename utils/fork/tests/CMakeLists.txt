@@ -12,6 +12,7 @@ set(native_test_targets
   native_rpc_fields_test
   native_rpc_origin_test
   native_fork_choice_test
+  native_ring_policy_test
   native_rpc_serializer_test
 )
 

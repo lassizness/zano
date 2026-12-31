@@ -16,20 +16,12 @@ static_assert(crypto::bpp_crypto_trait_ZC_out::c_bpp_values_max == CURRENCY_TX_M
 #define CRYPTO_HDS_OUT_ASSET_BLINDING_MASK          "ZANO_HDS_OUT_ASSET_BLIND_MASK__"
 #define CRYPTO_HDS_OUT_CONCEALING_POINT             "ZANO_HDS_OUT_CONCEALING_POINT__"
                                                     
-#define CRYPTO_HDS_CLSAG_GG_LAYER_0                 "ZANO_HDS_CLSAG_GG_LAYER_ZERO___"
-#define CRYPTO_HDS_CLSAG_GG_LAYER_1                 "ZANO_HDS_CLSAG_GG_LAYER_ONE____"
-#define CRYPTO_HDS_CLSAG_GG_CHALLENGE               "ZANO_HDS_CLSAG_GG_CHALLENGE____"
                                                     
 #define CRYPTO_HDS_CLSAG_GGX_LAYER_0                "ZANO_HDS_CLSAG_GGX_LAYER_ZERO__"
 #define CRYPTO_HDS_CLSAG_GGX_LAYER_1                "ZANO_HDS_CLSAG_GGX_LAYER_ONE___"
 #define CRYPTO_HDS_CLSAG_GGX_LAYER_2                "ZANO_HDS_CLSAG_GGX_LAYER_TWO___"
 #define CRYPTO_HDS_CLSAG_GGX_CHALLENGE              "ZANO_HDS_CLSAG_GGX_CHALLENGE___"
                                                     
-#define CRYPTO_HDS_CLSAG_GGXG_LAYER_0               "ZANO_HDS_CLSAG_GGXG_LAYER_ZERO_"
-#define CRYPTO_HDS_CLSAG_GGXG_LAYER_1               "ZANO_HDS_CLSAG_GGXG_LAYER_ONE__"
-#define CRYPTO_HDS_CLSAG_GGXG_LAYER_2               "ZANO_HDS_CLSAG_GGXG_LAYER_TWO__"
-#define CRYPTO_HDS_CLSAG_GGXG_LAYER_3               "ZANO_HDS_CLSAG_GGXG_LAYER_THREE"
-#define CRYPTO_HDS_CLSAG_GGXG_CHALLENGE             "ZANO_HDS_CLSAG_GGXG_CHALLENGE__"
                                                     
 #define CRYPTO_HDS_CLSAG_GGXXG_LAYER_0              "ZANO_HDS_CLSAG_GGXXG_LAYER_ZERO"
 #define CRYPTO_HDS_CLSAG_GGXXG_LAYER_1              "ZANO_HDS_CLSAG_GGXXG_LAYER_ONE_"

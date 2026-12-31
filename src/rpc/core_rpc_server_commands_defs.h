@@ -893,6 +893,7 @@ namespace currency
       daemon_network_state_loading_core = 3,
       daemon_network_state_internal_error = 4,
       daemon_network_state_unloading_core = 5,
+      daemon_network_state_offline = 6,
     };
 
     struct response
@@ -966,7 +967,7 @@ namespace currency
         KV_SERIALIZE(current_blocks_median)      // TODO
         KV_SERIALIZE(alias_count)                DOC_DSCR("The total number of unique aliases registered on the blockchain. Aliases are alternate, human-readable names associated with addresses.") DOC_EXMP(1653) DOC_END
         KV_SERIALIZE(current_max_allowed_block_size) DOC_DSCR("Current maximum allowed cummulative block size in bytes.") DOC_EXMP(250000) DOC_END
-        KV_SERIALIZE(daemon_network_state)       DOC_DSCR("Current network state of the daemon, which could be connecting, synchronizing, online, loading core, internal error, unloading core, or downloading database.") DOC_EXMP(2) DOC_END
+        KV_SERIALIZE(daemon_network_state)       DOC_DSCR("Current network state of the daemon, which could be connecting, synchronizing, online, loading core, internal error, unloading core, or explicitly offline.") DOC_EXMP(2) DOC_END
         KV_SERIALIZE(synchronization_start_height) DOC_DSCR("Blockchain height at which the current synchronization process started. Indicates the starting point for catching up to the network's latest state.") DOC_EXMP(2555000) DOC_END
         KV_SERIALIZE(max_net_seen_height)        DOC_DSCR("Maximum blockchain height observed in the network by this node.") DOC_EXMP(2555743) DOC_END
         KV_SERIALIZE(default_fee)                DOC_DSCR("Default fee for transactions.") DOC_EXMP(10000000000) DOC_END
@@ -1482,7 +1483,7 @@ namespace currency
         KV_SERIALIZE_VAL_POD_AS_BLOB(sm)         //DOC_DSCR("Stake modifier object used in PoS mining calculations.") DOC_END
         KV_SERIALIZE(pos_basic_difficulty)       DOC_DSCR("Current PoS difficulty.") DOC_END
         KV_SERIALIZE(starter_timestamp)          DOC_DSCR("Timestamp from which timestamps are evaluated for meeting PoS win condition.") DOC_END
-        KV_SERIALIZE(pos_mining_allowed)         DOC_DSCR("Indicates whether PoS mining is currently allowed, which may be restricted under certain blockchain conditions or in testnets.") DOC_END
+        KV_SERIALIZE(pos_mining_allowed)         DOC_DSCR("Indicates whether PoS mining is currently allowed, which may be restricted under certain blockchain conditions.") DOC_END
         KV_SERIALIZE(pos_sequence_factor_is_good) DOC_DSCR("Indicates whether the PoS sequence factor is at a level that allows for continued PoS mining, requiring a PoW block to reset if too high.") DOC_END
         KV_SERIALIZE(status)                     DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
         KV_SERIALIZE_VAL_POD_AS_BLOB(last_block_hash) //DOC_DSCR("Hash of the most recent block in the blockchain.") DOC_END
@@ -2008,10 +2009,8 @@ namespace currency
     struct response
     {
       std::string status;
-      std::string sig_format;
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(status)                     DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
-        KV_SERIALIZE(sig_format)                 DOC_DSCR("Format of the provided signature if validation was successful. Either 'v2' (domain-separated signature) or '' if validation failed.") DOC_EXMP("v2") DOC_END
       END_KV_SERIALIZE_MAP()
     };
   };

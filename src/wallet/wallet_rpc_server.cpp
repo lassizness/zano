@@ -86,7 +86,6 @@ namespace tools
   const command_line::arg_descriptor<std::string> wallet_rpc_server::arg_miner_text_info      ("miner-text-info",     "Set block extra text info");
   const command_line::arg_descriptor<bool>        wallet_rpc_server::arg_deaf_mode            ("deaf",                "Put wallet into 'deaf' mode make it ignore any rpc commands(usable for safe PoS mining)");
   const command_line::arg_descriptor<std::string> wallet_rpc_server::arg_jwt_secret           ("jwt-secret",          "Enables JWT auth over secret string provided");
-  const command_line::arg_descriptor<bool>        wallet_rpc_server::arg_unsecure_no_auth     ("unsecure-no-auth",    "Acknowledge running the RPC server without authentication. Use only use when you understand the risk.");
 
   void wallet_rpc_server::init_options(boost::program_options::options_description& desc)
   {
@@ -95,7 +94,6 @@ namespace tools
     command_line::add_arg(desc, arg_miner_text_info);
     command_line::add_arg(desc, arg_deaf_mode);
     command_line::add_arg(desc, arg_jwt_secret);
-    command_line::add_arg(desc, arg_unsecure_no_auth);
   }
   //------------------------------------------------------------------------------------------------------------------------------
   wallet_rpc_server::wallet_rpc_server(std::shared_ptr<wallet2> wptr):
@@ -226,10 +224,10 @@ namespace tools
     if (epee::string_tools::string_to_num_fast(m_port, port_num) && port_num == 0)
       do_server_init = false;
 
-    if (do_server_init && m_jwt_secret.empty() && !m_deaf && !command_line::has_arg(vm, arg_unsecure_no_auth))
+    if (do_server_init && m_jwt_secret.empty() && !m_deaf)
     {
-      LOG_PRINT_YELLOW("Running wallet RPC server without --jwt-secret is INSECURE: every endpoint would be reachable without authentication." << ENDL
-        << "Use --jwt-secret <secret> to enable JWT auth, --deaf to disable all handlers, or --unsecure-no-auth to acknowledge the risk.", LOG_LEVEL_0);
+      LOG_PRINT_YELLOW("Wallet RPC requires a JWT secret; refusing to start external handlers without authentication." << ENDL
+        << "Provide --jwt-secret <secret> or use --deaf to disable all handlers.", LOG_LEVEL_0);
       return false;
     }
 
@@ -293,7 +291,7 @@ namespace tools
   bool wallet_rpc_server::handle_http_request(const epee::net_utils::http::http_request_info& query_info, epee::net_utils::http::http_response_info& response, epee::net_utils::connection_context_base& conn_context, bool& call_found, documentation& docs)
   {
     
-    // No browser extension or browser-origin caller is authorized, even in explicitly unauthenticated mode.
+    // No browser extension or browser-origin caller is authorized, for any external HTTP caller.
     if (conn_context.m_connection_id != RPC_INTERNAL_CLI_CONTEXT &&
         !native_rpc::server_to_server_origin(query_info.m_header_info.m_etc_fields))
     {
@@ -302,9 +300,9 @@ namespace tools
       response.m_response_comment = "Forbidden";
       return true;
     }
-    if (m_jwt_secret.size() && conn_context.m_connection_id != RPC_INTERNAL_CLI_CONTEXT)
+    if (conn_context.m_connection_id != RPC_INTERNAL_CLI_CONTEXT)
     {
-      if (!auth_http_request(query_info, response, conn_context))
+      if (m_jwt_secret.empty() || !auth_http_request(query_info, response, conn_context))
       {
         call_found = true;
         response.m_response_code    = 401;

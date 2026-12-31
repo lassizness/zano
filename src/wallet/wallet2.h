@@ -79,9 +79,6 @@ const uint64_t WALLET_MINIMUM_HEIGHT_UNSET_CONST = std::numeric_limits<uint64_t>
 #define WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(cond, msg) THROW_IF_FALSE_WALLET_INT_ERR_EX(cond, "[W:" << m_log_prefix << "] " << msg)
 #define WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(cond, msg) THROW_IF_FALSE_WALLET_CMN_ERR_EX(cond, "[W:" << m_log_prefix << "] " << msg)
 #define WLT_THROW_IF_FALSE_WALLET_EX_MES(cond, exception_t, msg, ...) THROW_IF_FALSE_WALLET_EX_MES(cond, exception_t, "[W:" << m_log_prefix << "] " << msg, ## __VA_ARGS__)
-
-class test_generator;
-
 namespace tools
 {
 #pragma pack(push, 1)
@@ -116,12 +113,6 @@ namespace tools
     virtual void on_mw_get_wallets(std::vector<wallet_public::wallet_entry_info>& wallets) {}
     virtual bool on_mw_select_wallet(uint64_t wallet_id) { return true; }
   };
-
-
-
-  class test_generator;
-
-
   /*
   This structure aggregates all variables that hold current wallet synchronization state and could be reset 
   */
@@ -540,12 +531,7 @@ namespace tools
     bool try_mint_pos(const currency::account_public_address& miner_address); // block reward will be sent to miner_address, stake will be returned back to the wallet
     bool do_one_pos_mining_cycle(std::atomic<bool>& stop, std::function<bool()> idle_condition_cb, const currency::core_runtime_config& runtime_config);
     bool do_one_pos_mining_cycle(std::atomic<bool>& stop, std::function<bool()> idle_condition_cb, const currency::core_runtime_config& runtime_config, const currency::account_public_address& miner_address);
-    //for unit tests
-    friend class ::test_generator;
-    
-    //next functions in public area only becausce of test_generator
-    //TODO: Need refactoring - remove it back to private zone 
-    void set_genesis(const crypto::hash& genesis_hash);
+  private:
     bool prepare_and_sign_pos_block(const mining_context& cxt, uint64_t full_block_reward, const currency::pos_entry& pe, currency::tx_generation_context& miner_tx_tgc, currency::block& b) const;
     bool prepare_pos_zc_input_and_ring(const transfer_details& td, const currency::tx_out_zarcanum& stake_out, currency::txin_zc_input& stake_input,
       std::vector<currency::confidential_decoy_data::out_entry>& decoy_storage, std::vector<crypto::CLSAG_GGXXG_input_ref_t>& ring, uint64_t& secret_index) const;
@@ -559,6 +545,7 @@ namespace tools
       const crypto::hash& bl_id,
       uint64_t height);
     
+  public:
     bool get_pos_entries(std::vector<currency::pos_entry>& entries); // TODO: make it const
     size_t get_pos_entries_count();
 
@@ -852,8 +839,6 @@ private:
 #else 
       = 0;
 #endif
-    //this needed to access wallets state in coretests, for creating abnormal blocks and tranmsactions
-    friend class test_generator;
   }; // class wallet2
 
 } // namespace tools
