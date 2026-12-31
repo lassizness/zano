@@ -214,7 +214,6 @@ namespace currency
     std::string m_enable_block_socks5_relay_proxy;
     std::string m_block_relay_url;
     bool m_concise_mode = false;
-    bool m_allow_legacy_payment_id_size = false;
     
     crypto::hash m_password_hash;
     uint64_t m_password_salt;

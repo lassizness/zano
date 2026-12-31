@@ -4,6 +4,7 @@ set(native_test_targets
   modern_protocol_config_test
   genesis_manifest_test
   native_reward_accounting_test
+  native_payment_id_test
   native_transaction_terms_test
   pos_wallet_policy_test
   proof_anchor_codec_test

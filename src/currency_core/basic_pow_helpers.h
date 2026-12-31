@@ -19,7 +19,6 @@
 #include "difficulty.h"
 //#include "offers_services_helpers.h"
 #include "rpc/core_rpc_server_commands_defs.h"
-#include "bc_payments_id_service.h"
 #include "bc_attachments_helpers_basic.h"
 #include "blockchain_storage_basic.h"
 

@@ -26,7 +26,7 @@ using namespace epee;
 #include "common/int-util.h"
 #include "common/base58.h"
 #include "bc_offers_service_basic.h"
-#include "bc_payments_id_service.h"
+#include "native_payment_id.h"
 #include "bc_attachments_helpers.h"
 #include "bc_block_datetime_service.h"
 #include "genesis.h"
@@ -956,19 +956,13 @@ namespace currency
   //---------------------------------------------------------------
   bool convert_payment_id(const payment_id_t& payment_id, uint64_t& result)
   {
-    if (payment_id.size() > CURRENCY_INTRINSIC_PAYMENT_ID_SIZE)
-      return false;
-    epee::string_tools::get_pod_from_strbuff(std::string(CURRENCY_INTRINSIC_PAYMENT_ID_SIZE - payment_id.size(), '\0') + payment_id, result);
-    return true;
+    static_assert(CURRENCY_INTRINSIC_PAYMENT_ID_SIZE == native_payment_id::wire_size);
+    return native_payment_id::decode(payment_id, result);
   }
   //---------------------------------------------------------------
   payment_id_t convert_payment_id(uint64_t intrinsic_payment_id)
   {
-    payment_id_t result;
-    if (intrinsic_payment_id == 0)
-      return result;
-    epee::string_tools::append_pod_to_strbuff(intrinsic_payment_id, result);
-    return result;
+    return native_payment_id::encode(intrinsic_payment_id);
   }
   //---------------------------------------------------------------
   bool get_uint16_from_tx_derivation_hint(const tx_derivation_hint& dh, uint16_t& hint)
@@ -2783,19 +2777,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     return true;
   }
   //---------------------------------------------------------------
-  bool set_payment_id_to_tx(std::vector<attachment_v>& att, const std::string& payment_id)
-  {
-    if (!is_payment_id_size_ok(payment_id))
-      return false;
-
-    tx_service_attachment tsa = AUTO_VAL_INIT(tsa);
-    tsa.service_id = BC_PAYMENT_ID_SERVICE_ID;
-    tsa.body = payment_id;
-    tsa.flags = TX_SERVICE_ATTACHMENT_ENCRYPT_BODY;
-    att.push_back(tsa);
-    return true;
-  }
-  //---------------------------------------------------------------
   bool validate_output_key_legit(const crypto::public_key& k)
   {
     if (currency::null_pkey == k)
@@ -3350,7 +3331,7 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
   bool fill_block_rpc_details(block_rpc_extended_info& pei_rpc, const block_extended_info& bei_chain, const crypto::hash& h, uint64_t reward, bool reward_known)
   {
     pei_rpc.difficulty = bei_chain.difficulty.convert_to<std::string>();
-    pei_rpc.cumulative_diff_adjusted = bei_chain.cumulative_diff_adjusted.convert_to<std::string>();
+    pei_rpc.cumulative_diff_precise_adjusted = bei_chain.cumulative_diff_precise_adjusted.convert_to<std::string>();
     pei_rpc.cumulative_diff_precise = bei_chain.cumulative_diff_precise.convert_to<std::string>();
     pei_rpc.block_cumulative_size = bei_chain.block_cumulative_size;
     pei_rpc.timestamp = bei_chain.bl.timestamp;
@@ -3499,11 +3480,19 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     return true;
   }
   //-----------------------------------------------------------------------
-  bool is_payment_id_size_ok(const payment_id_t& payment_id, bool allow_legacy_payment_id_size /* = true */)
+  bool is_native_payment_id(const payment_id_t& payment_id)
   {
-    if (!allow_legacy_payment_id_size)
-      return payment_id.size() <= CURRENCY_INTRINSIC_PAYMENT_ID_SIZE;
-    return payment_id.size() <= BC_PAYMENT_ID_SERVICE_SIZE_MAX;
+    return native_payment_id::valid(payment_id);
+  }
+  //-----------------------------------------------------------------------
+  payment_id_t generate_payment_id()
+  {
+    uint64_t value = 0;
+    do
+    {
+      crypto::generate_random_bytes(sizeof(value), &value);
+    } while (value == 0);
+    return convert_payment_id(value);
   }
   //-----------------------------------------------------------------------
   bool is_address_like_wrapped(const std::string& addr)
@@ -3515,6 +3504,8 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
   //-----------------------------------------------------------------------
   std::string get_account_address_as_str(const account_public_address& addr, const payment_id_t& payment_id /* = payment_id_t{} */)
   {
+    if (!is_native_payment_id(payment_id))
+      return {};
     if (payment_id.empty())
     {
       if (addr.flags == 0)
@@ -3568,9 +3559,9 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
       return false;
     }
 
-    if (blob.size() > sizeof(account_public_address) + BC_PAYMENT_ID_SERVICE_SIZE_MAX)
+    if (blob.size() > sizeof(account_public_address) + CURRENCY_INTRINSIC_PAYMENT_ID_SIZE)
     {
-      LOG_PRINT_L1("Address " << str << " has invalid format: blob size is " << blob.size() << " which is more, than allowed " << sizeof(account_public_address) + BC_PAYMENT_ID_SERVICE_SIZE_MAX);
+      LOG_PRINT_L1("Address " << str << " has invalid format: blob size is " << blob.size() << " which is more, than allowed " << sizeof(account_public_address) + CURRENCY_INTRINSIC_PAYMENT_ID_SIZE);
       return false;
     }
 
@@ -3600,12 +3591,16 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     }
     else if (prefix == CURRENCY_PUBLIC_INTEG_ADDRESS_BASE58_PREFIX)
     {
+      if (blob.size() != sizeof(account_public_address_old) + CURRENCY_INTRINSIC_PAYMENT_ID_SIZE)
+        return false;
       payment_id = blob.substr(sizeof(account_public_address_old));
       blob = blob.substr(0, sizeof(account_public_address_old));
       parse_as_old_format = true;
     }
     else if (prefix == CURRENCY_PUBLIC_AUDITABLE_INTEG_ADDRESS_BASE58_PREFIX || prefix == CURRENCY_PUBLIC_INTEG_ADDRESS_V2_BASE58_PREFIX)
     {
+      if (blob.size() != sizeof(account_public_address) + CURRENCY_INTRINSIC_PAYMENT_ID_SIZE)
+        return false;
       payment_id = blob.substr(sizeof(account_public_address));
       blob = blob.substr(0, sizeof(account_public_address));
       parse_as_old_format = false;
@@ -3635,9 +3630,9 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
       }
     }
 
-    if (payment_id.size() > BC_PAYMENT_ID_SERVICE_SIZE_MAX)
+    if (!is_native_payment_id(payment_id))
     {
-      LOG_PRINT_L1("Failed to parse address from \"" << str << "\": payment id size exceeded: " << payment_id.size());
+      LOG_PRINT_L1("Invalid native payment ID");
       return false;
     }
 
@@ -3680,7 +3675,7 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
   //---------------------------------------------------------------
   bool parse_payment_id_from_hex_str(const std::string& payment_id_str, payment_id_t& payment_id)
   {
-    return epee::string_tools::parse_hexstr_to_binbuff(payment_id_str, payment_id);
+    return epee::string_tools::parse_hexstr_to_binbuff(payment_id_str, payment_id) && !payment_id.empty() && is_native_payment_id(payment_id);
   }
   //-----------------------------------------------------------------------
   bool generate_key_derivation(const address_v& addr_v, const crypto::secret_key& tx_secret_key, crypto::key_derivation& derivation)
@@ -4013,7 +4008,7 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
   //-----------------------------------------------------------------------------------------------------
   void convert_balance_change_to_subtrasfers(tools::wallet_public::wallet_transfer_info& wti, const std::map<uint64_t, std::unordered_map<crypto::public_key, boost::multiprecision::int128_t>>& total_balance_change_per_payment_id)
   {
-    // no legacy tx-wide payment id specified -- handle intrinsic payment ids
+    // Group native output amounts by payment ID.
     for (const auto& [intrinsic_payment_id, aid_to_balance_change] : total_balance_change_per_payment_id)
     {
       //bool has_balance_increase = false;

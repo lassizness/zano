@@ -28,9 +28,10 @@ namespace boost
     template<class archive_t>
     void serialize(archive_t & ar, currency::block_extended_info& ei, const unsigned int version)
     {
+      if (version != CURRENT_BLOCK_EXTENDED_INFO_ARCHIVE_VER)
+        throw std::runtime_error("Unsupported block extended info archive version");
       ar & ei.bl;
       ar & ei.height;
-      ar & ei.cumulative_diff_adjusted;
       ar & ei.cumulative_diff_precise;
       ar & ei.difficulty;
       ar & ei.block_cumulative_size;

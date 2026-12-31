@@ -97,7 +97,6 @@ namespace tools
     command_line::add_arg(desc, arg_deaf_mode);
     command_line::add_arg(desc, arg_jwt_secret);
     command_line::add_arg(desc, arg_unsecure_no_auth);
-    command_line::add_arg(desc, command_line::arg_allow_legacy_payment_id_size);
   }
   //------------------------------------------------------------------------------------------------------------------------------
   wallet_rpc_server::wallet_rpc_server(std::shared_ptr<wallet2> wptr):
@@ -106,7 +105,6 @@ namespace tools
     , m_do_mint(false)
     , m_deaf(false)
     , m_last_wallet_store_height(0)
-    , m_allow_legacy_payment_id_size(false)
   {}
   //------------------------------------------------------------------------------------------------------------------------------
   wallet_rpc_server::wallet_rpc_server(i_wallet_provider* provider_ptr):
@@ -114,7 +112,6 @@ namespace tools
     , m_do_mint(false)
     , m_deaf(false)
     , m_last_wallet_store_height(0)
-    , m_allow_legacy_payment_id_size(false)
   {}
   //------------------------------------------------------------------------------------------------------------------------------
 //   std::shared_ptr<wallet2> wallet_rpc_server::get_wallet()
@@ -207,7 +204,6 @@ namespace tools
       w.get_wallet()->set_miner_text_info(command_line::get_arg(vm, arg_miner_text_info));
     }
 
-    m_allow_legacy_payment_id_size = command_line::has_arg(vm, command_line::arg_allow_legacy_payment_id_size);
 
 
     return true;
@@ -443,64 +439,7 @@ namespace tools
     WALLET_RPC_CATCH_TRY_ENTRY();
   }
   //------------------------------------------------------------------------------------------------------------------------------
-  template<typename t_from, typename t_to>
-  void copy_wallet_transfer_info_old_container(const t_from& from_c, t_to& to_c)
-  {
-    for (const auto& item : from_c)
-    {
-      to_c.push_back(wallet_public::wallet_transfer_info_old());
-      *static_cast<wallet_public::wallet_transfer_info*>(&to_c.back()) = item;
-    }
-  }
-  //------------------------------------------------------------------------------------------------------------------------------
   bool wallet_rpc_server::on_get_recent_txs_and_info(const wallet_public::COMMAND_RPC_GET_RECENT_TXS_AND_INFO::request& req, wallet_public::COMMAND_RPC_GET_RECENT_TXS_AND_INFO::response& res, epee::json_rpc::error& er, connection_context& cntx)
-  {
-    //this is legacy api, should be removed after successful transition to HF4 
-    wallet_public::COMMAND_RPC_GET_RECENT_TXS_AND_INFO2::response rsp2 = AUTO_VAL_INIT(rsp2);
-    WALLET_RPC_BEGIN_TRY_ENTRY();
-    
-    on_get_recent_txs_and_info2(req, rsp2, er, cntx);
-    res.pi = rsp2.pi;
-    res.total_transfers = rsp2.total_transfers;
-    res.last_item_index = rsp2.last_item_index;
-    copy_wallet_transfer_info_old_container(rsp2.transfers, res.transfers);   
-    return true;
-    WALLET_RPC_CATCH_TRY_ENTRY();
-  }
-  //------------------------------------------------------------------------------------------------------------------------------
-  bool wallet_rpc_server::on_get_recent_txs_and_info2(const wallet_public::COMMAND_RPC_GET_RECENT_TXS_AND_INFO2::request& req, wallet_public::COMMAND_RPC_GET_RECENT_TXS_AND_INFO2::response& res, epee::json_rpc::error& er, connection_context& cntx)
-  {
-    WALLET_RPC_BEGIN_TRY_ENTRY();
-    if (req.update_provision_info)
-    {
-      res.pi.balance = w.get_wallet()->balance(res.pi.unlocked_balance);
-      res.pi.transfer_entries_count = w.get_wallet()->get_transfer_entries_count();
-      res.pi.transfers_count = w.get_wallet()->get_recent_transfers_total_count();
-      res.pi.curent_height = w.get_wallet()->get_top_block_height();
-    }
-
-    // collect data in modern wti format, then convert to the required legacy _v2
-    std::vector<wallet_public::wallet_transfer_info> transfers;
-
-    if (req.offset == 0 && !req.exclude_unconfirmed)
-      w.get_wallet()->get_unconfirmed_transfers(transfers, req.exclude_mining_txs);
-
-    bool start_from_end = true;
-    if (req.order == ORDER_FROM_BEGIN_TO_END)
-    {
-      start_from_end = false;
-    }
-    w.get_wallet()->get_recent_transfers_history(transfers, req.offset, req.count, res.total_transfers, res.last_item_index, req.exclude_mining_txs, start_from_end);
-
-    res.transfers.reserve(transfers.size());
-    for(auto&& ur_wti : transfers)
-      res.transfers.push_back(std::move(static_cast<wallet_public::wallet_transfer_info_v2&>(ur_wti)));
-
-    return true;
-    WALLET_RPC_CATCH_TRY_ENTRY();
-  }
-  //------------------------------------------------------------------------------------------------------------------------------
-  bool wallet_rpc_server::on_get_recent_txs_and_info3(const wallet_public::COMMAND_RPC_GET_RECENT_TXS_AND_INFO3::request& req, wallet_public::COMMAND_RPC_GET_RECENT_TXS_AND_INFO3::response& res, epee::json_rpc::error& er, connection_context& cntx)
   {
     WALLET_RPC_BEGIN_TRY_ENTRY();
     if (req.update_provision_info)
@@ -657,11 +596,10 @@ namespace tools
     if (!req.payment_id.empty())
     {
       er.code = WALLET_RPC_ERROR_CODE_WRONG_PAYMENT_ID;
-      er.message = std::string("tx-wide payment id you provided is now deprecated: ") + req.payment_id;
+      er.message = std::string("Transaction-wide payment ID is not supported; use a destination payment ID: ") + req.payment_id;
       return false; ///
     }
 
-    std::string legacy_tx_wide_payment_id;
 
     construct_tx_param ctp = w.get_wallet()->get_default_construct_tx_param_inital();
     if (!req.proof_anchor_root.empty())
@@ -696,7 +634,7 @@ namespace tools
       return true;
     };
     
-    bool r = currency::rpc_fill_destinations_helper(req.destinations, ctp.dsts, ctp.extra, er, legacy_tx_wide_payment_id, m_allow_legacy_payment_id_size,
+    bool r = currency::rpc_fill_destinations_helper(req.destinations, ctp.dsts, ctp.extra, er,
       w.get_wallet()->get_account().get_public_address(), cb_get_address);
 
     if (!r)
@@ -704,28 +642,7 @@ namespace tools
       // er is already filled inside rpc_fill_destinations_helper
       return false;
     }
-    std::vector<currency::tx_destination_entry>& dsts = ctp.dsts;
-    std::vector<currency::attachment_v>& attachments = ctp.attachments;
     std::vector<currency::extra_v>& extra = ctp.extra;
-    if (!legacy_tx_wide_payment_id.empty())
-    {
-      for(size_t i = 0; i < dsts.size(); ++i)
-      {
-        if (dsts[i].payment_id != 0)
-        {
-          er.code = WALLET_RPC_ERROR_CODE_WRONG_PAYMENT_ID;
-          er.message = std::string("legacy payment id ") + legacy_tx_wide_payment_id + " conflicts with intrinsic payment id for destination #" + epee::string_tools::num_to_string_fast(i);
-          return false;
-        }
-      }
-      if (!currency::set_payment_id_to_tx(attachments, legacy_tx_wide_payment_id))
-      {
-        er.code = WALLET_RPC_ERROR_CODE_WRONG_PAYMENT_ID;
-        er.message = std::string("legacy payment id ") + legacy_tx_wide_payment_id + " is invalid and can't be set";
-        return false;
-      }
-    }
-
     if (!req.comment.empty())
     {
       currency::tx_comment comment{};
@@ -901,17 +818,16 @@ namespace tools
       return false;
     }
 
-    if (!currency::is_payment_id_size_ok(payment_id, m_allow_legacy_payment_id_size))
+    if (!currency::is_native_payment_id(payment_id))
     {
       er.code = WALLET_RPC_ERROR_CODE_WRONG_PAYMENT_ID;
-      er.message = std::string("given payment id is too long: \'") + req.payment_id + "\'";
+      er.message = std::string("payment ID must be exactly eight bytes and not all zero: \'") + req.payment_id + "\'";
       return false;
     }
 
     if (payment_id.empty())
     {
-      payment_id = std::string(8, ' ');
-      crypto::generate_random_bytes(payment_id.size(), &payment_id.front());
+      payment_id = currency::generate_payment_id();
     }
 
     res.integrated_address = currency::get_account_address_as_str(w.get_wallet()->get_account().get_public_address(), payment_id);
@@ -925,7 +841,7 @@ namespace tools
     WALLET_RPC_BEGIN_TRY_ENTRY();
     currency::account_public_address addr;
     std::string payment_id;
-    if (!currency::get_account_address_and_payment_id_from_str(addr, payment_id, req.integrated_address))
+    if (!currency::get_account_address_and_payment_id_from_str(addr, payment_id, req.integrated_address) || payment_id.empty())
     {
       er.code = WALLET_RPC_ERROR_CODE_WRONG_ADDRESS;
       er.message = std::string("invalid integrated address given: \'") + req.integrated_address + "\'";
@@ -944,7 +860,7 @@ namespace tools
     if (!req.payment_id_hex.empty())
     {
       er.code = WALLET_RPC_ERROR_CODE_WRONG_PAYMENT_ID;
-      er.message = std::string("tx-wide payment id you provided is now deprecated: ") + req.payment_id_hex;
+      er.message = std::string("Transaction-wide payment ID is not supported; use a destination payment ID: ") + req.payment_id_hex;
       return false;
     }
 
@@ -1031,18 +947,7 @@ namespace tools
     return true;
   }
 
-  bool wallet_rpc_server::on_search_for_transactions(const wallet_public::COMMAND_RPC_SEARCH_FOR_TRANSACTIONS_LEGACY::request& req, wallet_public::COMMAND_RPC_SEARCH_FOR_TRANSACTIONS_LEGACY::response& res, epee::json_rpc::error& er, connection_context& cntx)
-  {
-    wallet_public::COMMAND_RPC_SEARCH_FOR_TRANSACTIONS::response res_origin;
-    bool r = this->on_search_for_transactions2(req, res_origin, er, cntx);
-    copy_wallet_transfer_info_old_container(res_origin.in, res.in);
-    copy_wallet_transfer_info_old_container(res_origin.out, res.out);
-    copy_wallet_transfer_info_old_container(res_origin.pool, res.pool);
-
-    return r;
-  }
-  //------------------------------------------------------------------------------------------------------------------------------
-  bool wallet_rpc_server::on_search_for_transactions2(const wallet_public::COMMAND_RPC_SEARCH_FOR_TRANSACTIONS::request& req, wallet_public::COMMAND_RPC_SEARCH_FOR_TRANSACTIONS::response& res, epee::json_rpc::error& er, connection_context& cntx)
+  bool wallet_rpc_server::on_search_for_transactions(const wallet_public::COMMAND_RPC_SEARCH_FOR_TRANSACTIONS::request& req, wallet_public::COMMAND_RPC_SEARCH_FOR_TRANSACTIONS::response& res, epee::json_rpc::error& er, connection_context& cntx)
   {
     WALLET_RPC_BEGIN_TRY_ENTRY();
     bool tx_id_specified = req.tx_id != currency::null_hash;
@@ -1360,10 +1265,11 @@ namespace tools
       bool do_split = true;
       uint64_t total_amount     = rpc_destinations.front().amount;
       std::string first_address = rpc_destinations.front().address;
+      const uint64_t first_payment_id = rpc_destinations.front().payment_id;
       for(auto it = std::next(rpc_destinations.begin()); it != rpc_destinations.end(); ++it)
       {
         total_amount += it->amount;
-        if (first_address != it->address)
+        if (first_address != it->address || first_payment_id != it->payment_id)
         {
           do_split = false;
           break;
@@ -1374,6 +1280,7 @@ namespace tools
         const uint64_t el_amount = total_amount / DESTINATIONS_COUNT_FOR_DEPLOY_OR_EMIT; // approximation, see below
         currency::transfer_destination td{};
         td.address = first_address;
+        td.payment_id = first_payment_id;
         td.amount = el_amount;
         for(size_t i = 0; i < DESTINATIONS_COUNT_FOR_DEPLOY_OR_EMIT - 1; ++i)
           local_destinations.push_back(td);
@@ -1391,7 +1298,13 @@ namespace tools
       //check if address looks like wrapped address
       WLT_THROW_IF_FALSE_WITH_CODE(!currency::is_address_like_wrapped(it->address), "WALLET_RPC_ERROR_CODE_WRONG_ADDRESS", "WALLET_RPC_ERROR_CODE_WRONG_ADDRESS");
       WLT_THROW_IF_FALSE_WITH_CODE(w.get_wallet()->get_transfer_address(it->address, de.addr.back(), embedded_payment_id), "WALLET_RPC_ERROR_CODE_WRONG_ADDRESS", "WALLET_RPC_ERROR_CODE_WRONG_ADDRESS");
-      WLT_THROW_IF_FALSE_WITH_CODE(embedded_payment_id.size() == 0, "WALLET_RPC_ERROR_CODE_WRONG_ADDRESS", "WALLET_RPC_ERROR_CODE_WRONG_ADDRESS");
+      if (!embedded_payment_id.empty())
+      {
+        WLT_THROW_IF_FALSE_WITH_CODE(it->payment_id == 0 && currency::convert_payment_id(embedded_payment_id, de.payment_id), "WALLET_RPC_ERROR_CODE_WRONG_PAYMENT_ID", "Invalid embedded or conflicting destination payment ID");
+      }
+      else
+        de.payment_id = it->payment_id;
+      WLT_THROW_IF_FALSE_WITH_CODE(de.payment_id == 0 || de.addr.back() != currency::address_v(w.get_wallet()->get_account().get_public_address()), "WALLET_RPC_ERROR_CODE_WRONG_PAYMENT_ID", "Payment IDs are not allowed for self-directed destinations");
       de.amount = it->amount;
       de.asset_id = nullify_asset_id ? currency::null_pkey : it->asset_id;
       result_destinations.push_back(de);

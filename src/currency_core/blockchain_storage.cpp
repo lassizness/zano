@@ -1553,7 +1553,7 @@ std::string blockchain_storage::print_alt_chain(alt_chain_type alt_chain)
   std::stringstream ss;
   for (auto it = alt_chain.begin(); it != alt_chain.end(); it++)
   {
-    ss << "[" << (*it)->second.height << "] " << (*it)->first << "(cumul_dif: " << (*it)->second.cumulative_diff_adjusted << "), parent_id: " << (*it)->second.bl.prev_id << ENDL;
+    ss << "[" << (*it)->second.height << "] " << (*it)->first << "(cumul_diff_precise_adj: " << (*it)->second.cumulative_diff_precise_adjusted << "), parent_id: " << (*it)->second.bl.prev_id << ENDL;
   }
   return ss.str();
 }
@@ -1791,9 +1791,6 @@ bool blockchain_storage::handle_alternative_block(const block& b, const crypto::
     }
 
     abei.difficulty = current_diff;
-    wide_difficulty_type cumulative_diff_delta = 0;
-    abei.cumulative_diff_adjusted = alt_chain.size() ? it_prev->second.cumulative_diff_adjusted : m_db_blocks[*ptr_main_prev]->cumulative_diff_adjusted;
-
     std::unordered_set<crypto::key_image> alt_block_keyimages;
     uint64_t ki_lookup_total = 0;
     if (!validate_alt_block_txs(b, id, alt_block_keyimages, abei, alt_chain, connection_height, ki_lookup_total))
@@ -1803,15 +1800,7 @@ bool blockchain_storage::handle_alternative_block(const block& b, const crypto::
       return false;
     }
     
-    if (pos_block)
-      cumulative_diff_delta = get_adjusted_cumulative_difficulty_for_next_alt_pos(alt_chain, abei.height, current_diff, connection_height);
-    else
-      cumulative_diff_delta = current_diff;
-
     size_t sequence_factor = get_current_sequence_factor_for_alt(alt_chain, pos_block, connection_height);
-    if (abei.height >= m_core_runtime_config.pos_minimum_heigh)
-      cumulative_diff_delta = correct_difficulty_with_sequence_factor(sequence_factor, cumulative_diff_delta);
-
     if (abei.height > BLOCKCHAIN_HEIGHT_FOR_POS_STRICT_SEQUENCE_LIMITATION && pos_block && sequence_factor > BLOCK_POS_STRICT_SEQUENCE_LIMIT)
     {
       LOG_PRINT_RED_L0("Alternative block " << id << " @ " << abei.height << " has too big sequence factor: " << sequence_factor << ", rejected");
@@ -1819,7 +1808,6 @@ bool blockchain_storage::handle_alternative_block(const block& b, const crypto::
       return false;
     }
 
-    abei.cumulative_diff_adjusted += cumulative_diff_delta;
     wide_difficulty_type last_x_cumul_dif_precise_adj = 0;
     abei.cumulative_diff_precise = get_last_alt_x_block_cumulative_precise_difficulty(alt_chain, abei.height-1, pos_block, last_x_cumul_dif_precise_adj);
     abei.cumulative_diff_precise += current_diff;
@@ -1863,7 +1851,7 @@ ss_pow_pos_info << "hidden";
       << ENDL << "id:\t" << id
       << ENDL << "prev\t" << abei.bl.prev_id
       << ENDL << ss_pow_pos_info.str()
-      << ENDL << "HEIGHT " << abei.height << ", difficulty: " << abei.difficulty << ", cumul_diff_precise: " << abei.cumulative_diff_precise << ", cumul_diff_adj: " << abei.cumulative_diff_adjusted << ", txs: " << abei.bl.tx_hashes.size() << " (current mainchain cumul_diff_adj: " << m_db_blocks.back()->cumulative_diff_adjusted << ", total ki lookups: " << ki_lookup_total <<")"
+      << ENDL << "HEIGHT " << abei.height << ", difficulty: " << abei.difficulty << ", cumul_diff_precise: " << abei.cumulative_diff_precise << ", cumul_diff_precise_adj: " << abei.cumulative_diff_precise_adjusted << ", txs: " << abei.bl.tx_hashes.size() << " (current mainchain cumul_diff_precise_adj: " << m_db_blocks.back()->cumulative_diff_precise_adjusted << ", total ki lookups: " << ki_lookup_total <<")"
       , LOG_LEVEL_0);
 
     if (is_reorganize_required(*m_db_blocks.back(), alt_chain, proof))
@@ -1872,8 +1860,8 @@ ss_pow_pos_info << "hidden";
       CHECK_AND_ASSERT_THROW_MES(!m_is_reorganize_in_process, "Detected recursive reorganzie");
       m_is_reorganize_in_process = true;
       //do reorganize!
-      LOG_PRINT_GREEN("###### REORGANIZE on height: " << alt_chain.front()->second.height << " of " << m_db_blocks.size() - 1 << " with cumulative_diff_adjusted " << m_db_blocks.back()->cumulative_diff_adjusted
-        << ENDL << " alternative blockchain size: " << alt_chain.size() << " with cumulative_diff_adjusted " << abei.cumulative_diff_adjusted, LOG_LEVEL_0);
+      LOG_PRINT_GREEN("###### REORGANIZE on height: " << alt_chain.front()->second.height << " of " << m_db_blocks.size() - 1 << " with cumulative_diff_precise_adjusted " << m_db_blocks.back()->cumulative_diff_precise_adjusted
+        << ENDL << " alternative blockchain size: " << alt_chain.size() << " with cumulative_diff_precise_adjusted " << abei.cumulative_diff_precise_adjusted, LOG_LEVEL_0);
       bool r = switch_to_alternative_blockchain(alt_chain);
       if(r) 
         bvc.m_added_to_main_chain = true;
@@ -1957,7 +1945,7 @@ bool blockchain_storage::is_reorganize_required(const block_extended_info& main_
     }
 
 
-    //new rules, applied after HARD_FORK_1
+    // Native hybrid fork choice uses separate adjusted PoW and PoS totals.
     //to learn this algo please read https://github.com/hyle-team/docs/blob/master/zano/PoS_Analysis_and_improvements_proposal.pdf
 
     wide_difficulty_type difficulty_pos_at_split_point = get_x_difficulty_after_height(connection_point.height - 1, true);
@@ -1986,7 +1974,7 @@ bool blockchain_storage::is_reorganize_required(const block_extended_info& main_
     boost::multiprecision::uint1024_t alt = 0;
     boost::multiprecision::uint1024_t main = 0;
     {
-      //HF6 formula
+      // Native relative cumulative difficulty formula
       alt = get_a_to_b_relative_cumulative_difficulty_native(difficulty_pos_at_split_point, difficulty_pow_at_split_point, alt_cumul_diff, main_cumul_diff);
       main = get_a_to_b_relative_cumulative_difficulty_native(difficulty_pos_at_split_point, difficulty_pow_at_split_point, main_cumul_diff, alt_cumul_diff);
     }
@@ -3098,7 +3086,7 @@ std::string blockchain_storage::get_blockchain_string(uint64_t start_index, uint
   for (size_t i = start_index; i != m_db_blocks.size() && i != end_index; i++)
   {
     ss << (is_pos_block(m_db_blocks[i]->bl) ? "[PoS]" : "[PoW]") << "h: " << i << ", timestamp: " << m_db_blocks[i]->bl.timestamp << "(" << epee::misc_utils::get_time_str_v2(m_db_blocks[i]->bl.timestamp) << ")"
-      << ", cumul_diff_adj: " << m_db_blocks[i]->cumulative_diff_adjusted
+      << ", cumul_diff_precise_adj: " << m_db_blocks[i]->cumulative_diff_precise_adjusted
       << ", cumul_diff_pcs: " << m_db_blocks[i]->cumulative_diff_precise
       << ", cumul_size: " << m_db_blocks[i]->block_cumulative_size
       << ", id: " << get_block_hash(m_db_blocks[i]->bl)
@@ -3133,7 +3121,7 @@ void blockchain_storage::print_blockchain_with_tx(uint64_t start_index, uint64_t
   for (size_t i = start_index; i != m_db_blocks.size() && i != end_index; i++)
   {
     ss << (is_pos_block(m_db_blocks[i]->bl) ? "[PoS]" : "[PoW]") << "h: " << i << ", timestamp: " << m_db_blocks[i]->bl.timestamp << "(" << epee::misc_utils::get_time_str_v2(m_db_blocks[i]->bl.timestamp) << ")"
-      << ", cumul_diff_adj: " << m_db_blocks[i]->cumulative_diff_adjusted
+      << ", cumul_diff_precise_adj: " << m_db_blocks[i]->cumulative_diff_precise_adjusted
       << ", cumul_diff_pcs: " << m_db_blocks[i]->cumulative_diff_precise
       << ", cumul_size: " << m_db_blocks[i]->block_cumulative_size
       << ", id: " << get_block_hash(m_db_blocks[i]->bl)
@@ -5682,85 +5670,6 @@ bool blockchain_storage::validate_pos_block(const block& b,
   return true;
 }
 //------------------------------------------------------------------
-wide_difficulty_type blockchain_storage::get_adjusted_cumulative_difficulty_for_next_pos(wide_difficulty_type next_diff) const
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-  wide_difficulty_type last_pow_diff = 0;
-  wide_difficulty_type last_pos_diff = 0;
-  uint64_t sz = m_db_blocks.size();
-  if (!sz)
-    return next_diff;
-
-  uint64_t i = sz - 1;
-  
-  for (; i < sz && !(last_pow_diff && last_pos_diff); i--)
-  {
-    if (is_pos_block(m_db_blocks[i]->bl))
-    {
-      if (!last_pos_diff)
-      {
-        last_pos_diff = m_db_blocks[i]->difficulty;
-      }
-    }else
-    {
-      if (!last_pow_diff)
-      {
-        last_pow_diff = m_db_blocks[i]->difficulty;
-      }
-    }
-  }
-  if (!last_pos_diff)
-    return next_diff;
-  return next_diff*last_pow_diff/last_pos_diff;
-}
-//------------------------------------------------------------------
-wide_difficulty_type blockchain_storage::get_adjusted_cumulative_difficulty_for_next_alt_pos(alt_chain_type& alt_chain, uint64_t block_height, wide_difficulty_type next_diff, uint64_t connection_height) const
-{
-
-  wide_difficulty_type last_pow_diff = 0;
-  wide_difficulty_type last_pos_diff = 0;
-
-  for (auto it = alt_chain.rbegin(); it != alt_chain.rend() && !(last_pos_diff && last_pow_diff); it++)
-  {
-    if (is_pos_block((*it)->second.bl ))
-    {
-      if (!last_pos_diff)
-      {
-        last_pos_diff = (*it)->second.difficulty;
-      }
-    }
-    else
-    {
-      if (!last_pow_diff)
-      {
-        last_pow_diff = (*it)->second.difficulty;
-      }
-    }
-  }
-
-  CRITICAL_REGION_LOCAL(m_read_lock);
-  for (uint64_t h = connection_height - 1; h != 0 && !(last_pos_diff && last_pow_diff); --h)
-  {
-    if (is_pos_block(m_db_blocks[h]->bl))
-    {
-      if (!last_pos_diff)
-      {
-        last_pos_diff = m_db_blocks[h]->difficulty;
-      }
-    }
-    else
-    {
-      if (!last_pow_diff)
-      {
-        last_pow_diff = m_db_blocks[h]->difficulty;
-      }
-    }
-  }
-  if (!last_pos_diff)
-    return next_diff;
-  return next_diff*last_pow_diff / last_pos_diff;
-}
-//------------------------------------------------------------------
 uint64_t blockchain_storage::get_last_x_block_height(bool pos) const
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
@@ -6186,22 +6095,7 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
   else
     bei.cumulative_diff_precise = m_db_blocks[last_x_h]->cumulative_diff_precise + current_diffic;
 
-  if (m_db_blocks.size())
-  {
-    bei.cumulative_diff_adjusted = m_db_blocks.back()->cumulative_diff_adjusted;
-  }
-
-  //adjusted difficulty - difficulty used to switch blockchain
-  wide_difficulty_type cumulative_diff_delta = 0;
-  if (is_pos_bl)
-    cumulative_diff_delta = get_adjusted_cumulative_difficulty_for_next_pos(current_diffic);
-  else
-    cumulative_diff_delta = current_diffic;
-
-
   size_t sequence_factor = get_current_sequence_factor(is_pos_bl);
-  if (bei.height >= m_core_runtime_config.pos_minimum_heigh)
-    cumulative_diff_delta = correct_difficulty_with_sequence_factor(sequence_factor, cumulative_diff_delta);
 
   if (bei.height > BLOCKCHAIN_HEIGHT_FOR_POS_STRICT_SEQUENCE_LIMITATION && is_pos_bl && sequence_factor > BLOCK_POS_STRICT_SEQUENCE_LIMIT)
   {
@@ -6210,8 +6104,6 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
     bvc.m_verification_failed = true;
     return false;
   }
-  //this used only in pre-hardfork 1
-  bei.cumulative_diff_adjusted += cumulative_diff_delta; 
 
   //////////////////////////////////////////////////////////////////////////
   // rebuild cumulative_diff_precise_adjusted for whole period 
@@ -6309,7 +6201,7 @@ block_reward_entry << "block reward: " << print_money_brief(block_reward_without
   LOG_PRINT_L1("+++++ BLOCK SUCCESSFULLY ADDED " << (is_pos_bl ? "[PoS]" : "[PoW]") << "["<< static_cast<uint64_t>(bei.bl.major_version) << "." << static_cast<uint64_t>(bei.bl.minor_version) << "] "<<  " Sq: " << sequence_factor
     << ENDL << "id:\t" << id << timestamp_str_entry.str()
     << ENDL << powpos_str_entry.str()
-    << ENDL << "HEIGHT " << bei.height << ", difficulty: " << current_diffic << ", cumul_diff_precise: " << bei.cumulative_diff_precise << ", cumul_diff_precise_adj: " << bei.cumulative_diff_precise_adjusted << " (+" << cumulative_diff_delta << ")"
+    << ENDL << "HEIGHT " << bei.height << ", difficulty: " << current_diffic << ", cumul_diff_precise: " << bei.cumulative_diff_precise << ", cumul_diff_precise_adj: " << bei.cumulative_diff_precise_adjusted << " (+" << diff_precise_adj << ")"
     << ENDL << block_reward_entry.str() << ", coinbase_blob_size: " << coinbase_blob_size << ", cumulative size: " << cumulative_block_size << ", tx_count: " << bei.bl.tx_hashes.size()
     << ", timing: " << block_processing_time_0_ms <<  "ms" 
     << "(micrsec:" << block_processing_time_1 

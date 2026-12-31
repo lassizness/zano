@@ -114,8 +114,16 @@ namespace currency
       std::map<std::type_index, size_t> m_type_occurence_count;
 
       template<typename T>
-      bool operator()(const T&) 
+      bool operator()(const T& value)
       {
+        if constexpr (std::is_same_v<T, tx_service_attachment>)
+        {
+          if (value.service_id == "P")
+          {
+            LOG_ERROR("Transaction-wide payment ID service is not supported");
+            return false;
+          }
+        }
         using t_traits = type_terms_traits<T>;
 
         //check container type

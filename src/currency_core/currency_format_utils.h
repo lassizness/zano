@@ -22,7 +22,6 @@
 #include "crypto/hash.h"
 #include "difficulty.h"
 #include "rpc/core_rpc_server_commands_defs.h"
-#include "bc_payments_id_service.h"
 #include "bc_attachments_helpers_basic.h"
 #include "blockchain_storage_basic.h"
 #include "currency_format_utils_blocks.h"
@@ -30,7 +29,6 @@
 #include "core_runtime_config.h"
 #include "wallet/wallet_public_structs_defs.h"
 #include "bc_attachments_helpers.h"
-#include "bc_payments_id_service.h"
 #include "bc_offers_service_basic.h"
 
 
@@ -416,7 +414,6 @@ namespace currency
 
   bool addendum_to_hexstr(const std::vector<crypto::hash>& add, std::string& hex_buff);
   bool hexstr_to_addendum(const std::string& hex_buff, std::vector<crypto::hash>& add);
-  bool set_payment_id_to_tx(std::vector<attachment_v>& att, const std::string& payment_id);
   bool add_padding_to_tx(transaction& tx, size_t count);
   bool is_service_tx(const transaction& tx);
   bool does_tx_have_only_mixin_inputs(const transaction& tx);
@@ -494,7 +491,8 @@ namespace currency
   uint64_t get_block_reward(uint64_t height, size_t median_block_size, size_t current_block_size);
   bool get_block_reward(bool is_pos, size_t median_size, size_t current_block_size, const boost::multiprecision::uint128_t& already_generated_coins, uint64_t &reward, uint64_t height);
   uint64_t get_base_block_reward(uint64_t height);
-  bool is_payment_id_size_ok(const payment_id_t& payment_id, bool allow_legacy_payment_id_size = true);
+  bool is_native_payment_id(const payment_id_t& payment_id);
+  payment_id_t generate_payment_id();
   std::string get_account_address_as_str(const account_public_address& addr, const payment_id_t& payment_id = payment_id_t{});
   std::string get_account_address_as_str(const address_v& addr, const payment_id_t& payment_id = payment_id_t{});
   bool get_account_address_from_str(account_public_address& addr, const std::string& str);
@@ -658,27 +656,6 @@ namespace currency
 //     extra.push_back(extra_t());
 //     return boost::get<extra_t>(extra.back());
     return get_or_add_field_to_variant_vector<extra_t>(extra);
-  }
-  //---------------------------------------------------------------
-  template<typename t_container>
-  bool get_tx_wide_payment_id_from_decrypted_container(const t_container& att, std::string& payment_id)
-  {
-    tx_service_attachment sa{};
-    if (bc_services::get_first_service_attachment_by_id(att, BC_PAYMENT_ID_SERVICE_ID, "", sa))
-    {
-      payment_id = sa.body;
-      return true;
-    }
-    return false;
-  }
-  //---------------------------------------------------------------
-  inline bool has_tx_wide_payment_id(const transaction& tx)
-  {
-    if (bc_services::has_service_attachment_with_given_id(tx.extra, BC_PAYMENT_ID_SERVICE_ID))
-      return true;
-    if (bc_services::has_service_attachment_with_given_id(tx.attachment, BC_PAYMENT_ID_SERVICE_ID))
-      return true;
-    return false;
   }
   //---------------------------------------------------------------
   // 62387455827 -> 455827 + 7000000 + 80000000 + 300000000 + 2000000000 + 60000000000, where 455827 <= dust_threshold
@@ -866,7 +843,7 @@ namespace currency
           CHECK_AND_ASSERT_MES(r, false, "Failed to unpack");
           pfinalbuff = &deflated_buff;
         }
-        if (ee.service_id == BC_PAYMENT_ID_SERVICE_ID || ee.service_id == BC_OFFERS_SERVICE_ID)
+        if (ee.service_id == BC_OFFERS_SERVICE_ID)
           tv.details_view = *pfinalbuff;
         else
           tv.details_view = "BINARY DATA";

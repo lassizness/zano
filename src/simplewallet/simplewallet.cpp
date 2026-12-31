@@ -733,7 +733,6 @@ void simple_wallet::handle_command_line(const boost::program_options::variables_
   m_do_resync_and_exit = command_line::get_arg(vm, arg_resync_and_exit);
   m_concise_mode    = command_line::get_arg(vm, arg_concise_mode) == 1;
 
-  m_allow_legacy_payment_id_size = command_line::has_arg(vm, command_line::arg_allow_legacy_payment_id_size);
 } 
 //----------------------------------------------------------------------------------------------------
 
@@ -1268,9 +1267,6 @@ bool simple_wallet::print_wti(const tools::wallet_public::wallet_transfer_info& 
   else
     cl = epee::log_space::console_color_magenta;
 
-  std::string payment_id_placeholder;
-  if (wti.tx_wide_payment_id.size())
-    payment_id_placeholder = std::string(", tx_wide_payment_id:") + epee::string_tools::buff_to_hex_nodelimer(wti.tx_wide_payment_id);
 
   static const std::string separator = ", ";
   std::string remote_side;
@@ -1291,12 +1287,12 @@ bool simple_wallet::print_wti(const tools::wallet_public::wallet_transfer_info& 
       << (wti.subtransfers[0].is_income ? "Received " : "Sent    ")
       << print_money(wti.subtransfers[0].amount) << "(fee:" << print_money(wti.fee) << ")  "
       << remote_side
-      << " " << wti.tx_hash << payment_id_placeholder;
+      << " " << wti.tx_hash;
   }else*/
   {
     success_msg_writer(cl) << "[" << wti.transfer_internal_index << "]" << " " << epee::misc_utils::get_time_str_v2(wti.timestamp) << " (fee:" << print_money_brief(wti.fee) << ")  "
       << remote_side
-      << " tx:" << wti.tx_hash << payment_id_placeholder;
+      << " tx:" << wti.tx_hash;
 
     for(auto& stbp : wti.subtransfers_by_pid)
     {
@@ -1848,18 +1844,10 @@ bool simple_wallet::validate_wrap_status(uint64_t amount)
   }
 }
 //----------------------------------------------------------------------------------------------------
-// parse "[[legacy]][<asset_id>:]<address>"
-#define ZANO_ADDRESS_LEGACY_PREFIX "[legacy]"
-bool parse_address_str(const std::string& address_arg, std::string& address, crypto::public_key& asset_id, bool& legacy_prefix)
+// parse "[<asset_id>:]<address>"
+bool parse_address_str(const std::string& address_arg, std::string& address, crypto::public_key& asset_id)
 {
-  legacy_prefix = false;
   address = address_arg;
-  if (address.find(ZANO_ADDRESS_LEGACY_PREFIX) == 0)
-  {
-    address.erase(0, sizeof(ZANO_ADDRESS_LEGACY_PREFIX) - 1);
-    legacy_prefix = true;
-  }
-
   auto p = address.find(':');
   if (p == std::string::npos)
   {
@@ -1902,7 +1890,6 @@ bool simple_wallet::transfer_impl(const std::vector<std::string> &args_, uint64_
   local_args.erase(local_args.begin());
 
   
-  currency::payment_id_t legacy_tx_wide_payment_id;
   std::vector<extra_v> extra;
   vector<currency::tx_destination_entry> dsts;
   bool wrapped_transaction = false;
@@ -1912,9 +1899,8 @@ bool simple_wallet::transfer_impl(const std::vector<std::string> &args_, uint64_
     de.addr.resize(1);    
 
     std::string arg_address;
-    bool legacy_prefix = false;
 
-    if (!parse_address_str(local_args[i], arg_address, de.asset_id, legacy_prefix))
+    if (!parse_address_str(local_args[i], arg_address, de.asset_id))
     {
       fail_msg_writer() << "address is wrong: " << local_args[i];
       return true;
@@ -1988,73 +1974,17 @@ bool simple_wallet::transfer_impl(const std::vector<std::string> &args_, uint64_
       return true;
     }
 
-    //
-    // payment id processing logic (must be consistent with rpc_fill_destinations_helper(), consider code reuse -- sowle)
-    //
+    if (!embedded_payment_id.empty() && !currency::convert_payment_id(embedded_payment_id, de.payment_id))
     {
-      if (embedded_payment_id.size() != 0)
-      {
-        if (!legacy_tx_wide_payment_id.empty())
-        {
-          fail_msg_writer() << "payment_id embeded into integrated address " << arg_address << " conflicts with previously set tx-wide payment id (perhaps, from another integrated address)";
-          return true;
-        }
-        uint64_t intrinsic_embeded_payment_id = 0;
-        if (currency::convert_payment_id(embedded_payment_id, intrinsic_embeded_payment_id))
-        {
-          de.payment_id = intrinsic_embeded_payment_id;
-        }
-        else
-        {
-          // it means embedded_payment_id.size() > CURRENCY_INTRINSIC_PAYMENT_ID_SIZE
-          if (!legacy_prefix)
-          {
-            fail_msg_writer() << "payment_id embeded into integrated address " << arg_address << " is too long, maximum is " << epee::string_tools::num_to_string_fast(CURRENCY_INTRINSIC_PAYMENT_ID_SIZE) << " bytes";
-            return true;
-          }
-          if (i != 0)
-          {
-            fail_msg_writer() << "long embedded payment id: " << epee::string_tools::buff_to_hex_nodelimer(embedded_payment_id) << " can only be set for the first destination (and so you can use integrated address with long payment id only for the first destination)";
-            return true;
-          }
-          legacy_tx_wide_payment_id = embedded_payment_id;
-        }
-      }
+      fail_msg_writer() << "Invalid native payment ID";
+      return true;
     }
 
     dsts.push_back(de);
   }
 
 
-  std::vector<currency::attachment_v> attachments;
-  if (!legacy_tx_wide_payment_id.empty() && !set_payment_id_to_tx(attachments, legacy_tx_wide_payment_id))
-  {
-    fail_msg_writer() << "tx-wide payment id could not be set: \"" << legacy_tx_wide_payment_id << "\"";
-    return true;
-  }
-
-  //currency::transaction tx{};
-  //m_wallet->transfer(dsts, fake_outs_count, 0, fee, extra, attachments, tx);
-  //transfer(dsts, fake_outputs_count, unlock_time, fee, extra, attachments, , , tx);
-  //construct_tx_param ctp = AUTO_VAL_INIT(ctp);
-  //ctp.attachments = attachments;
-  //ctp.crypt_address = currency::get_crypt_address_from_destinations(m_account.get_keys(), dsts);
-  //ctp.dsts = dsts;
-  //ctp.dust_policy = tx_dust_policy(DEFAULT_DUST_THRESHOLD);
-  //ctp.extra = extra;
-  //ctp.fake_outputs_count = fake_outputs_count;
-  //ctp.fee = fee;
-  //ctp.flags = flags;
-  //ctp.shuffle = shuffle;
-  //ctp.split_strategy_id = get_current_split_strategy();
-  //ctp.tx_outs_attr = tx_outs_attr;
-  //ctp.unlock_time = unlock_time;
-  //transfer(ctp, tx, send_to_network, p_unsigned_filename_or_tx_blob_str);
-
-
-
   tools::construct_tx_param ctp{};
-  ctp.attachments = attachments;
   ctp.dsts = dsts;
   ctp.dust_policy = tools::tx_dust_policy(DEFAULT_DUST_THRESHOLD);
   ctp.extra = extra;
@@ -2284,11 +2214,9 @@ bool simple_wallet::integrated_address(const std::vector<std::string> &args)
       return true;
     }
 
-    if (!currency::is_payment_id_size_ok(payment_id, m_allow_legacy_payment_id_size))
+    if (payment_id.empty() || !currency::is_native_payment_id(payment_id))
     {
-      fail_msg_writer() << "payment id is too long: " << payment_id.size() << " bytes, max allowed: "
-        << (m_allow_legacy_payment_id_size ? BC_PAYMENT_ID_SERVICE_SIZE_MAX : CURRENCY_INTRINSIC_PAYMENT_ID_SIZE)
-        << " bytes";
+      fail_msg_writer() << "Payment ID must be exactly 8 bytes and must not be all zero";
       return true;
     }
     success_msg_writer(false) << "this wallet standard address: " << m_wallet->get_account().get_public_address_str();
@@ -2299,8 +2227,7 @@ bool simple_wallet::integrated_address(const std::vector<std::string> &args)
   }
 
   // args.size() == 0
-  std::string payment_id(CURRENCY_INTRINSIC_PAYMENT_ID_SIZE, ' ');
-  crypto::generate_random_bytes(payment_id.size(), &payment_id.front());
+  std::string payment_id = currency::generate_payment_id();
   std::string payment_id_hex = epee::string_tools::buff_to_hex_nodelimer(payment_id);
   success_msg_writer(false) << "this wallet standard address:       " << m_wallet->get_account().get_public_address_str();
   success_msg_writer(false) << "generated payment id (hex-encoded): " << payment_id_hex;

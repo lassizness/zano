@@ -1786,7 +1786,7 @@ namespace currency
     uint64_t penalty;
     uint64_t total_fee;
     std::string id;
-    std::string cumulative_diff_adjusted;
+    std::string cumulative_diff_precise_adjusted;
     std::string cumulative_diff_precise;
     std::string difficulty;
     std::string prev_id;
@@ -1816,7 +1816,7 @@ namespace currency
       KV_SERIALIZE(id)                           DOC_DSCR("Unique identifier of the block.") DOC_EXMP("af05b814c75e10872afc0345108e830884bc4c32091db783505abe3dac9929cf") DOC_END
       KV_SERIALIZE(prev_id)                      DOC_DSCR("Hash of the previous block in the chain.") DOC_EXMP("37fe382c755bb8869e4f5255f2aed6a8fb503e195bb4180b65b8e1450b84cafe") DOC_END
       KV_SERIALIZE(pow_seed)                     // TODO
-      KV_SERIALIZE(cumulative_diff_adjusted)     DOC_DSCR("Adjusted cumulative difficulty of the blockchain up to this block.") DOC_EXMP("42413051198") DOC_END
+      KV_SERIALIZE(cumulative_diff_precise_adjusted)     DOC_DSCR("Cumulative difficulty for this block type (PoW or PoS), adjusted by the sequence factor.") DOC_EXMP("42413051198") DOC_END
       KV_SERIALIZE(cumulative_diff_precise)      DOC_DSCR("Precise cumulative difficulty of the blockchain up to this block.") DOC_EXMP("28881828324942") DOC_END
       KV_SERIALIZE(difficulty)                   DOC_DSCR("Mining difficulty of the block.") DOC_EXMP("951296929031") DOC_END
       KV_SERIALIZE(already_generated_coins)      DOC_DSCR("Total amount of coins generated in the blockchain up to this block.") DOC_EXMP("17517253670000000000") DOC_END

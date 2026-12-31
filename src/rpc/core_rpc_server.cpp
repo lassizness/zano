@@ -58,7 +58,6 @@ namespace currency
     command_line::add_arg(desc, arg_rpc_bind_port);
     command_line::add_arg(desc, arg_rpc_ignore_offline_status);
     command_line::add_arg(desc, arg_rpc_enable_admin_api);
-    command_line::add_arg(desc, command_line::arg_allow_legacy_payment_id_size);
   }
   //------------------------------------------------------------------------------------------------------------------------------
   core_rpc_server::core_rpc_server(core& cr, nodetool::node_server<currency::t_currency_protocol_handler<currency::core> >& p2p,
@@ -87,7 +86,6 @@ namespace currency
     {
       m_enabled_admin_api = command_line::get_arg(vm, arg_rpc_enable_admin_api);
     }
-    m_allow_legacy_payment_id_size = command_line::has_arg(vm, command_line::arg_allow_legacy_payment_id_size);
 
     return true;
   }
@@ -1881,18 +1879,17 @@ namespace currency
       return false;
     }
 
-    if (!currency::is_payment_id_size_ok(payment_id, m_allow_legacy_payment_id_size))
+    if (!currency::is_native_payment_id(payment_id))
     {
       res.status = API_RETURN_CODE_BAD_ARG;
       error_resp.code = WALLET_RPC_ERROR_CODE_WRONG_PAYMENT_ID;
-      error_resp.message = std::string("given payment id is too long: \'") + req.payment_id + "\'";
+      error_resp.message = std::string("payment ID must be exactly eight bytes and not all zero: \'") + req.payment_id + "\'";
       return false;
     }
 
     if (payment_id.empty())
     {
-      payment_id = std::string(8, ' ');
-      crypto::generate_random_bytes(payment_id.size(), &payment_id.front());
+      payment_id = currency::generate_payment_id();
     }
 
 

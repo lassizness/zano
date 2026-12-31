@@ -34,7 +34,6 @@ using namespace epee;
 #include "crypto/crypto.h"
 #include "crypto/wallet_kdf.h"
 #include "serialization/binary_utils.h"
-#include "currency_core/bc_payments_id_service.h"
 #include "version.h"
 #include "common/encryption_filter.h"
 #include "crypto/bitcoin/sha256_helper.h"
@@ -569,21 +568,22 @@ void wallet2::process_new_transaction(const currency::transaction& tx_from_block
   {
     //good news - got money! take care about it
 
-    bool has_tx_wide_payment_id = currency::has_tx_wide_payment_id(tx);
-    bool has_intrinsic_payment_id = std::any_of(outs.begin(), outs.end(), [&]( const wallet_out_info& o ) { return o.payment_id != 0; });
-    bool is_self_directed_tx = (outs.size() == tx.vout.size());
-    if (ptc.spent_own_outs_in_inputs && ((is_self_directed_tx && has_tx_wide_payment_id) || has_intrinsic_payment_id))
+    if (ptc.spent_own_outs_in_inputs)
     {
-      // a self-directed tx with tx-wide payment id or with intrinsic pid in a self-directed output -- we forbid such txs since HF6 and here skip the whole transaction
-      std::stringstream ss;
-      ss << "WARNING: tx " << ptc.tx_hash() << (has_intrinsic_payment_id ? " has intrinsic payment id for a self-directed output" : " is a self-directed with tx-wide payment id") << ", such transactions are forbidden since HF6, skipping whole transaction." << ENDL
-         << "outs:" << ENDL;
-      for(auto& o : outs)
-        ss << o.amount << ", " << o.asset_id << ", " << o.payment_id << ENDL;
-      if (auto wcb = m_wcallback.lock())
-        wcb->on_message(i_wallet2_callback::ms_yellow, ss.str());
-      WLT_LOG_YELLOW(ss.str(), LOG_LEVEL_0);
-      return;
+      // Creation of self-directed payment IDs is forbidden by the wallet.
+      // An externally created but consensus-valid transaction must still
+      // be scanned: ignore the IDs on our own outputs, not the funds.
+      bool ignored_payment_id = false;
+      for (auto& out : outs)
+      {
+        if (out.payment_id != 0)
+        {
+          ignored_payment_id = true;
+          out.payment_id = 0;
+        }
+      }
+      if (ignored_payment_id)
+        WLT_LOG_YELLOW("Ignoring self-directed payment IDs in tx " << ptc.tx_hash(), LOG_LEVEL_0);
     }
 
     //create once instance of tx for all entries
@@ -902,79 +902,28 @@ void wallet2::prepare_wti(wallet_public::wallet_transfer_info& wti, const proces
   {
     remove_field_of_type_from_extra<tx_comment>(decrypted_att);
   }
-  process_payment_id_for_wti_and_populate_subtransfers(wti, tx_process_context, decrypted_att);
+  process_payment_id_for_wti_and_populate_subtransfers(wti, tx_process_context);
   currency::prepare_wti_decrypted_attachments(wti, decrypted_att); // should be called after wti subtransfer are populated
 
 }
 //----------------------------------------------------------------------------------------------------
-bool wallet2::process_payment_id_for_wti_and_populate_subtransfers(wallet_public::wallet_transfer_info& wti, const process_transaction_context& ptc, const std::vector<currency::payload_items_v>& decrypted_items)
+bool wallet2::process_payment_id_for_wti_and_populate_subtransfers(wallet_public::wallet_transfer_info& wti, const process_transaction_context& ptc)
 {
-  if (!wti.tx_wide_payment_id.empty())
-    WLT_LOG_RED("wti.tx_wide_payment_id is expected to be empty. Go ahead.", LOG_LEVEL_0);
-  get_tx_wide_payment_id_from_decrypted_container(decrypted_items, wti.tx_wide_payment_id);
-
-  if (wti.tx_wide_payment_id.empty())
+  for(const auto& [intrinsic_payment_id, aid_to_balance_change] : ptc.total_balance_change_per_payment_id)
   {
-    // no legacy tx-wide payment id specified -- handle intrinsic payment ids
-    for(const auto& [intrinsic_payment_id, aid_to_balance_change] : ptc.total_balance_change_per_payment_id)
-    {
-      bool has_balance_increase = false;
-      payment_details pd{};
-      for(const auto& [asset_id, balance_change] : aid_to_balance_change)
-      {
-        wallet_public::wallet_sub_transfer_info wsti{};
-        if (balance_change > 0)
-        {
-          has_balance_increase = true;
-          if (asset_id == currency::native_coin_asset_id)
-            pd.m_amount = static_cast<uint64_t>(balance_change);
-          else
-            pd.subtransfers.push_back(payment_details_subtransfer{ asset_id, static_cast<uint64_t>(balance_change) });
-
-          wsti.is_income = true;
-          wsti.amount = static_cast<uint64_t>(balance_change);
-        }
-        else if (balance_change < 0)
-        {
-          wsti.is_income = false;
-          wsti.amount = static_cast<uint64_t>(-balance_change);
-        }
-
-        if (wsti.amount != 0)
-        {
-          wsti.asset_id = asset_id;
-
-          wallet_public::wallet_sub_transfers_by_pid_info& wstbp = wti.get_or_add_subtransfers_by_pid(convert_payment_id(intrinsic_payment_id));
-          wstbp.subtransfers.push_back(wsti);
-        }
-      }
-      if (intrinsic_payment_id != 0 && has_balance_increase && wti.height != 0)
-      {
-        pd.m_tx_hash = wti.tx_hash;
-        pd.m_block_height = wti.height;
-        pd.m_unlock_time = ptc.max_out_unlock_time;
-        payment_id_t pid = convert_payment_id(intrinsic_payment_id);
-        m_payments.emplace(pid, pd);
-        WLT_LOG_L2("Payment added, id (hex): " << epee::string_tools::buff_to_hex_nodelimer(pid) << ", tx: " << pd.m_tx_hash << ", native coins: " << print_money_brief(pd.m_amount) << ", subtransfers: " << pd.subtransfers.size());
-      }
-    }
-  }
-  else
-  {
-    // tx-wide payment id is specified -- use legacy approach and ignore intrinsic payment ids (they shouldn't be present, but anyway)
-    payment_details payment{};
-
     bool has_balance_increase = false;
-    for (const auto& [asset_id, balance_change] : ptc.total_balance_change)
+    payment_details pd{};
+    for(const auto& [asset_id, balance_change] : aid_to_balance_change)
     {
       wallet_public::wallet_sub_transfer_info wsti{};
       if (balance_change > 0)
       {
         has_balance_increase = true;
         if (asset_id == currency::native_coin_asset_id)
-          payment.m_amount = static_cast<uint64_t>(balance_change);
+          pd.m_amount = static_cast<uint64_t>(balance_change);
         else
-          payment.subtransfers.push_back(payment_details_subtransfer{ asset_id, static_cast<uint64_t>(balance_change) });
+          pd.subtransfers.push_back(payment_details_subtransfer{ asset_id, static_cast<uint64_t>(balance_change) });
+
         wsti.is_income = true;
         wsti.amount = static_cast<uint64_t>(balance_change);
       }
@@ -988,17 +937,18 @@ bool wallet2::process_payment_id_for_wti_and_populate_subtransfers(wallet_public
       {
         wsti.asset_id = asset_id;
 
-        wallet_public::wallet_sub_transfers_by_pid_info& wstbp = wti.get_or_add_subtransfers_by_pid(wti.tx_wide_payment_id);
+        wallet_public::wallet_sub_transfers_by_pid_info& wstbp = wti.get_or_add_subtransfers_by_pid(convert_payment_id(intrinsic_payment_id));
         wstbp.subtransfers.push_back(wsti);
       }
     }
-    if (!wti.tx_wide_payment_id.empty() && has_balance_increase && wti.height != 0)
+    if (intrinsic_payment_id != 0 && has_balance_increase && wti.height != 0)
     {
-      payment.m_tx_hash = wti.tx_hash;
-      payment.m_block_height = wti.height;
-      payment.m_unlock_time = ptc.max_out_unlock_time;
-      m_payments.emplace(wti.tx_wide_payment_id, payment);
-      WLT_LOG_L2("Payment found, id (hex): " << epee::string_tools::buff_to_hex_nodelimer(wti.tx_wide_payment_id) << ", tx: " << payment.m_tx_hash << ", amount: " << print_money_brief(payment.m_amount) << "subtransfers = " << payment.subtransfers.size());
+      pd.m_tx_hash = wti.tx_hash;
+      pd.m_block_height = wti.height;
+      pd.m_unlock_time = ptc.max_out_unlock_time;
+      payment_id_t pid = convert_payment_id(intrinsic_payment_id);
+      m_payments.emplace(pid, pd);
+      WLT_LOG_L2("Payment added, id (hex): " << epee::string_tools::buff_to_hex_nodelimer(pid) << ", tx: " << pd.m_tx_hash << ", native coins: " << print_money_brief(pd.m_amount) << ", subtransfers: " << pd.subtransfers.size());
     }
   }
 
@@ -3288,7 +3238,7 @@ void wallet2::submit_externally_signed_asset_tx_impl(const finalized_tx& ft, con
   }
 
   m_tx_keys.insert(std::make_pair(ft.tx_id, ft.one_time_key));
-  add_sent_tx_detailed_info(tx, ft.ftp.attachments, ft.ftp.prepared_destinations, ft.ftp.selected_transfers);
+  add_sent_tx_detailed_info(tx, ft.ftp.prepared_destinations, ft.ftp.selected_transfers);
 
   print_tx_sent_message(tx, "from submit_externally_signed_asset_tx_impl", true, get_tx_fee(tx));
   result_tx = tx;
@@ -3440,7 +3390,7 @@ void wallet2::submit_transfer(const std::string& signed_tx_blob, currency::trans
     throw;
   }
 
-  add_sent_tx_detailed_info(tx, ft.ftp.attachments, ft.ftp.prepared_destinations, ft.ftp.selected_transfers);
+  add_sent_tx_detailed_info(tx, ft.ftp.prepared_destinations, ft.ftp.selected_transfers);
   m_tx_keys.insert(std::make_pair(tx_hash, ft.one_time_key));
 
   // populate and store key images from own outputs, because otherwise a watch-only wallet cannot calculate it
@@ -3579,16 +3529,14 @@ void wallet2::wti_to_csv_entry(std::ostream& ss, const wallet_public::wallet_tra
       ss << wti.height << ",";
       ss << wti.unlock_time << ",";
       ss << wti.tx_blob_size << ",";
-      ss << epee::string_tools::buff_to_hex_nodelimer(wti.tx_wide_payment_id) << ",";
       ss << "[";
       std::copy(wti.remote_aliases.begin(), wti.remote_aliases.end(), std::ostream_iterator<std::string>(ss, " "));
       ss << "]" << ",";
+      ss << epee::string_tools::buff_to_hex_nodelimer(stbp.payment_id) << ",";
       ss << (subtr.is_income ? "in" : "out") << ",";
       ss << (wti.is_service ? "[SERVICE]" : "") << (wti.is_mixing ? "[MIXINS]" : "") << (wti.is_mining ? "[MINING]" : "") << ",";
       ss << wti.tx_type << ",";
       ss << print_money(wti.fee);
-      if (!stbp.payment_id.empty())
-        ss << "," << epee::string_tools::buff_to_hex_nodelimer(stbp.payment_id);
       ss << ENDL;
     }
   }
@@ -5842,13 +5790,10 @@ void wallet2::send_transaction_to_network(const transaction& tx)
   WLT_LOG_L0("transaction " << get_transaction_hash(tx) << " sent to daemon:" << ENDL << currency::obj_to_json_str(tx));
 }
 //----------------------------------------------------------------------------------------------------------------
-void wallet2::add_sent_tx_detailed_info(const transaction& tx, const std::vector<currency::attachment_v>& decrypted_att,
+void wallet2::add_sent_tx_detailed_info(const transaction& tx,
   const std::vector<currency::tx_destination_entry>& destinations,
   const std::vector<uint64_t>& selected_transfers)
 {
-  payment_id_t tx_wide_payment_id;
-  get_tx_wide_payment_id_from_decrypted_container(decrypted_att, tx_wide_payment_id);
-
   std::vector<std::string> recipients;
   std::unordered_set<std::string> used_addresses;
   for (const auto& d : destinations)
@@ -5856,7 +5801,7 @@ void wallet2::add_sent_tx_detailed_info(const transaction& tx, const std::vector
 
     for (const auto& addr : d.addr)
     {
-      payment_id_t payment_id = tx_wide_payment_id;
+      payment_id_t payment_id = currency::convert_payment_id(d.payment_id);
       bool need_to_add_address = false;
       if (addr.type() == typeid(account_public_address))
       {
@@ -5870,9 +5815,6 @@ void wallet2::add_sent_tx_detailed_info(const transaction& tx, const std::vector
 
       if (need_to_add_address)
       {
-        // if tx-wide payment id is specified -- use legacy approach and ignore intrinsic payment ids (they shouldn't be present tho)
-        if (tx_wide_payment_id.empty() && d.payment_id != 0)
-          payment_id = currency::convert_payment_id(d.payment_id);
         // restore integrated address original str representation
         std::string address_str = get_account_address_as_str(addr, payment_id);
         if (used_addresses.insert(address_str).second)
@@ -6580,7 +6522,7 @@ void wallet2::prepare_tx_destinations(const assets_selection_context& needed_mon
     // special case for asset minting destinations
     for (auto& dst : dsts)
       if (dst.asset_id == currency::null_pkey || processed_assets.count(dst.asset_id) == 0)
-        final_destinations.emplace_back(dst.amount, dst.addr, dst.asset_id);
+        final_destinations.push_back(dst);
 
     //exclude destinations that supposed to be burned (for ASSET_DESCRIPTOR_OPERATION_PUBLIC_BURN)
     for (size_t i = 0; i < final_destinations.size(); )
@@ -6762,7 +6704,7 @@ void wallet2::finalize_transaction(currency::finalize_tx_param& ftp, currency::f
 
   //TIME_MEASURE_START(add_sent_tx_detailed_info_time);
   if (broadcast_tx)
-    add_sent_tx_detailed_info(result.tx, ftp.attachments, ftp.prepared_destinations, ftp.selected_transfers);
+    add_sent_tx_detailed_info(result.tx, ftp.prepared_destinations, ftp.selected_transfers);
   //TIME_MEASURE_FINISH(add_sent_tx_detailed_info_time);
 
   // not logging success here because it's the caller's responsibility
@@ -6860,39 +6802,20 @@ bool wallet2::store_unsigned_tx_to_file_and_reserve_transfers(const currency::fi
 //----------------------------------------------------------------------------------------------------
 void wallet2::check_and_throw_if_self_directed_tx_with_payment_id_requested(const construct_tx_param& ctp)
 {
-  payment_id_t pid;
-  bool has_tx_wide_payment_id = get_tx_wide_payment_id_from_decrypted_container(ctp.attachments, pid) && !pid.empty();
-
-  {
-    // In HF6 we forbid any transaction that has at least one self-directed output with intrinsic payment id
-    // OR if all outpus are self-directed and legacy tx-wide payment id is set.
-    // Here we forbid creation, but all such txs will be rejected on tx scan as well.
-    bool self_directed_tx = true;
-    for (auto& d : ctp.dsts)
-    {
-      for (auto& addr : d.addr)
-      {
-        if (addr.type() == typeid(account_public_address))
-        {
-          if (boost::get<account_public_address>(addr) == m_account.get_public_address())
-          {
-            // self-directed destination, make sure there's no intrinsic pid
-            WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(d.payment_id == 0, "sending funds to yourself with intrinsic payment id is not allowed");
-          }
-          else
-          {
-            self_directed_tx = false; // at least one output is not self-directed => it's not a self-directed tx
-          }
-        }
-      }
-    }
-    WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(!self_directed_tx || !has_tx_wide_payment_id, "sending funds to yourself with tx-wide payment id is not allowed");
-  }
+  for (const auto& d : ctp.dsts)
+    for (const auto& addr : d.addr)
+      if (const auto* account = boost::get<account_public_address>(&addr))
+        if (*account == m_account.get_public_address())
+          WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(d.payment_id == 0, "sending funds to yourself with a payment ID is not allowed");
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::check_and_throw_if_smth_not_good_with_comment_or_payment_id(const construct_tx_param& ctp)
 {
   WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(!have_type_in_variant_container<currency::tx_comment>(ctp.attachments), "tx_comment is not allowed to be in attachments");
+  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(
+    !bc_services::has_service_attachment_with_given_id(ctp.extra, "P") &&
+    !bc_services::has_service_attachment_with_given_id(ctp.attachments, "P"),
+    "Transaction-wide payment ID service is not supported");
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::transfer(construct_tx_param& ctp,
@@ -6977,6 +6900,10 @@ void wallet2::transfer(construct_tx_param& ctp,
 void wallet2::sweep_below(const crypto::public_key& asset_id, size_t fake_outs_count, const currency::account_public_address& destination_addr, uint64_t threshold_amount, const currency::payment_id_t& payment_id,
   uint64_t fee, uint64_t inputs_max, uint64_t outputs_min, size_t& outs_total, uint64_t& amount_total, size_t& outs_swept, uint64_t& amount_swept, currency::transaction* p_result_tx /* = nullptr */, std::string* p_filename_or_unsigned_tx_blob_str /* = nullptr */)
 {
+  uint64_t intrinsic_payment_id = 0;
+  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(currency::convert_payment_id(payment_id, intrinsic_payment_id), "Invalid native payment ID");
+  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(intrinsic_payment_id == 0 || destination_addr != m_account.get_public_address(),
+    "sending funds to yourself with a payment ID is not allowed");
   outs_total = 0;
   amount_total = 0;
   outs_swept = 0;
@@ -7078,8 +7005,6 @@ void wallet2::sweep_below(const crypto::public_key& asset_id, size_t fake_outs_c
 
   currency::finalize_tx_param ftp{};
   ftp.tx_version = CURRENT_TRANSACTION_VERSION;
-  if (!payment_id.empty())
-    set_payment_id_to_tx(ftp.attachments, payment_id);
   ftp.crypt_address = destination_addr;
 
   ftp.flags = 0;
@@ -7136,6 +7061,8 @@ void wallet2::sweep_below(const crypto::public_key& asset_id, size_t fake_outs_c
         dsts.emplace_back(amount_swept - fee, destination_addr);
       }
 
+      // Only the recipient output (not native-coin change) carries the ID.
+      dsts.back().payment_id = intrinsic_payment_id;
       prepare_tx_destinations(needed_money_map, get_current_split_strategy(), tools::tx_dust_policy(), outputs_min, dsts, ftp.flags, ftp.prepared_destinations);
 
       if (m_watch_only)

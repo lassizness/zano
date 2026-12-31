@@ -295,6 +295,54 @@ int main()
       get_account_address_and_payment_id_from_str(parsed_address, payment_id, gateway_address) ||
       get_account_address_and_payment_id_from_str(parsed_address, payment_id, gateway_integrated_address)) return 5;
 
+  // The retired transaction-wide payment service must be rejected in both
+  // containers. Other service attachments remain available.
+  tx_service_attachment retired_payment{};
+  retired_payment.service_id = "P";
+  transaction retired_extra = tx;
+  retired_extra.extra.emplace_back(retired_payment);
+  if (validate_native_transaction_types(retired_extra)) return 42;
+  transaction retired_attachment = tx;
+  retired_attachment.attachment.emplace_back(retired_payment);
+  if (validate_native_transaction_types(retired_attachment)) return 43;
+  tx_service_attachment other_service{};
+  other_service.service_id = "native-test";
+  transaction service_tx = tx;
+  service_tx.attachment.emplace_back(other_service);
+  if (!validate_native_transaction_types(service_tx)) return 44;
+
+  // Native integrated addresses must round-trip exactly eight nonzero
+  // bytes, for compact and auditable accounts alike.
+  const payment_id_t native_pid = convert_payment_id(UINT64_C(0xfedcba9876543210));
+  for (uint8_t flags : {uint8_t(0), uint8_t(ACCOUNT_PUBLIC_ADDRESS_FLAG_AUDITABLE)})
+  {
+    account_public_address account{};
+    account.spend_public_key = key;
+    account.view_public_key = key;
+    account.flags = flags;
+    const auto integrated = get_account_address_as_str(account, native_pid);
+    if (integrated.empty() ||
+        !get_account_address_and_payment_id_from_str(parsed_address, payment_id, integrated) ||
+        boost::get<account_public_address>(parsed_address) != account ||
+        payment_id != native_pid)
+      return 45;
+    const auto plain = get_account_address_as_str(account);
+    if (!get_account_address_and_payment_id_from_str(parsed_address, payment_id, plain) ||
+        !payment_id.empty())
+      return 46;
+  }
+  for (size_t len : {0u, 1u, 7u, 9u, 128u})
+  {
+    const auto malformed_address = tools::base58::encode_addr(
+      CURRENCY_PUBLIC_INTEG_ADDRESS_BASE58_PREFIX, valid_address_body + std::string(len, 'a'));
+    if (get_account_address_and_payment_id_from_str(parsed_address, payment_id, malformed_address))
+      return 47;
+  }
+  const auto zero_pid_address = tools::base58::encode_addr(
+    CURRENCY_PUBLIC_INTEG_ADDRESS_BASE58_PREFIX, valid_address_body + std::string(8, '\0'));
+  if (get_account_address_and_payment_id_from_str(parsed_address, payment_id, zero_pid_address))
+    return 48;
+
   transaction duplicate_proof = tx;
   duplicate_proof.proofs.emplace_back(zc_balance_proof{});
   duplicate_proof.proofs.emplace_back(zc_balance_proof{});

@@ -314,7 +314,6 @@ namespace tools
       crypto::public_key tx_pub_key = currency::null_pkey;
       uint64_t tx_expiration_ts_median = 0;
       uint64_t max_out_unlock_time = 0;
-      //currency::payment_id_t tx_wide_payment_id;
 
       void handle_incoming_tx_input(size_t transfer_index, const transfer_details& td, size_t input_index);
       void handle_incoming_tx_output(const currency::wallet_out_info& woi, size_t transfer_index = SIZE_MAX);
@@ -741,7 +740,7 @@ private:
     void prepare_wti_decrypted_attachments(wallet_public::wallet_transfer_info& wti, const std::vector<currency::payload_items_v>& decrypted_att);    
     void handle_money(const currency::block& b, const process_transaction_context& tx_process_context);
     void load_wti_from_process_transaction_context(wallet_public::wallet_transfer_info& wti, const process_transaction_context& tx_process_context);
-    bool process_payment_id_for_wti_and_populate_subtransfers(wallet_public::wallet_transfer_info& wti, const process_transaction_context& tx_process_context, const std::vector<currency::payload_items_v>& decrypted_items);
+    bool process_payment_id_for_wti_and_populate_subtransfers(wallet_public::wallet_transfer_info& wti, const process_transaction_context& tx_process_context);
     //void add_to_last_zc_global_indexs(uint64_t h, uint64_t last_zc_output_index);
     uint64_t get_actual_zc_global_index();
     void handle_pulled_blocks(size_t& blocks_added, std::atomic<bool>& stop,
@@ -793,8 +792,7 @@ private:
     void load_keys2ki(bool create_if_not_exist, bool skip_loading_ki_from_file, bool& need_to_resync);
 
     void send_transaction_to_network(const currency::transaction& tx);
-    void add_sent_tx_detailed_info(const currency::transaction& tx, 
-      const std::vector<currency::attachment_v>& decrypted_att,
+    void add_sent_tx_detailed_info(const currency::transaction& tx,
       const std::vector<currency::tx_destination_entry>& destinations,
       const std::vector<uint64_t>& selected_indicies);
     void mark_transfers_as_spent(const std::vector<uint64_t>& selected_transfers, const std::string& reason = std::string());
