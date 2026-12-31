@@ -6,7 +6,7 @@
 #error Compile with -DFORK_DEVNET and the generated devnet header
 #endif
 
-// Transitional wire expectations until the native codec lands.
+// Fixed native wire and persistent archive expectations.
 static_assert(CURRENT_TRANSACTION_VERSION == 1);
 static_assert(CURRENT_BLOCK_MAJOR_VERSION == 1);
 static_assert(CURRENCY_GENESIS_NONCE == 0x43504445564e5631ULL);
@@ -15,5 +15,10 @@ static_assert(COIN == 1000000000000ULL && CURRENCY_BLOCK_REWARD == COIN);
 static_assert(CURRENCY_NATIVE_MIN_DECOYS == 15);
 static_assert(DIFFICULTY_POS_STARTER > 0 && POS_START_HEIGHT == 0);
 static_assert(P2P_DEFAULT_PORT == 25321 && RPC_DEFAULT_PORT == 25322 && STRATUM_DEFAULT_PORT == 25323);
+
+static_assert(CURRENCY_FORMATION_VERSION == 111);
+static_assert(BLOCKCHAIN_STORAGE_MAJOR_COMPATIBILITY_VERSION == 125);
+static_assert(BLOCKCHAIN_STORAGE_MINOR_COMPATIBILITY_VERSION == 3);
+static_assert(CURRENT_MEMPOOL_ARCHIVE_VER == 144);
 
 int main() { return 0; }

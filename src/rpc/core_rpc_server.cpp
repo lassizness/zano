@@ -24,8 +24,7 @@ using namespace epee;
 
 
 #define RPC_LIMIT_COMMAND_RPC_GET_BLOCKS_DIRECT_BLOCK_IDS                                       4000
-#define RPC_LIMIT_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS                                    CURRENCY_TX_MAX_ALLOWED_INPUTS * (CURRENCY_NATIVE_MIN_DECOYS + 1) * 2 // 2 - over
-#define RPC_LIMIT_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3                                   300
+#define RPC_LIMIT_CONFIDENTIAL_DECOYS                                    CURRENCY_TX_MAX_ALLOWED_INPUTS * (CURRENCY_NATIVE_MIN_DECOYS + 1) * 2 // 2 - over
 #define RPC_LIMIT_COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES_TXIDS                               100
 #define RPC_LIMIT_COMMAND_RPC_CHECK_KEYIMAGES_IMAGES                                            1000
 #define RPC_LIMIT_COMMAND_RPC_GET_TRANSACTIONS_TXS_HASHES                                       5000
@@ -109,7 +108,6 @@ namespace currency
   //------------------------------------------------------------------------------------------------------------------------------
   bool core_rpc_server::check_core_ready_(const std::string& calling_method)
   {
-#ifndef TESTNET
     if (m_ignore_offline_status)
       return true;
     if(!m_p2p.get_payload_object().is_synchronized())
@@ -117,7 +115,6 @@ namespace currency
       LOG_PRINT_L0("[" << calling_method << "]Core busy cz is_synchronized");
       return false;
     }
- #endif
     return true;
   }
 #define check_core_ready() check_core_ready_(LOCAL_FUNCTION_DEF__)
@@ -168,7 +165,6 @@ namespace currency
     res.max_net_seen_height = std::max(m_p2p.get_payload_object().get_max_seen_height(), res.height);
     res.synchronization_start_height = std::min(m_p2p.get_payload_object().get_core_inital_height(), res.max_net_seen_height);
 
-    m_p2p.get_maintainers_info(res.mi);
     res.pos_allowed = m_core.get_blockchain_storage().is_pos_allowed();
     wide_difficulty_type pos_diff = m_core.get_blockchain_storage().get_cached_next_difficulty(true);
     res.pos_difficulty = pos_diff.convert_to<std::string>();
@@ -332,9 +328,9 @@ namespace currency
     CHECK_CORE_READY();
     CHECK_RPC_LIMITS(req.block_ids.size(), RPC_LIMIT_COMMAND_RPC_GET_BLOCKS_DIRECT_BLOCK_IDS);
 
-    if(!req.m_return_compact)
+    if (req.protocol_version != CURRENT_TRANSACTION_VERSION)
     {
-      // if not compact than it's an old client, drop connection, m_return_compact is now only a compatibility flag
+      // Only the native protocol is accepted
       res.status = API_RETURN_CODE_GENESIS_MISMATCH;
       return true;
     }
@@ -383,9 +379,9 @@ namespace currency
   {
     CHECK_CORE_READY();
     CHECK_RPC_LIMITS(req.block_ids.size(), RPC_LIMIT_COMMAND_RPC_GET_BLOCKS_DIRECT_BLOCK_IDS);
-    if (!req.m_return_compact)
+    if (req.protocol_version != CURRENT_TRANSACTION_VERSION)
     {
-      // if not compact than it's an old client, drop connection, m_return_compact is now only a compatibility flag
+      // Only the native protocol is accepted
       res.status = API_RETURN_CODE_GENESIS_MISMATCH;
       return true;
     }
@@ -427,7 +423,7 @@ namespace currency
     {
       res.blocks.emplace_back();
       auto& entry = res.blocks.back();
-      entry.compact = !req.m_return_legacy_full;
+      entry.compact = !req.include_proofs;
       if (entry.compact)
       {
         block compact_block = b.first->bl;
@@ -464,92 +460,20 @@ namespace currency
     return true;
   }
   //------------------------------------------------------------------------------------------------------------------------------
-  bool core_rpc_server::on_get_random_outs(const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS_LEGACY::request& req, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS_LEGACY::response& res, connection_context& cntx)
-  {
-    CHECK_CORE_READY();
-    CHECK_RPC_LIMITS(req.amounts.size(), RPC_LIMIT_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS);
-    
-    res.status = API_RETURN_CODE_FAIL;
-
-    COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::request req_native = AUTO_VAL_INIT(req_native);
-    req_native.amounts = req.amounts;
-    req_native.decoys_count = req.outs_count;
-    req_native.use_forced_mix_outs = req.use_forced_mix_outs;
-    COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::response res_native = AUTO_VAL_INIT(res_native);
-
-    if(!m_core.get_random_outs_for_amounts(req_native, res_native))
-    {
-      return true;
-    }
-
-    for (const auto& item : res_native.outs)
-    {      
-      res.outs.push_back(COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS_LEGACY::outs_for_amount());
-      res.outs.back().amount = item.amount;
-      for (const auto& subitem : item.outs)
-      {
-        res.outs.back().outs.push_back(COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS_LEGACY::out_entry { subitem.global_amount_index, subitem.stealth_address });
-      }
-    }
-    
-
-    res.status = API_RETURN_CODE_OK;
-
-    /*
-    std::stringstream ss;
-    typedef COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount outs_for_amount;
-    typedef COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry out_entry;
-    std::for_each(res.outs.begin(), res.outs.end(), [&](outs_for_amount& ofa)
-    {
-      ss << "[" << ofa.amount << "]:";
-      CHECK_AND_ASSERT_MES(ofa.outs.size(), ;, "internal error: ofa.outs.size() is empty for amount " << ofa.amount);
-      std::for_each(ofa.outs.begin(), ofa.outs.end(), [&](out_entry& oe)
-          {
-            ss << oe.global_amount_index << " ";
-          });
-      ss << ENDL;
-    });
-    std::string s = ss.str();
-    LOG_PRINT_L2("COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS: " << ENDL << s);
-    */
-
-    return true;
-  }
-
-  //------------------------------------------------------------------------------------------------------------------------------
-  bool core_rpc_server::on_get_random_outs3(const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3::request& req, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3::response& res, connection_context& cntx)
-  {
-    CHECK_CORE_READY();
-    CHECK_RPC_LIMITS(req.amounts.size(), RPC_LIMIT_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS);
-    for (const auto& item : req.amounts)
-    {
-      CHECK_RPC_LIMITS(item.global_offsets.size(), RPC_LIMIT_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS);      
-    }
-
-    res.status = API_RETURN_CODE_FAIL;
-    if (!m_core.get_blockchain_storage().get_random_outs_for_amounts3(req, res))
-    {
-      return true;
-    }
-
-    res.status = API_RETURN_CODE_OK;
-    return true;
-  }
-  //------------------------------------------------------------------------------------------------------------------------------
-  bool core_rpc_server::on_get_random_outs4(const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request& req, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::response& res, connection_context& cntx)
+  bool core_rpc_server::on_get_confidential_decoys(const COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::request& req, COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::response& res, connection_context& cntx)
   {
     CHECK_CORE_READY();
     size_t total_requested_items = 0;
     for(size_t i = 0; i < req.batches.size(); ++i)
     {
-      CHECK_RPC_LIMITS(req.batches[i].heights.size(), RPC_LIMIT_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS - total_requested_items);
+      CHECK_RPC_LIMITS(req.batches[i].heights.size(), RPC_LIMIT_CONFIDENTIAL_DECOYS - total_requested_items);
       total_requested_items += req.batches[i].heights.size();
-      CHECK_RPC_LIMITS(req.batches[i].global_offsets.size(), RPC_LIMIT_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS - total_requested_items);
+      CHECK_RPC_LIMITS(req.batches[i].global_offsets.size(), RPC_LIMIT_CONFIDENTIAL_DECOYS - total_requested_items);
       total_requested_items += req.batches[i].global_offsets.size();
-      CHECK_RPC_LIMITS(req.batches[i].ring_size, RPC_LIMIT_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS);
+      CHECK_RPC_LIMITS(req.batches[i].ring_size, RPC_LIMIT_CONFIDENTIAL_DECOYS);
     }
     res.status = API_RETURN_CODE_FAIL;
-    if (!m_core.get_blockchain_storage().get_random_outs_for_amounts4(req, res))
+    if (!m_core.get_blockchain_storage().get_confidential_decoys(req, res))
     {
       return true;
     }
@@ -578,17 +502,7 @@ namespace currency
     return true;
   }
   //------------------------------------------------------------------------------------------------------------------------------
-  bool core_rpc_server::on_set_maintainers_info(const COMMAND_RPC_SET_MAINTAINERS_INFO::request& req, COMMAND_RPC_SET_MAINTAINERS_INFO::response& res, connection_context& cntx)
-  {
-    if(!m_p2p.handle_maintainers_entry(req))
-    {
-      res.status = "Failed to get call handle_maintainers_entry()";
-      return true;
-    }
 
-    res.status = API_RETURN_CODE_OK;
-    return true;
-  }
   //------------------------------------------------------------------------------------------------------------------------------
   bool core_rpc_server::on_get_tx_pool(const COMMAND_RPC_GET_TX_POOL::request& req, COMMAND_RPC_GET_TX_POOL::response& res, connection_context& cntx)
   {

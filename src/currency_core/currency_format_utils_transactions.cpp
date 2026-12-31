@@ -179,24 +179,6 @@ namespace currency
     return expiration_time <= expiration_ts_median + TX_EXPIRATION_MEDIAN_SHIFT;
   }
   //---------------------------------------------------------------
-  // Compatibility accessors: there is no explicit timelock in native transactions.
-  uint64_t get_tx_max_unlock_time(const transaction&)
-  {
-    return 0;
-  }
-  //---------------------------------------------------------------
-  uint64_t get_tx_unlock_time(const transaction& tx, uint64_t o_i)
-  {
-    CHECK_AND_ASSERT_THROW_MES(tx.vout.size() > o_i, "Output index out of range: " << o_i);
-    return 0;
-  }
-  //---------------------------------------------------------------
-  bool get_tx_max_min_unlock_time(const transaction&, uint64_t& max_unlock_time, uint64_t& min_unlock_time)
-  {
-    max_unlock_time = min_unlock_time = 0;
-    return true;
-  }
-  //---------------------------------------------------------------
   void get_transaction_prefix_hash(const transaction_prefix& tx, crypto::hash& h)
   {
     std::ostringstream s;

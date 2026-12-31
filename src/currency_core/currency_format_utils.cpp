@@ -29,7 +29,6 @@ using namespace epee;
 #include "native_payment_id.h"
 #include "bc_attachments_helpers.h"
 #include "bc_block_datetime_service.h"
-#include "genesis.h"
 #include "common/mnemonic-encoding.h"
 #include "crypto/bitcoin/sha256_helper.h"
 #include "crypto_config.h"
@@ -1227,7 +1226,6 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
           bool r = crypto::generate_key_derivation(m_destination_addr.spend_public_key, m_tx_sec_key, derivation_local);
           CHECK_AND_ASSERT_THROW_MES(r, "encrypt with TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE: Failed to make derivation");
           
-          //crypto::chacha_crypt_legacy(sa.body, derivation_local);
           crypto::chacha_key chacha_tmp_key{};
           crypto::chacha_iv stub{};
           crypto::chacha_generate_key_and_iv(CRYPTO_HDS_CHACHA_TX_PI_ISOLATE_AUDITABLE, &derivation_local, sizeof derivation_local, 0, chacha_tmp_key, stub);
@@ -1242,7 +1240,6 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
         }
         else
         {
-          //crypto::chacha_crypt_legacy(sa.body, derivation_local);
           crypto::chacha20_inplace(m_chacha_key, m_chacha_iv, sa.body);
           ++m_chacha_iv;
         }
@@ -1432,96 +1429,6 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
     {}
   };
 
-  struct decrypt_attach_visitor_legacy : public boost::static_visitor<void>
-  {
-    const bool m_is_income;
-    const transaction& m_tx;
-    const account_keys& m_acc_keys;
-    const crypto::public_key& m_tx_onetime_pubkey;
-    const crypto::key_derivation& rkey;
-    std::vector<payload_items_v>& rdecrypted_att;
-    decrypt_attach_visitor_legacy(const crypto::key_derivation& key,
-      std::vector<payload_items_v>& decrypted_att, 
-      const account_keys& acc_keys,
-      bool is_income,
-      const transaction& tx,
-      const crypto::public_key& tx_onetime_pubkey = null_pkey) :
-      rkey(key),
-      m_tx(tx),
-      m_is_income(is_income),
-      rdecrypted_att(decrypted_att), 
-      m_acc_keys(acc_keys), 
-      m_tx_onetime_pubkey(tx_onetime_pubkey)
-    {}
-    void operator()(const tx_comment& comment)
-    {
-      tx_comment local_comment = comment;
-      crypto::chacha_crypt_legacy(local_comment.comment, rkey);
-      rdecrypted_att.push_back(local_comment);
-    }
-
-    void operator()(const tx_service_attachment& sa)
-    {
-      tx_service_attachment local_sa = sa;
-      crypto::key_derivation derivation_local = rkey;
-      if (sa.flags&TX_SERVICE_ATTACHMENT_ENCRYPT_BODY)
-      {
-        if (sa.flags&TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE)
-        {
-          if (!m_is_income)
-          {
-            //check if we have key for decrypting body for sender
-            if (sa.security.size() < 1)
-            {
-              return; // this field invisible for sender
-            }
-            //decrypting derivation 
-            derivation_local = *(crypto::key_derivation*)&sa.security[0];
-            crypto::chacha_crypt_legacy(derivation_local, m_acc_keys.spend_secret_key);
-          }
-          else {
-            if (m_acc_keys.spend_secret_key == currency::null_skey)
-            {
-              //tracking wallet, invisible
-              return;
-            }
-            CHECK_AND_ASSERT_THROW_MES(m_acc_keys.spend_secret_key != currency::null_skey && m_tx_onetime_pubkey != currency::null_pkey, "tx_service_attachment with TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE: keys uninitialized");
-            bool r = crypto::generate_key_derivation(m_tx_onetime_pubkey, m_acc_keys.spend_secret_key, derivation_local);
-            CHECK_AND_ASSERT_THROW_MES(r, "Failed to generate_key_derivation at TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE");
-          }
-          crypto::chacha_crypt_legacy(local_sa.body, derivation_local);
-        }
-        else
-        {
-          crypto::chacha_crypt_legacy(local_sa.body, derivation_local);
-        }  
-      }
-
-      if (sa.flags&TX_SERVICE_ATTACHMENT_DEFLATE_BODY)
-      {
-        zlib_helper::unpack(local_sa.body);
-      }
-
-      if (sa.flags&TX_SERVICE_ATTACHMENT_ENCRYPT_BODY && sa.flags&TX_SERVICE_ATTACHMENT_ENCRYPT_ADD_PROOF)
-      {
-        CHECK_AND_ASSERT_MES(sa.security.size() >= 1, void(), "Unexpected key in tx_service_attachment with TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE");
-        //take hash from derivation and use it as a salt
-        crypto::hash derivation_hash = crypto::cn_fast_hash(&derivation_local, sizeof(derivation_local));
-        std::string salted_body = local_sa.body;
-        string_tools::append_pod_to_strbuff(derivation_hash, salted_body);
-        crypto::hash proof_hash = crypto::cn_fast_hash(salted_body.data(), salted_body.size()); // proof_hash = Hs(local_sa.body || Hs(s * R)), s - spend secret, R - tx pub
-        CHECK_AND_ASSERT_MES(*(crypto::public_key*)&proof_hash == sa.security.back(), void(), "Proof hash missmatch on decrypting with TX_SERVICE_ATTACHMENT_ENCRYPT_ADD_PROOF");
-      }
-
-      rdecrypted_att.push_back(local_sa);
-    }
-
-    template<typename attachment_t>
-    void operator()(const attachment_t& att)
-    {
-      rdecrypted_att.push_back(att);
-    }
-  };
   //---------------------------------------------------------------
   void encrypt_decrypt_key_derivation_for_sender(const crypto::public_key& tx_pub, const crypto::secret_key& spend_sec, crypto::key_derivation& in_out)
   {
@@ -2337,7 +2244,7 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
       }
     }
 
-    //sort inputs and mapping if it's zarcanum hardfork
+    // Sort native inputs and mapping
     {
       //1 sort mapping
       std::sort(inputs_mapping.begin(), inputs_mapping.end(), [&](size_t a, size_t b) {
@@ -3495,12 +3402,7 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     return convert_payment_id(value);
   }
   //-----------------------------------------------------------------------
-  bool is_address_like_wrapped(const std::string& addr)
-  {
-    if (addr.length() == 42 && addr.substr(0, 2) == "0x")
-      return true;
-    else return false;
-  }
+
   //-----------------------------------------------------------------------
   std::string get_account_address_as_str(const account_public_address& addr, const payment_id_t& payment_id /* = payment_id_t{} */)
   {

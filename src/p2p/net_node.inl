@@ -22,19 +22,11 @@
 namespace nodetool
 {
   //zero network before launch
-#ifdef FORK_DEVNET
   const static boost::uuids::uuid P2P_NETWORK_ID = { { FORK_DEVNET_NETWORK_ID_BYTES } };
-#else
-  const static boost::uuids::uuid P2P_NETWORK_ID = { { 0x11, 0x10, 0x01, 0x11, 0x01, 0x01, 0x11, 0x01, 0x10, 0x11, P2P_NETWORK_ID_TESTNET_FLAG, 0x11, 0x01, 0x11, 0x21, P2P_NETWORK_ID_VER} };
-#endif
 
   namespace
   {
-#ifdef FORK_DEVNET
     const command_line::arg_descriptor<std::string>               arg_p2p_bind_ip                    ("p2p-bind-ip", "Interface for p2p network protocol", "127.0.0.1");
-#else
-    const command_line::arg_descriptor<std::string>               arg_p2p_bind_ip                    ("p2p-bind-ip", "Interface for p2p network protocol", "0.0.0.0");
-#endif
     const command_line::arg_descriptor<std::string>               arg_p2p_bind_port                  ("p2p-bind-port", "Port for p2p network protocol", boost::to_string(P2P_DEFAULT_PORT));
     const command_line::arg_descriptor<uint32_t>                  arg_p2p_external_port              ("p2p-external-port", "External port for p2p network protocol (if port forwarding used with NAT)", 0);
     const command_line::arg_descriptor<bool>                      arg_p2p_allow_local_ip             ("allow-local-ip", "Allow local ip add to peer list, mostly in debug purposes");
@@ -44,7 +36,6 @@ namespace nodetool
     const command_line::arg_descriptor<std::vector<std::string> > arg_p2p_seed_node                  ("seed-node", "Connect to a node to retrieve peer addresses, and disconnect");
     const command_line::arg_descriptor<bool>                      arg_p2p_hide_my_port               ("hide-my-port", "Do not announce yourself as peerlist candidate"); 
     const command_line::arg_descriptor<bool>                      arg_p2p_offline_mode               ( "offline-mode", "Don't connect to any node and reject any connections");
-    const command_line::arg_descriptor<bool>                      arg_p2p_disable_debug_reqs         ( "disable-debug-p2p-requests", "Disable p2p debug requests");
     const command_line::arg_descriptor<uint32_t>                  arg_p2p_ip_auto_blocking           ( "p2p-ip-auto-blocking", "Enable (1) or disable (0) peers auto-blocking by IP <0|1>. Default: 1", 1);
     const command_line::arg_descriptor<uint32_t>                  arg_p2p_server_threads             ( "p2p-server-threads", "Specify number of p2p server threads. Default: 10", P2P_SERVER_DEFAULT_THREADS_NUM);
   }
@@ -62,7 +53,6 @@ namespace nodetool
     command_line::add_arg(desc, arg_p2p_seed_node);    
     command_line::add_arg(desc, arg_p2p_hide_my_port);   
     command_line::add_arg(desc, arg_p2p_offline_mode);
-    command_line::add_arg(desc, arg_p2p_disable_debug_reqs);
     command_line::add_arg(desc, arg_p2p_use_only_priority_nodes);
     command_line::add_arg(desc, arg_p2p_ip_auto_blocking);
     command_line::add_arg(desc, arg_p2p_server_threads);
@@ -73,10 +63,6 @@ namespace nodetool
   {
     //
     TRY_ENTRY();
-#ifndef FORK_DEVNET
-    bool r = string_tools::hex_to_pod(P2P_MAINTAINERS_PUB_KEY, m_maintainers_pub_key);
-    CHECK_AND_ASSERT_MES(r, false, "Failed to parse P2P_MAINTAINERS_PUB_KEY = " << P2P_MAINTAINERS_PUB_KEY);
-#endif
 
     std::string state_file_path = m_config_folder + "/" + P2P_NET_DATA_FILENAME;
     boost::system::error_code ec = AUTO_VAL_INIT(ec);
@@ -91,7 +77,6 @@ namespace nodetool
     //always use new id, to be able differ cloned computers
     m_config.m_peer_id  = crypto::rand<uint64_t>();
 
-    handle_alert_conditions();
     
     //at this moment we have hardcoded config
     m_config.m_net_config.handshake_interval = P2P_DEFAULT_HANDSHAKE_INTERVAL;
@@ -329,11 +314,6 @@ namespace nodetool
     m_external_port = command_line::get_arg(vm, arg_p2p_external_port);
     m_allow_local_ip = command_line::get_arg(vm, arg_p2p_allow_local_ip);
     m_offline_mode = command_line::get_arg(vm, arg_p2p_offline_mode);
-#ifdef FORK_DEVNET
-    m_debug_requests_enabled = false;
-#else
-    m_debug_requests_enabled = !command_line::get_arg(vm, arg_p2p_disable_debug_reqs);
-#endif
     m_ip_auto_blocking_enabled = (command_line::get_arg(vm, arg_p2p_ip_auto_blocking) != 0);
     
     if (command_line::has_arg(vm, arg_p2p_server_threads))
@@ -459,30 +439,7 @@ namespace nodetool
   template<class t_payload_net_handler>
   bool node_server<t_payload_net_handler>::init(const boost::program_options::variables_map& vm)
   {
-#ifdef FORK_DEVNET
     // No implicit peers; use explicit --add-priority-node for experiments.
-#elif !defined(TESTNET)
-    //TODO:
-    //ADD_HARDCODED_SEED_NODE(std::string("0.0.0.0:") + std::to_string(P2P_DEFAULT_PORT));
-    ADD_HARDCODED_SEED_NODE("95.217.43.225", P2P_DEFAULT_PORT);
-    ADD_HARDCODED_SEED_NODE("94.130.137.230", P2P_DEFAULT_PORT);
-    ADD_HARDCODED_SEED_NODE("95.217.42.247", P2P_DEFAULT_PORT);
-    ADD_HARDCODED_SEED_NODE("94.130.160.115", P2P_DEFAULT_PORT);
-    ADD_HARDCODED_SEED_NODE("195.201.107.230", P2P_DEFAULT_PORT);
-    ADD_HARDCODED_SEED_NODE("95.217.46.49", P2P_DEFAULT_PORT);
-    ADD_HARDCODED_SEED_NODE("159.69.76.144", P2P_DEFAULT_PORT);
-    ADD_HARDCODED_SEED_NODE("144.76.183.143", P2P_DEFAULT_PORT);
-#else
-    // TESTNET
-    ADD_HARDCODED_SEED_NODE("95.217.43.225", P2P_DEFAULT_PORT);
-    ADD_HARDCODED_SEED_NODE("94.130.137.230", P2P_DEFAULT_PORT);
-    ADD_HARDCODED_SEED_NODE("95.217.42.247", P2P_DEFAULT_PORT);
-    ADD_HARDCODED_SEED_NODE("94.130.160.115", P2P_DEFAULT_PORT);
-    ADD_HARDCODED_SEED_NODE("195.201.107.230", P2P_DEFAULT_PORT);
-    ADD_HARDCODED_SEED_NODE("95.217.46.49", P2P_DEFAULT_PORT);
-    ADD_HARDCODED_SEED_NODE("159.69.76.144", P2P_DEFAULT_PORT);
-    ADD_HARDCODED_SEED_NODE("144.76.183.143", P2P_DEFAULT_PORT);
-#endif
 
     bool res = handle_command_line(vm);
     CHECK_AND_ASSERT_MES(res, false, "Failed to handle command line");
@@ -501,7 +458,6 @@ namespace nodetool
     //only in case if we really sure that we have external visible ip
     m_have_address = true;
     m_ip_address = 0;
-    m_last_stat_request_time = 0;
 
     //configure self
     m_net_server.set_threads_prefix("P2P");
@@ -591,17 +547,6 @@ namespace nodetool
   }
   //-----------------------------------------------------------------------------------
   template<class t_payload_net_handler>
-  bool node_server<t_payload_net_handler>::get_maintainers_info(maintainers_info_external& me)
-  {
-    me.ver_major = m_maintainers_info_local.ver_major;
-    me.ver_minor = m_maintainers_info_local.ver_minor;
-    me.ver_revision = m_maintainers_info_local.ver_revision;
-    me.build_no = m_maintainers_info_local.build_no;
-    me.mode = m_alert_mode;
-    return true;
-  }
-  //-----------------------------------------------------------------------------------
-  template<class t_payload_net_handler>
   void node_server<t_payload_net_handler>::get_ip_block_list(std::map<uint32_t, time_t>& blocklist)
   {
     CRITICAL_REGION_LOCAL(m_blocked_ips_lock);
@@ -609,68 +554,12 @@ namespace nodetool
   }
   //-----------------------------------------------------------------------------------
   template<class t_payload_net_handler>
-  bool node_server<t_payload_net_handler>::on_maintainers_entry_update()
-  {
-    LOG_PRINT_CHANNEL_COLOR2(NULL, NULL, "Fresh maintainers info recieved(timestamp: " << m_maintainers_info_local.timestamp << ")", LOG_LEVEL_0, epee::log_space::console_color_magenta);
-    if(PROJECT_VERSION_BUILD_NO < m_maintainers_info_local.build_no)
-    {
-      LOG_PRINT_CHANNEL_COLOR2(NULL, NULL, "Newer version avaliable: " << static_cast<uint32_t>(m_maintainers_info_local.ver_major) <<
-                                                "." << static_cast<uint32_t>(m_maintainers_info_local.ver_minor) <<
-                                                "." << static_cast<uint32_t>(m_maintainers_info_local.ver_revision) <<
-                                                "." << static_cast<uint32_t>(m_maintainers_info_local.build_no) <<
-                                                ", current version: " <<  PROJECT_VERSION_LONG, LOG_LEVEL_0, epee::log_space::console_color_magenta);
-    }
-    handle_alert_conditions();
-
-    return true;
-  }
-  //-----------------------------------------------------------------------------------
-  template<class t_payload_net_handler>
-   bool node_server<t_payload_net_handler>::handle_maintainers_entry(const maintainers_entry& me)
-   {
-#ifdef FORK_DEVNET
-     return me.sign == AUTO_VAL_INIT(me.sign) && me.maintainers_info_buff.empty();
-#else
-     if(me.sign == AUTO_VAL_INIT(me.sign))//todo: make null_sig (and other null_xxx) available out of currency namespace
-       return true;
-
-     bool r = crypto::check_signature(crypto::cn_fast_hash(me.maintainers_info_buff.data(), me.maintainers_info_buff.size()), m_maintainers_pub_key, me.sign);
-     CHECK_AND_ASSERT_MES(r, false, "Failed to check signature in maintainers_entry");
-     //signature ok, load from blob
-     maintainers_info mi = AUTO_VAL_INIT(mi);
-     r = epee::serialization::load_t_from_binary(mi, me.maintainers_info_buff);
-     CHECK_AND_ASSERT_MES(r, false, "Failed to load maintainers_info from maintainers_entry buff");
-     if(mi.timestamp > m_maintainers_info_local.timestamp)
-     {
-       //lets update new
-       CRITICAL_REGION_LOCAL(m_maintainers_local_lock);
-       m_maintainers_entry_local = me;
-       m_maintainers_info_local = mi;
-       on_maintainers_entry_update();
-     }
-     return true;
-#endif
-   }
-  //-----------------------------------------------------------------------------------
-   template<class t_payload_net_handler>
-   bool node_server<t_payload_net_handler>::fill_maintainers_entry(maintainers_entry& me)
-   {
-#ifdef FORK_DEVNET
-     me = maintainers_entry{};
-#else
-     me = m_maintainers_entry_local;
-#endif
-     return true;
-   }
-   //-----------------------------------------------------------------------------------
-  template<class t_payload_net_handler>
   bool node_server<t_payload_net_handler>::do_handshake_with_peer(peerid_type& pi, p2p_connection_context& context_, bool just_take_peerlist)
   {
     typename COMMAND_HANDSHAKE::request arg = AUTO_VAL_INIT(arg);
     typename COMMAND_HANDSHAKE::response rsp = AUTO_VAL_INIT(rsp);
     get_local_node_data(arg.node_data);
     m_payload_handler.get_payload_sync_data(arg.payload_data);
-    fill_maintainers_entry(arg.maintrs_entry);
     
     simple_event ev;
     std::atomic<bool> hsh_result(false);
@@ -698,11 +587,6 @@ namespace nodetool
         return;
       }
 
-      if(!handle_maintainers_entry(rsp.maintrs_entry))
-      {
-        LOG_ERROR_CCONTEXT("COMMAND_HANDSHAKE Failed, wrong maintainers entry!, closing connection.");
-        return;
-      }
 
       if(!handle_remote_peerlist(rsp.local_peerlist, rsp.node_data.local_time, context))
       {
@@ -763,7 +647,6 @@ namespace nodetool
   {
     typename COMMAND_TIMED_SYNC::request arg = AUTO_VAL_INIT(arg);
     m_payload_handler.get_payload_sync_data(arg.payload_data);
-    fill_maintainers_entry(arg.maintrs_entry);
 
     bool r = net_utils::async_invoke_remote_command2<typename COMMAND_TIMED_SYNC::response>(context_.m_connection_id, COMMAND_TIMED_SYNC::ID, arg, m_net_server.get_config_object(), 
       [this](int code, const typename COMMAND_TIMED_SYNC::response& rsp, p2p_connection_context& context)
@@ -774,11 +657,6 @@ namespace nodetool
         return;
       }
 
-      if(!handle_maintainers_entry(rsp.maintrs_entry))
-      {
-        LOG_ERROR_CCONTEXT("COMMAND_HANDSHAKE Failed, wrong maintainers entry!, closing connection.");
-        return;
-      }
 
       if(!handle_remote_peerlist(rsp.local_peerlist, rsp.local_time, context))
       {
@@ -1170,52 +1048,6 @@ namespace nodetool
     m_peerlist_store_interval.do_call(boost::bind(&node_server<t_payload_net_handler>::store_config, this));
     m_remove_dead_conn_interval.do_call([this](){return remove_dead_connections();});
 
-    m_calm_alert_interval.do_call([&](){return calm_alert_worker();});
-    m_urgent_alert_interval.do_call([&](){return urgent_alert_worker();});
-    m_critical_alert_interval.do_call([&](){return critical_alert_worker();});
-    return true;
-  }
-  //-----------------------------------------------------------------------------------
-  template<class t_payload_net_handler>
-  bool node_server<t_payload_net_handler>::calm_alert_worker()
-  {
-    if(m_alert_mode != ALERT_TYPE_CALM)
-      return true;
-
-    LOG_PRINT_CHANNEL2(NULL, NULL, "This software is outdated, please update.", LOG_LEVEL_0);
-    return true;
-  }
-  //-----------------------------------------------------------------------------------
-  template<class t_payload_net_handler>
-  bool node_server<t_payload_net_handler>::urgent_alert_worker()
-  {
-    if(m_alert_mode  != ALERT_TYPE_URGENT)
-      return true;
-
-    LOG_PRINT_CHANNEL_COLOR2(NULL, NULL, "[URGENT]:This software is dramatically outdated, please update to latest version.", LOG_LEVEL_0, epee::log_space::console_color_cyan);
-    return true;
-  }
-  //-----------------------------------------------------------------------------------
-  template<class t_payload_net_handler>
-  bool node_server<t_payload_net_handler>::critical_alert_worker()
-  {
-    if(m_alert_mode  != ALERT_TYPE_CRITICAL)
-      return true;
-
-    LOG_PRINT_CHANNEL_COLOR2(NULL, NULL, "[CRITICAL]:This software is critically outdated, please update to latest version.", LOG_LEVEL_0, epee::log_space::console_color_red);
-    return true;
-  }
-  //-----------------------------------------------------------------------------------
-  template<class t_payload_net_handler>
-  bool node_server<t_payload_net_handler>::handle_alert_conditions()
-  {
-    CRITICAL_REGION_LOCAL(m_maintainers_local_lock);
-    m_alert_mode = 0;
-    for(auto c: m_maintainers_info_local.conditions)
-    {
-      if(PROJECT_VERSION_BUILD_NO < c.if_build_less_then && c.alert_mode > m_alert_mode)
-        m_alert_mode = c.alert_mode;
-    }
     return true;
   }
   //-----------------------------------------------------------------------------------
@@ -1290,111 +1122,6 @@ namespace nodetool
     return true;
   }
   //-----------------------------------------------------------------------------------
-#ifdef ALLOW_DEBUG_COMMANDS
-  template<class t_payload_net_handler>
-  bool node_server<t_payload_net_handler>::check_trust(const proof_of_trust& tr)
-  {
-    int64_t local_time = time(NULL);
-    int64_t time_delata = local_time > tr.time ? local_time - tr.time: tr.time - local_time;
-    if(time_delata > 24*60*60 )
-    {
-      LOG_PRINT_L0("check_trust failed to check time conditions, local_time=" <<  local_time << ", proof_time=" << tr.time);
-      return false;
-    }
-    if(m_last_stat_request_time >= tr.time )
-    {
-      LOG_PRINT_L0("check_trust failed to check time conditions, last_stat_request_time=" <<  m_last_stat_request_time << ", proof_time=" << tr.time);
-      return false;
-    }
-    if(m_config.m_peer_id != tr.peer_id)
-    {
-      LOG_PRINT_L0("check_trust failed: peer_id mismatch (passed " << tr.peer_id << ", expected " << m_config.m_peer_id<< ")");
-      return false;
-    }
-    crypto::public_key pk = AUTO_VAL_INIT(pk);
-    string_tools::hex_to_pod(P2P_MAINTAINERS_PUB_KEY, pk);
-    crypto::hash h = tools::get_proof_of_trust_hash(tr);
-    if(!crypto::check_signature(h, pk, tr.sign))
-    {
-      LOG_ERROR("check_trust failed: sign check failed");
-      return false;
-    }
-    //update last request time
-    m_last_stat_request_time = tr.time;
-    return true;
-  }
-  //-----------------------------------------------------------------------------------
-  template<class t_payload_net_handler>
-  int node_server<t_payload_net_handler>::handle_get_stat_info(int command, typename COMMAND_REQUEST_STAT_INFO::request& arg, typename COMMAND_REQUEST_STAT_INFO::response& rsp, p2p_connection_context& context)
-  {
-    if(!check_trust(arg.tr))
-    {
-      drop_connection(context);
-      return 1;
-    }
-    rsp.connections_count = m_net_server.get_config_object().get_connections_count();
-    rsp.incoming_connections_count = rsp.connections_count - get_outgoing_connections_count();
-    rsp.version = PROJECT_VERSION_LONG;
-    rsp.current_log_size = tools::get_log_file_size();
-    m_payload_handler.get_stat_info(arg.pr, rsp.payload_info);
-    return 1;
-  }
-  //-----------------------------------------------------------------------------------
-  template<class t_payload_net_handler>
-  int node_server<t_payload_net_handler>::handle_get_network_state(int command, COMMAND_REQUEST_NETWORK_STATE::request& arg, COMMAND_REQUEST_NETWORK_STATE::response& rsp, p2p_connection_context& context)
-  {
-    if(!check_trust(arg.tr))
-    {
-      drop_connection(context);
-      return 1;
-    }
-    m_net_server.get_config_object().foreach_connection([&](const p2p_connection_context& cntxt)
-    {
-      connection_entry ce;
-      ce.adr.ip  = cntxt.m_remote_ip;
-      ce.adr.port  = cntxt.m_remote_port;
-      ce.id = cntxt.peer_id;
-      ce.is_income = cntxt.m_is_income;
-      ce.time_started = cntxt.m_started;
-      ce.last_recv = cntxt.m_last_recv;
-      ce.last_send = cntxt.m_last_send;
-      size_t len = std::min(sizeof(ce.version) - 1, cntxt.m_remote_version.size());
-      std::strncpy(ce.version, cntxt.m_remote_version.c_str(), len);
-      ce.version[len] = 0; //null terminating just to be sure
-      rsp.connections_list.push_back(ce);
-      return true;
-    });
-
-    m_peerlist.get_peerlist_full(rsp.local_peerlist_gray, rsp.local_peerlist_white);
-    rsp.my_id = m_config.m_peer_id;
-    rsp.local_time = time(NULL);
-    rsp.up_time = rsp.local_time - m_startup_time;
-    return 1;
-  }
-  //-----------------------------------------------------------------------------------
-  template<class t_payload_net_handler>
-  int node_server<t_payload_net_handler>::handle_get_peer_id(int command, COMMAND_REQUEST_PEER_ID::request& arg, COMMAND_REQUEST_PEER_ID::response& rsp, p2p_connection_context& context)
-  {
-    rsp.my_id = m_config.m_peer_id;
-    return 1;
-  }
-  //-----------------------------------------------------------------------------------
-  template<class t_payload_net_handler>
-  int node_server<t_payload_net_handler>::handle_request_anonymized_peers(int command, COMMAND_REQUEST_ANONYMIZED_PEERS::request& req, COMMAND_REQUEST_ANONYMIZED_PEERS::response& rsp, p2p_connection_context& context)
-  {
-    m_net_server.get_config_object().foreach_connection([&](const p2p_connection_context& cn_context)
-      {
-        auto& el = rsp.peers.emplace_back();
-        el.inbound = cn_context.m_is_income;
-        el.time_started = cn_context.m_started;
-        return true;
-      });
-
-    std::shuffle(rsp.peers.begin(), rsp.peers.end(), crypto::uniform_random_bit_generator());
-
-    return 1;
-  }
-#endif // #ifdef ALLOW_DEBUG_COMMANDS
   //-----------------------------------------------------------------------------------
   template<class t_payload_net_handler>
   void node_server<t_payload_net_handler>::request_callback(const epee::net_utils::connection_context_base& context)
@@ -1522,11 +1249,6 @@ namespace nodetool
   template<class t_payload_net_handler>
   int node_server<t_payload_net_handler>::handle_timed_sync(int command, typename COMMAND_TIMED_SYNC::request& arg, typename COMMAND_TIMED_SYNC::response& rsp, p2p_connection_context& context)
   {
-    if(!handle_maintainers_entry(arg.maintrs_entry))
-    {
-      LOG_ERROR_CCONTEXT("COMMAND_HANDSHAKE Failed, wrong maintainers entry!, closing connection.");
-      return 1;
-    }
 
     if(!m_payload_handler.process_payload_sync_data(arg.payload_data, context, false))
     {
@@ -1539,7 +1261,6 @@ namespace nodetool
     rsp.local_time = time(NULL);
     m_peerlist.get_peerlist_head(rsp.local_peerlist, true);
     m_payload_handler.get_payload_sync_data(rsp.payload_data);
-    fill_maintainers_entry(rsp.maintrs_entry);
     LOG_PRINT_L3("COMMAND_TIMED_SYNC");
     return 1;
   }
@@ -1586,11 +1307,6 @@ namespace nodetool
       return 1;
     }
 
-    if(!handle_maintainers_entry(arg.maintrs_entry))
-    {
-      LOG_ERROR_CCONTEXT("COMMAND_HANDSHAKE Failed, wrong maintainers entry!, closing connection.");
-      return 1;
-    }
 
     if(!m_payload_handler.process_payload_sync_data(arg.payload_data, context, true))
     {
@@ -1624,7 +1340,6 @@ namespace nodetool
     m_peerlist.get_peerlist_head(rsp.local_peerlist, true);
     get_local_node_data(rsp.node_data);
     m_payload_handler.get_payload_sync_data(rsp.payload_data);
-    fill_maintainers_entry(rsp.maintrs_entry);
     LOG_PRINT_GREEN("COMMAND_HANDSHAKE: v" << arg.payload_data.client_version << " top: " << epee::string_tools::pod_to_hex(arg.payload_data.top_id).substr(0, 6) << " @ " << arg.payload_data.current_height - 1, LOG_LEVEL_1);
     return 1;
   }

@@ -268,18 +268,13 @@ namespace currency
     {
       uint64_t minimum_height;
       std::list<crypto::hash> block_ids;
-      // the emergency old client cutoff reused m_return_compact as a compatibility flag
-      // TODO: remove it once the cutoff is retired, m_return_legacy_full selects the response format
-      bool m_return_compact = false;
-      bool m_return_legacy_full = false;
-      std::string m_client_version;
-
+      uint64_t protocol_version = 0;
+      bool include_proofs = false;
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(minimum_height)                  DOC_DSCR("The minimum height of the returning buch of blocks.") DOC_EXMP(0) DOC_END
         KV_SERIALIZE_CONTAINER_POD_AS_BLOB(block_ids) /* TODO !!! DOC_DSCR("Current state of the local blockchain. Hashes of the most recent 10 blocks goes first, then each 2nd, then 4th, 8, 16, 32, 64 and so on, and the last one is always hash of the genesis block.") DOC_END */
-        KV_SERIALIZE(m_return_compact)
-        KV_SERIALIZE(m_return_legacy_full)
-        KV_SERIALIZE(m_client_version)
+        KV_SERIALIZE(protocol_version)
+        KV_SERIALIZE(include_proofs)
       END_KV_SERIALIZE_MAP()
     };
 
@@ -547,39 +542,15 @@ namespace currency
 
 
   //-----------------------------------------------
-  struct COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS
-  {
-    DOC_COMMAND("Retrieve random decoy outputs for specified amounts, to be used for mixing in transactions.");
-
-    struct request
-    {
-      std::list<uint64_t> amounts;
-      uint64_t            decoys_count;       // how many decoy outputs needed (per amount)
-      uint64_t            height_upper_limit; // if nonzero, all the decoy outputs must be either older than, or the same age as this height
-      bool                use_forced_mix_outs;
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(amounts)                    DOC_DSCR("List of amounts for which decoy outputs are requested.") DOC_EXMP_AGGR(0, 10000000000, 5000000000000) DOC_END
-        KV_SERIALIZE(decoys_count)               DOC_DSCR("Number of decoy outputs required for each amount specified.") DOC_EXMP_AUTO(10) DOC_END
-        KV_SERIALIZE(height_upper_limit)         DOC_DSCR("Maximum blockchain height from which decoys can be taken. If nonzero, decoys must be at this height or older.") DOC_EXMP_AUTO(2555000) DOC_END
-        KV_SERIALIZE(use_forced_mix_outs)        DOC_DSCR("If true, only outputs with a 'mix_attr' greater than 0 are used as decoys.") DOC_EXMP_AUTO(false) DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-
-
 #define RANDOM_OUTPUTS_FOR_AMOUNTS_FLAGS_COINBASE                       0x0000000000000001LL 
 #define RANDOM_OUTPUTS_FOR_AMOUNTS_FLAGS_NOT_ALLOWED                    0x0000000000000002LL 
 #define RANDOM_OUTPUTS_FOR_AMOUNTS_FLAGS_POS_COINBASE                   0x0000000000000004LL 
 
+  struct confidential_decoy_data
+  {
 #pragma pack (push, 1)
     struct out_entry
     {
-      out_entry() = default;
-      out_entry(uint64_t global_amount_index, const crypto::public_key& stealth_address)
-        : global_amount_index(global_amount_index), stealth_address(stealth_address), concealing_point{}, amount_commitment{}, blinded_asset_id{}
-      {}
-      out_entry(uint64_t global_amount_index, const crypto::public_key& stealth_address, const crypto::public_key& amount_commitment, const crypto::public_key& concealing_point, const crypto::public_key& blinded_asset_id)
-        : global_amount_index(global_amount_index), stealth_address(stealth_address), concealing_point(concealing_point), amount_commitment(amount_commitment), blinded_asset_id(blinded_asset_id)
-      {}
       uint64_t global_amount_index;
       crypto::public_key stealth_address;
       crypto::public_key concealing_point;  // premultiplied by 1/8
@@ -600,47 +571,6 @@ namespace currency
       END_KV_SERIALIZE_MAP()
     };
 
-    struct response
-    {
-      std::vector<outs_for_amount> outs;
-      std::string status;
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(outs)                       DOC_DSCR("List of 'outs_for_amount' structures, each containing decoys for a specific amount.") DOC_EXMP_AUTO(1) DOC_END
-        KV_SERIALIZE(status)                     DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-  };
-  //-----------------------------------------------
-  struct COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3
-  {
-    DOC_COMMAND("Version 3 of the command to retrieve random decoy outputs for specified amounts, focusing on either pre-zarcanum or post-zarcanum zones based on the amount value.");
-
-    struct offsets_distribution
-    {
-      uint64_t amount; //if amount is 0 then lookup in post-zarcanum zone only, if not 0 then pre-zarcanum only
-      std::vector<uint64_t> global_offsets; //[i] = global_index to pick up
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(amount)                     DOC_DSCR("Must be 0 (confidential outputs only). Nonzero amounts are rejected.") DOC_EXMP_AUTO(0) DOC_END
-        KV_SERIALIZE(global_offsets)             DOC_DSCR("List of global indices for picking decoys. Each index corresponds to a potential decoy output.") DOC_EXMP_AGGR(1, 3, 5928, 2811) DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-
-    struct request
-    {
-      std::vector<offsets_distribution> amounts;
-      uint64_t            height_upper_limit; // if nonzero, all the decoy outputs must be either older than, or the same age as this height
-      bool                use_forced_mix_outs;
-      uint64_t            coinbase_percents;     //from 0 to 100, estimate percents of coinbase outputs included in decoy sets  
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(amounts)                    DOC_DSCR("List of confidential decoy distributions. Each amount must be 0.") DOC_EXMP_AUTO(1) DOC_END
-        KV_SERIALIZE(height_upper_limit)         DOC_DSCR("Maximum blockchain height from which decoys can be taken. If nonzero, decoys must be at this height or older.") DOC_EXMP(2555000) DOC_END
-        KV_SERIALIZE(use_forced_mix_outs)        DOC_DSCR("If true, only outputs with a 'mix_attr' greater than 0 are used as decoys.") DOC_EXMP(false) DOC_END
-        KV_SERIALIZE(coinbase_percents)          DOC_DSCR("Specifies the estimated percentage of coinbase outputs to be included in the decoy sets, ranging from 0 to 100.") DOC_EXMP(15) DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-
-    typedef COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::response response;
   };
 
   // decoy strategy for regular TX
@@ -649,17 +579,17 @@ namespace currency
   #define LOOK_UP_STRATEGY_POS_COINBASE         "LOOK_UP_STRATEGY_POS_COINBASE"
   // fallback accept any
   #define LOOK_UP_STRATEGY_ANY                  "LOOK_UP_STRATEGY_ANY"
-  struct COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4
+  struct COMMAND_RPC_GET_CONFIDENTIAL_DECOYS
   {
     DOC_COMMAND("Retrieve native confidential decoy outputs by block heights.");
     struct request_batch
     {
-      uint64_t input_amount;
+      uint64_t input_amount = 0;
       std::vector<uint64_t> heights;
       std::vector<uint64_t> global_offsets{};
       uint64_t ring_size = 0;
       BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(input_amount)            DOC_DSCR("Must be zero: native outputs have hidden amounts.") DOC_EXMP_AUTO(1000000) DOC_END
+        KV_SERIALIZE(input_amount)            DOC_DSCR("Must be zero: native outputs have hidden amounts.") DOC_EXMP_AUTO(0) DOC_END
         KV_SERIALIZE(heights)                 DOC_DSCR("Array of heights to be processed in the batch.") DOC_EXMP_AUTO(1) DOC_END
         KV_SERIALIZE(global_offsets)          DOC_DSCR("Removed legacy selector; must be empty.") DOC_EXMP_AUTO(0) DOC_END
         KV_SERIALIZE(ring_size)               DOC_DSCR("Removed legacy selector; must be zero.") DOC_EXMP_AUTO(0) DOC_END
@@ -669,7 +599,7 @@ namespace currency
     struct request
     {
       std::vector<request_batch> batches;               // multiple amounts with heights to be processed in a single call
-      uint64_t              height_upper_limit;         // applies to height based batches, ignored for bare index batches
+      uint64_t              height_upper_limit = 0;     // applies to all height-based batches
       std::string           look_up_strategy;           // LOOK_UP_STRATEGY_REGULAR_TX or LOOK_UP_STRATEGY_POS_COINBASE
 
       BEGIN_KV_SERIALIZE_MAP()
@@ -684,7 +614,7 @@ namespace currency
     struct outputs_in_block
     {
       uint64_t block_height;
-      std::vector<COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry> outs;
+      std::vector<confidential_decoy_data::out_entry> outs;
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(block_height)                      DOC_DSCR("Block's height") DOC_EXMP_AUTO(12345) DOC_END
@@ -711,71 +641,6 @@ namespace currency
       END_KV_SERIALIZE_MAP()
     };
 
-  };
-
-  //-----------------------------------------------
-  struct COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS_LEGACY
-  {
-    DOC_COMMAND("Retrieve random decoy outputs for specified amounts (legacy format).");
-
-    struct request
-    {
-      std::list<uint64_t> amounts;
-      uint64_t outs_count;
-      bool use_forced_mix_outs;
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(amounts)                    DOC_DSCR("List of amounts for which decoy outputs are requested.") DOC_EXMP_AGGR(0, 10000000000) DOC_END
-        KV_SERIALIZE(outs_count)                 DOC_DSCR("Number of decoy outputs requested for each amount.") DOC_EXMP(2) DOC_END
-        KV_SERIALIZE(use_forced_mix_outs)        DOC_DSCR("If true, only outputs with a 'mix_attr' greater than 0 are used as decoys.") DOC_EXMP(false) DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-
-#pragma pack(push, 1)
-    struct out_entry
-    {
-      uint64_t global_amount_index;
-      crypto::public_key out_key;
-    };
-#pragma pack(pop)
-
-    struct outs_for_amount
-    {
-      uint64_t amount;
-      std::list<out_entry> outs;
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(amount)                     DOC_DSCR("The amount for which decoys are returned.") DOC_EXMP(10000000000) DOC_END
-        KV_SERIALIZE_CONTAINER_POD_AS_BLOB(outs) //DOC_DSCR("List of 'out_entry' structures serialized as a blob, representing the decoy outputs for the specified amount.") DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-
-    struct response
-    {
-      std::vector<outs_for_amount> outs;
-      std::string status;
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(outs)                       DOC_DSCR("List of 'outs_for_amount' structures, each containing decoys for a specific amount.") DOC_EXMP_AUTO(1) DOC_END
-        KV_SERIALIZE(status)                     DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-  };
-
-
-
-  //-----------------------------------------------
-  struct COMMAND_RPC_SET_MAINTAINERS_INFO
-  {
-    typedef nodetool::maintainers_entry request;
-
-    struct response
-    {
-      std::string status;
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(status)                     DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
   };
 
   //-----------------------------------------------
@@ -1060,7 +925,6 @@ namespace currency
       daemon_network_state_loading_core = 3,
       daemon_network_state_internal_error = 4,
       daemon_network_state_unloading_core = 5,
-      daemon_network_state_downloading_database = 6
     };
 
     struct response
@@ -1089,7 +953,6 @@ namespace currency
       uint64_t synchronization_start_height;
       uint64_t max_net_seen_height;
       uint64_t transactions_cnt_per_day;
-      nodetool::maintainers_info_external mi;
       uint64_t pos_sequence_factor; 
       uint64_t pow_sequence_factor;
       uint64_t last_pow_timestamp;
@@ -1140,7 +1003,6 @@ namespace currency
         KV_SERIALIZE(max_net_seen_height)        DOC_DSCR("Maximum blockchain height observed in the network by this node.") DOC_EXMP(2555743) DOC_END
         KV_SERIALIZE(default_fee)                DOC_DSCR("Default fee for transactions.") DOC_EXMP(10000000000) DOC_END
         KV_SERIALIZE(minimum_fee)                DOC_DSCR("Minimum fee for transactions.") DOC_EXMP(10000000000) DOC_END
-        KV_SERIALIZE(mi)                         DOC_DSCR("The most recent mainterner's info.") DOC_EXMP_AUTO() DOC_END
         KV_SERIALIZE(version)                    DOC_DSCR("Daemon version.") DOC_EXMP("v2.2.1.506[b76fa18]") DOC_END
 
         // Fields dependent on flags for their inclusion

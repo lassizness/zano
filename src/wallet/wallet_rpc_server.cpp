@@ -17,7 +17,6 @@ using namespace epee;
 #include "crypto/hash.h"
 #include "wallet_rpc_server_error_codes.h"
 #include "wallet_helpers.h"
-#include "wrap_service.h"
 PUSH_VS_WARNINGS
 DISABLE_VS_WARNINGS(4244)
 #include "jwt-cpp/jwt.h"
@@ -634,7 +633,7 @@ namespace tools
       return true;
     };
     
-    bool r = currency::rpc_fill_destinations_helper(req.destinations, ctp.dsts, ctp.extra, er,
+    bool r = currency::rpc_fill_destinations_helper(req.destinations, ctp.dsts, er,
       w.get_wallet()->get_account().get_public_address(), cb_get_address);
 
     if (!r)
@@ -1212,10 +1211,8 @@ namespace tools
     WALLET_RPC_BEGIN_TRY_ENTRY();
 
     currency::assets_map_to_assets_list(res.local_whitelist, w.get_wallet()->get_local_whitelist());
-    currency::assets_map_to_assets_list(res.global_whitelist, w.get_wallet()->get_global_whitelist());
     currency::assets_map_to_assets_list(res.own_assets, w.get_wallet()->get_own_assets());
 
-    //const auto global_whitelist = w.get_wallet()->get_global_whitelist();
 
     return true;
     WALLET_RPC_CATCH_TRY_ENTRY();
@@ -1295,8 +1292,6 @@ namespace tools
       currency::tx_destination_entry de{};
       de.addr.resize(1);
       std::string embedded_payment_id;
-      //check if address looks like wrapped address
-      WLT_THROW_IF_FALSE_WITH_CODE(!currency::is_address_like_wrapped(it->address), "WALLET_RPC_ERROR_CODE_WRONG_ADDRESS", "WALLET_RPC_ERROR_CODE_WRONG_ADDRESS");
       WLT_THROW_IF_FALSE_WITH_CODE(w.get_wallet()->get_transfer_address(it->address, de.addr.back(), embedded_payment_id), "WALLET_RPC_ERROR_CODE_WRONG_ADDRESS", "WALLET_RPC_ERROR_CODE_WRONG_ADDRESS");
       if (!embedded_payment_id.empty())
       {

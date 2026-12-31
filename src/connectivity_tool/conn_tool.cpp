@@ -46,23 +46,16 @@ namespace
   const command_line::arg_descriptor<size_t>      arg_port                ("port", "set port");
   const command_line::arg_descriptor<size_t>      arg_rpc_port            ("rpc-port", "set rpc port", RPC_DEFAULT_PORT);
   const command_line::arg_descriptor<uint32_t>    arg_timeout             ("timeout", "set timeout", 5000);
-  const command_line::arg_descriptor<std::string> arg_priv_key            ("private-key", "private key to subscribe debug command");
-  const command_line::arg_descriptor<uint64_t>    arg_peer_id             ("peer-id", "peerid if known(if not - will be requested)", 0);
   const command_line::arg_descriptor<bool>        arg_generate_keys       ("generate-keys-pair", "generate private and public keys pair");
-  const command_line::arg_descriptor<bool>        arg_request_stat_info   ("request-stat-info", "request statistics information");
-  const command_line::arg_descriptor<uint64_t>    arg_log_journal_len     ( "log-journal-len", "Specify length of list of last error messages in log");
-  const command_line::arg_descriptor<bool>        arg_request_net_state   ("request-net-state", "request network state information (peer list, connections count)");
   const command_line::arg_descriptor<bool>        arg_get_daemon_info     ("rpc-get-daemon-info", "request daemon state info vie rpc (--rpc-port option should be set ).");
   const command_line::arg_descriptor<bool>        arg_get_aliases         ("rpc-get-aliases", "request daemon aliases all list");
   const command_line::arg_descriptor<std::string> arg_increment_build_no  ( "increment-build-no", "Increment build nimber");
-  const command_line::arg_descriptor<std::string> arg_upate_maintainers_info  ("update-maintainers-info", "Push maintainers info into the network, update-maintainers-info=file-with-info.json");
   const command_line::arg_descriptor<std::string> arg_update_build_no     ("update-build-no", "Updated version number in version template file");
 
   const command_line::arg_descriptor<std::string> arg_generate_fork_genesis("generate-fork-genesis", "Generate an offline experimental genesis candidate from an atomic TSV manifest");
   const command_line::arg_descriptor<std::string> arg_fork_genesis_total("fork-genesis-total", "Expected genesis allocation sum in atomic units (decimal string)", "");
   const command_line::arg_descriptor<uint64_t>    arg_genesis_split_amount  ( "genesis-split-amount", "Set split amount for generating genesis block");
   const command_line::arg_descriptor<std::string> arg_get_info_flags      ( "getinfo-flags-hex", "Set of bits for rpc-get-daemon-info", "");
-  const command_line::arg_descriptor<bool>        arg_get_anonymized_peers( "get-anonymized-peers", "Retrieves anonymized peers connected to the specified peer.");
   const command_line::arg_descriptor<bool>        arg_do_consloe_log     ( "do-console-log", "Tool generates debug console output(debug purposes)");
   const command_line::arg_descriptor<std::string> arg_generate_integrated_address  ( "generate-integrated-address", "Create integrated address from address and 16-hex-digit payment ID");
   const command_line::arg_descriptor<std::string> arg_pack_file           ("pack-file", "perform gzip-packing and calculate hash for a given file");
@@ -70,206 +63,6 @@ namespace
   const command_line::arg_descriptor<std::string> arg_target_file         ("target-file", "Specify target file for pack-file and unpack-file commands");
   const command_line::arg_descriptor<std::string> arg_lmdb_page_4to16          ("convert-lmdb-4to16", "Perform LMDB conversion from 4k page size to 16k page size");
   //const command_line::arg_descriptor<std::string> arg_send_ipc            ("send-ipc", "Send IPC request to UI");
-}
-
-typedef COMMAND_REQUEST_STAT_INFO_T<t_currency_protocol_handler<core>::stat_info> COMMAND_REQUEST_STAT_INFO;
-
-struct response_schema
-{
-  std::string status;
-  std::string COMMAND_REQUEST_STAT_INFO_status;
-  std::string COMMAND_REQUEST_NETWORK_STATE_status;
-  enableable<COMMAND_REQUEST_STAT_INFO::response> si_rsp;
-  enableable<COMMAND_REQUEST_NETWORK_STATE::response> ns_rsp;
-
-  BEGIN_KV_SERIALIZE_MAP()
-    KV_SERIALIZE(status)
-    KV_SERIALIZE(COMMAND_REQUEST_STAT_INFO_status)
-    KV_SERIALIZE(COMMAND_REQUEST_NETWORK_STATE_status)
-    KV_SERIALIZE(si_rsp)
-    KV_SERIALIZE(ns_rsp)
-  END_KV_SERIALIZE_MAP() 
-};
-
-  std::string get_response_schema_as_json(response_schema& rs)
-  {
-    std::stringstream ss;
-    ss << "{" << ENDL 
-       << "  \"status\": \"" << rs.status << "\"," << ENDL
-       << "  \"COMMAND_REQUEST_NETWORK_STATE_status\": \"" << rs.COMMAND_REQUEST_NETWORK_STATE_status << "\"," << ENDL
-       << "  \"COMMAND_REQUEST_STAT_INFO_status\": \"" << rs.COMMAND_REQUEST_STAT_INFO_status <<  "\"";
-    if(rs.si_rsp.enabled)
-    {
-      ss << "," << ENDL << "  \"si_rsp\": " <<  epee::serialization::store_t_to_json(rs.si_rsp.v, 1);
-    }
-    if(rs.ns_rsp.enabled)
-    {
-      ss << "," << ENDL << "  \"ns_rsp\": {" << ENDL 
-        << "    \"local_time\": " <<  rs.ns_rsp.v.local_time << "," << ENDL 
-        << "    \"my_id\": \"" <<  rs.ns_rsp.v.my_id << "\"," << ENDL
-        << "    \"up_time\": \"" << rs.ns_rsp.v.up_time << "\"," << ENDL
-        << "    \"connections_list\": [" << ENDL;
-
-      size_t i = 0;
-      for(const connection_entry& ce : rs.ns_rsp.v.connections_list)
-      {
-        ss << "      {"
-          "\"peer_id\": \""     << ce.id << "\", "
-          "\"ip\": \""          << string_tools::get_ip_string_from_int32(ce.adr.ip) << "\", "
-          "\"port\": "          << ce.adr.port << ", "
-          "\"time_started\": "  << ce.time_started << ", "
-          "\"last_recv\": "     << ce.last_recv << ", "
-          "\"last_send\": "     << ce.last_send << ", "
-          "\"version\": \""       << ce.version << "\", "
-          "\"is_income\": "     << ce.is_income << "}";
-        if(rs.ns_rsp.v.connections_list.size()-1 != i)
-          ss << ",";
-        ss << ENDL; 
-        i++;
-      }
-      ss << "    ]," << ENDL;
-      ss << "    \"local_peerlist_white\": [" << ENDL;      
-      i = 0;
-      for(const peerlist_entry& pe : rs.ns_rsp.v.local_peerlist_white)
-      {
-        ss <<  "      {\"peer_id\": \"" << pe.id << "\", \"ip\": \"" << string_tools::get_ip_string_from_int32(pe.adr.ip) << "\", \"port\": " << pe.adr.port << ", \"last_seen\": "<< rs.ns_rsp.v.local_time - pe.last_seen << "}";
-        if(rs.ns_rsp.v.local_peerlist_white.size()-1 != i)
-          ss << ",";
-        ss << ENDL; 
-        i++;
-      }
-      ss << "    ]," << ENDL;
-
-      ss << "    \"local_peerlist_gray\": [" << ENDL;      
-      i = 0;
-      for(const peerlist_entry& pe : rs.ns_rsp.v.local_peerlist_gray)
-      {
-        ss <<  "      {\"peer_id\": \"" << pe.id << "\", \"ip\": \"" << string_tools::get_ip_string_from_int32(pe.adr.ip) << "\", \"port\": " << pe.adr.port << ", \"last_seen\": "<< rs.ns_rsp.v.local_time - pe.last_seen << "}";
-        if(rs.ns_rsp.v.local_peerlist_gray.size()-1 != i)
-          ss << ",";
-        ss << ENDL; 
-        i++;
-      }
-      ss << "    ]" << ENDL << "  }" << ENDL;
-    }
-    ss << "}" << ENDL;
-    return ss.str();
-  }
-//---------------------------------------------------------------------------------------------------------------
-bool print_COMMAND_REQUEST_STAT_INFO(const COMMAND_REQUEST_STAT_INFO::response& si)
-{
-  std::cout << " ------ COMMAND_REQUEST_STAT_INFO ------ " << ENDL;
-  std::cout << "Version:             " << si.version << ENDL;
-  std::cout << "Connections:          " << si.connections_count << ENDL;
-  std::cout << "INC Connections:     " << si.incoming_connections_count << ENDL;
-
-
-  std::cout << "Tx pool size:        " << si.payload_info.tx_pool_size << ENDL;
-  std::cout << "BC height:           " << si.payload_info.blockchain_height << ENDL;
-  std::cout << "Mining speed:          " << si.payload_info.mining_speed << ENDL;
-  std::cout << "Alternative blocks:  " << si.payload_info.alternative_blocks << ENDL;
-  std::cout << "Top block id:        " << si.payload_info.top_block_id_str << ENDL;
-  return true;
-}
-//---------------------------------------------------------------------------------------------------------------
-bool print_COMMAND_REQUEST_NETWORK_STATE(const COMMAND_REQUEST_NETWORK_STATE::response& ns)
-{
-  std::cout << " ------ COMMAND_REQUEST_NETWORK_STATE ------ " << ENDL;
-  std::cout << "Peer id: " << ns.my_id << ENDL;
-  std::cout << "Active connections:"  << ENDL;
-  BOOST_FOREACH(const connection_entry& ce, ns.connections_list)
-  {
-    std::cout <<  ce.id << "\t" << string_tools::get_ip_string_from_int32(ce.adr.ip) << ":" << ce.adr.port << (ce.is_income ? "(INC)":"(OUT)") << ENDL; 
-  }
-  
-  std::cout << "Peer list white:" << ns.my_id << ENDL;
-  BOOST_FOREACH(const peerlist_entry& pe, ns.local_peerlist_white)
-  {
-    std::cout <<  pe.id << "\t" << string_tools::get_ip_string_from_int32(pe.adr.ip) << ":" << pe.adr.port <<  "\t" << misc_utils::get_time_interval_string(ns.local_time - pe.last_seen) << ENDL; 
-  }
-
-  std::cout << "Peer list gray:" << ns.my_id << ENDL;
-  BOOST_FOREACH(const peerlist_entry& pe, ns.local_peerlist_gray)
-  {
-    std::cout <<  pe.id << "\t" << string_tools::get_ip_string_from_int32(pe.adr.ip) << ":" << pe.adr.port <<  "\t" << misc_utils::get_time_interval_string(ns.local_time - pe.last_seen) << ENDL; 
-  }
-
-
-  return true;
-}
-
-
-
-std::string split_to_c_literal_lines(const std::string& str, size_t line_len)
-{
-  std::stringstream res;
-  size_t current_offset = 0;
-  while (current_offset < str.size())
-  {
-    if (current_offset + line_len > str.size())
-      line_len = str.size() - current_offset;
-
-    res << "\"" << str.substr(current_offset, line_len) << "\"" << ENDL ;
-    current_offset += line_len;
-  }
-  return res.str();
-}
-
-template<class t_pod>
-std::string pod_to_uint8_array(const t_pod& v)
-{
-  using namespace std;
-  uint8_t* parray = (uint8_t*)&v;
-  size_t count = sizeof(t_pod);
-  std::stringstream ss;
-  for (size_t i = 0; i != count; i++)
-  {
-    ss << (i == 0 ? "0x" : ",0x") << hex << setw(2) << setfill('0') << +parray[i];
-  }
-  return ss.str();
-}
-
-
-template<class CharT>
-std::basic_string<CharT> buff_to_uint64_array(const std::basic_string<CharT>& s)
-{
-  using namespace std;
-
-
-  uint64_t* parray = (uint64_t*)s.data();
-  size_t count = s.size() / sizeof(uint64_t);
-  size_t rest_bytes = s.size() - count * sizeof(uint64_t);
-
-
-  basic_stringstream<CharT> hexStream;
-  hexStream << "--------- genesis.h---------" << ENDL
-    << "#pragma pack(push, 1)" << ENDL
-    << "struct genesis_tx_raw_data" << ENDL
-    << "{" << ENDL
-    << "  uint64_t const v[" << count << "];" << ENDL
-    << "  uint8_t const r[" << rest_bytes << "];" << ENDL
-    << "};" << ENDL
-    << "#pragma pack(pop)" << ENDL
-    << "extern const genesis_tx_raw_data ggenesis_tx_raw;" << ENDL
-    << ENDL
-    << "--------- genesis.cpp---------" << ENDL
-    << "const genesis_tx_raw_data ggenesis_tx_raw = {{" << ENDL;
-    ;
-
-  //hexStream << hex << ; //<< noshowbase;
-
-  for (size_t i = 0; i != count; i++)
-  {
-    hexStream << (i == 0 ? "0x":",0x")<< hex << setw(16) << setfill('0') << parray[i];
-  }
-  hexStream << "}," << ENDL << "{";
-  uint8_t* ptail_array = (uint8_t*)&parray[count];
-  for (size_t i = 0; i != rest_bytes; i++)
-  {
-    hexStream << (i == 0 ? "0x":",0x") << hex << setw(2) << setfill('0') << +ptail_array[i];
-  }
-  hexStream << "}};" << ENDL;
-  return hexStream.str();
 }
 
 struct payment_method_summary
@@ -399,7 +192,6 @@ bool generate_fork_genesis(const std::string& path, const std::string& total_tex
     collect_rangeproofs_data_from_tx(parsed, tx_id, range_proofs) &&
     verify_multiple_zc_outs_range_proofs(range_proofs), false, "Genesis proof verification failed");
 
-#ifdef FORK_DEVNET
   CHECK_AND_ASSERT_MES(actual_total == PREMINE_AMOUNT, false, "Devnet allocation must equal compiled premine");
   block genesis = AUTO_VAL_INIT(genesis);
   genesis.miner_tx = parsed;
@@ -407,13 +199,10 @@ bool generate_fork_genesis(const std::string& path, const std::string& total_tex
   genesis.minor_version = BLOCK_MINOR_VERSION_GENESIS;
   genesis.timestamp = 0;
   genesis.nonce = CURRENCY_GENESIS_NONCE;
-#endif
   std::ostringstream report;
   report << "CANDIDATE ONLY - NOT A VALIDATED MAINNET GENESIS\n"
-#ifdef FORK_DEVNET
     << "network=" FORK_DEVNET_NETWORK_NAME "\n"
     << "genesis_hash=" << string_tools::pod_to_hex(get_block_hash(genesis)) << "\n"
-#endif
     << "atomic_total=" << actual_total << "\n"
     << "atomic_units_per_coin=" << COIN << "\n"
     << "compiled_premine=" << PREMINE_AMOUNT << "\n"
@@ -593,146 +382,6 @@ bool handle_get_daemon_info(po::variables_map& vm)
   return true;
 }
 //---------------------------------------------------------------------------------------------------------------
-bool handle_request_stat(po::variables_map& vm, peerid_type peer_id)
-{
-
-  if(!command_line::has_arg(vm, arg_priv_key))
-  {
-    std::cout << "{" << ENDL << "  \"status\": \"ERROR: " << "secret key not set \"" << ENDL << "}" << ENDL;
-    return false;
-  }
-  crypto::secret_key prvk = AUTO_VAL_INIT(prvk);
-  if(!string_tools::hex_to_pod(command_line::get_arg(vm, arg_priv_key) , prvk))
-  {
-    std::cout << "{" << ENDL << "  \"status\": \"ERROR: " << "wrong secret key set \"" << ENDL << "}" << ENDL;
-    return false;
-  }
-
-
-  response_schema rs = AUTO_VAL_INIT(rs);
-
-  net_utils::levin_client2 transport;
-  if(!transport.connect(command_line::get_arg(vm, arg_ip), static_cast<int>(command_line::get_arg(vm, arg_port)), static_cast<int>(command_line::get_arg(vm, arg_timeout))))
-  {
-    std::cout << "{" << ENDL << "  \"status\": \"ERROR: " << "Failed to connect to " << command_line::get_arg(vm, arg_ip) << ":" << command_line::get_arg(vm, arg_port) << "\"" << ENDL << "}" << ENDL;
-    return false;
-  }else
-    rs.status = "OK";
-
-  if(!peer_id)
-  {
-    COMMAND_REQUEST_PEER_ID::request req = AUTO_VAL_INIT(req);
-    COMMAND_REQUEST_PEER_ID::response rsp = AUTO_VAL_INIT(rsp);
-    if(!net_utils::invoke_remote_command2(COMMAND_REQUEST_PEER_ID::ID, req, rsp, transport))
-    {
-      std::cout << "{" << ENDL << "  \"status\": \"ERROR: " << "Failed to connect to " << command_line::get_arg(vm, arg_ip) << ":" << command_line::get_arg(vm, arg_port) << "\"" << ENDL << "}" << ENDL;
-      return false;
-    }else
-    {
-      peer_id = rsp.my_id;
-    }
-  }
-
-
-  nodetool::proof_of_trust pot = AUTO_VAL_INIT(pot);
-  pot.peer_id = peer_id;
-  pot.time = time(NULL);
-  crypto::public_key pubk = AUTO_VAL_INIT(pubk);
-  string_tools::hex_to_pod(P2P_MAINTAINERS_PUB_KEY, pubk);
-  crypto::hash h = tools::get_proof_of_trust_hash(pot);
-  crypto::generate_signature(h, pubk, prvk, pot.sign);
-
-  if(command_line::get_arg(vm, arg_request_stat_info))
-  {
-    uint64_t log_journal_len = 10;
-    if (command_line::has_arg(vm, arg_log_journal_len))
-      log_journal_len = command_line::get_arg(vm, arg_log_journal_len);
-
-    COMMAND_REQUEST_STAT_INFO::request req = AUTO_VAL_INIT(req);
-    req.pr.chain_len = 3;
-    req.pr.logs_journal_len = log_journal_len;
-    req.tr = pot;
-    if(!net_utils::invoke_remote_command2(COMMAND_REQUEST_STAT_INFO::ID, req, rs.si_rsp.v, transport))
-    {
-      std::stringstream ss;
-      ss << "ERROR: " << "Failed to invoke remote command COMMAND_REQUEST_STAT_INFO to " << command_line::get_arg(vm, arg_ip) << ":" << command_line::get_arg(vm, arg_port);
-      rs.COMMAND_REQUEST_STAT_INFO_status = ss.str();
-    }else
-    {
-      rs.si_rsp.enabled = true;
-      rs.COMMAND_REQUEST_STAT_INFO_status = "OK";
-    }
-  }
-
-
-  if(command_line::get_arg(vm, arg_request_net_state))
-  {
-    ++pot.time;
-    h = tools::get_proof_of_trust_hash(pot);
-    crypto::generate_signature(h, pubk, prvk, pot.sign);
-    COMMAND_REQUEST_NETWORK_STATE::request req = AUTO_VAL_INIT(req);    
-    req.tr = pot;
-    if(!net_utils::invoke_remote_command2(COMMAND_REQUEST_NETWORK_STATE::ID, req, rs.ns_rsp.v, transport))
-    {
-      std::stringstream ss;
-      ss << "ERROR: " << "Failed to invoke remote command COMMAND_REQUEST_NETWORK_STATE to " << command_line::get_arg(vm, arg_ip) << ":" << command_line::get_arg(vm, arg_port);
-      rs.COMMAND_REQUEST_NETWORK_STATE_status = ss.str();
-    }else
-    {
-      rs.ns_rsp.enabled = true;
-      rs.COMMAND_REQUEST_NETWORK_STATE_status = "OK";
-    }
-  }
-  std::cout << get_response_schema_as_json(rs);
-  return true;
-  }
-//---------------------------------------------------------------------------------------------------------------
-std::string get_password(const std::string& promt)
-{
-  std::string res;
-#ifndef WIN32
-  const char* ppass = getpass(promt.c_str());
-  if (ppass)
-    res = ppass;
-#else
-  std::cout << promt;
-  std::getline(std::cin, res);
-#endif
-  return res;
-}
-//---------------------------------------------------------------------------------------------------------------
-bool get_private_key(crypto::secret_key& pk, po::variables_map& vm)
-{
-  std::string key_str;
-
-  if(command_line::has_arg(vm, arg_priv_key))
-  {
-    key_str = command_line::get_arg(vm, arg_priv_key);
-  }
-  else
-  {
-    key_str = get_password("Enter maintenance private key:");
-  }
-  
-  if(!string_tools::hex_to_pod(key_str, pk))
-  {
-    std::cout << "ERROR: incorrect private key entered" << ENDL;
-    return false;
-  }
-  crypto::public_key pubkey = AUTO_VAL_INIT(pubkey);
-  if(!crypto::secret_key_to_public_key(pk, pubkey))
-  {
-    std::cout << "ERROR: wrong private key (secret_key_to_public_key failed)" << ENDL;
-    return false;
-  }
-  if( pubkey != tools::get_public_key_from_string(P2P_MAINTAINERS_PUB_KEY))
-  {
-    std::cout << "ERROR: wrong pritvate key (public key missmatch)" << ENDL;
-    return false;
-  }
-  return true;
-}
-//---------------------------------------------------------------------------------------------------------------
 bool handle_increment_build_no(po::variables_map& vm)
 {
   std::string path = command_line::get_arg(vm, arg_increment_build_no);
@@ -789,55 +438,6 @@ bool handle_increment_build_no(po::variables_map& vm)
   return true;
 }
 //---------------------------------------------------------------------------------------------------------------
-bool handle_update_maintainers_info(po::variables_map& vm)
-{
-  log_space::log_singletone::add_logger(LOGGER_CONSOLE, NULL, NULL);
-  [[maybe_unused]] size_t rpc_port = RPC_DEFAULT_PORT;
-  if(!command_line::has_arg(vm, arg_rpc_port))
-  {
-    std::cout << "ERROR: rpc port not set" << ENDL;
-    return false;
-  }
-
-   crypto::secret_key prvk = AUTO_VAL_INIT(prvk);
-  if(!get_private_key(prvk, vm))
-  {
-    std::cout << "ERROR: secret key error" << ENDL;
-    return false;
-  }
-
-  std::string path = command_line::get_arg(vm, arg_upate_maintainers_info);
-
-  epee::net_utils::http::http_simple_client http_client;
-
-  currency::COMMAND_RPC_SET_MAINTAINERS_INFO::request req = AUTO_VAL_INIT(req);
-  currency::COMMAND_RPC_SET_MAINTAINERS_INFO::response res = AUTO_VAL_INIT(res);
-
-  maintainers_info mi = AUTO_VAL_INIT(mi);
-  bool r = epee::serialization::load_t_from_json_file(mi, path);
-  CHECK_AND_ASSERT_MES(r, false, "Failed to load maintainers_info from json file: " << path);
-  mi.timestamp = time(NULL);  
-  std::cout << "timestamp: " << mi.timestamp << ENDL;
-  epee::serialization::store_t_to_binary(mi, req.maintainers_info_buff);
-  crypto::generate_signature(currency::get_blob_hash(req.maintainers_info_buff), tools::get_public_key_from_string(P2P_MAINTAINERS_PUB_KEY), prvk, req.sign);
-
-  std::string daemon_addr = command_line::get_arg(vm, arg_ip) + ":" + std::to_string(command_line::get_arg(vm, arg_rpc_port));
-  r = net_utils::invoke_http_bin_remote_command2(daemon_addr + "/set_maintainers_info.bin", req, res, http_client, command_line::get_arg(vm, arg_timeout));
-  if(!r)
-  {
-    std::cout << "ERROR: failed to invoke request" << ENDL;
-    return false;
-  }
-  if(res.status != API_RETURN_CODE_OK)
-  {
-    std::cout << "ERROR: failed to update maintainers info: " << res.status << ENDL;
-    return false;
-  }
-
-  std::cout << "OK" << ENDL;
-  return true;
-}
-//---------------------------------------------------------------------------------------------------------------
 bool generate_and_print_keys()
 {
   crypto::public_key pk = AUTO_VAL_INIT(pk);
@@ -845,72 +445,6 @@ bool generate_and_print_keys()
   generate_keys(pk, sk);
   std::cout << "PUBLIC KEY: " << epee::string_tools::pod_to_hex(pk) << ENDL 
     << "PRIVATE KEY: " << epee::string_tools::pod_to_hex(sk);
-  return true;
-}
-//---------------------------------------------------------------------------------------------------------------
-template<class command_t>
-bool invoke_debug_command(po::variables_map& vm, const crypto::secret_key& sk, net_utils::levin_client2& transport, peerid_type& peer_id, typename command_t::request& req, typename command_t::response& rsp)
-{
-  if (!transport.is_connected())
-  {
-    if (!transport.connect(command_line::get_arg(vm, arg_ip), static_cast<int>(command_line::get_arg(vm, arg_port)), static_cast<int>(command_line::get_arg(vm, arg_timeout))))
-    {
-      std::cout << "{" << ENDL << "  \"status\": \"ERROR: " << "Failed to connect to " << command_line::get_arg(vm, arg_ip) << ":" << command_line::get_arg(vm, arg_port) << "\"" << ENDL << "}" << ENDL;
-      return false;
-    }
-  }
-
-  if (!peer_id)
-  {
-    COMMAND_REQUEST_PEER_ID::request id_req = AUTO_VAL_INIT(id_req);
-    COMMAND_REQUEST_PEER_ID::response id_rsp = AUTO_VAL_INIT(id_rsp);
-    if (!net_utils::invoke_remote_command2(COMMAND_REQUEST_PEER_ID::ID, id_req, id_rsp, transport))
-    {
-      std::cout << "{" << ENDL << "  \"status\": \"ERROR: " << "Failed to connect to " << command_line::get_arg(vm, arg_ip) << ":" << command_line::get_arg(vm, arg_port) << "\"" << ENDL << "}" << ENDL;
-      return false;
-    }
-    else
-    {
-      peer_id = id_rsp.my_id;
-    }
-  }
-
-  nodetool::proof_of_trust pot = AUTO_VAL_INIT(pot);
-  pot.peer_id = peer_id;
-  pot.time = time(NULL);
-  crypto::public_key pubk = AUTO_VAL_INIT(pubk);
-  string_tools::hex_to_pod(P2P_MAINTAINERS_PUB_KEY, pubk);
-  crypto::hash h = tools::get_proof_of_trust_hash(pot);
-  crypto::generate_signature(h, pubk, sk, pot.sign);
-
-  req.tr = pot;
-
-  return net_utils::invoke_remote_command2(command_t::ID, req, rsp, transport);
-}
-//---------------------------------------------------------------------------------------------------------------
-bool handle_get_anonymized_peers(po::variables_map& vm)
-{
-  net_utils::levin_client2 transport;
-  peerid_type peer_id = 0;
-
-  if (!transport.connect(command_line::get_arg(vm, arg_ip), static_cast<int>(command_line::get_arg(vm, arg_port)), static_cast<int>(command_line::get_arg(vm, arg_timeout))))
-  {
-    std::cout << "{" << ENDL << "  \"status\": \"ERROR: " << "Failed to connect to " << command_line::get_arg(vm, arg_ip) << ":" << command_line::get_arg(vm, arg_port) << "\"" << ENDL << "}" << ENDL;
-    return false;
-  }
-
-  COMMAND_REQUEST_ANONYMIZED_PEERS::request req{};
-  COMMAND_REQUEST_ANONYMIZED_PEERS::response rsp{};
-  if (!net_utils::invoke_remote_command2(COMMAND_REQUEST_ANONYMIZED_PEERS::ID, req, rsp, transport))
-  {
-    std::cout << "ERROR: invoking COMMAND_REQUEST_ANONYMIZED_PEERS failed" << ENDL;
-    return false;
-  }
-
-  std::cout << "Success." << ENDL << ENDL;
-
-  std::cout << epee::serialization::store_t_to_json(rsp);
-
   return true;
 }
 //---------------------------------------------------------------------------------------------------------------
@@ -1162,14 +696,9 @@ int main(int argc, char* argv[])
   command_line::add_arg(desc_params, arg_port);
   command_line::add_arg(desc_params, arg_rpc_port);
   command_line::add_arg(desc_params, arg_timeout);
-  command_line::add_arg(desc_params, arg_request_stat_info);
-  command_line::add_arg(desc_params, arg_request_net_state);
   command_line::add_arg(desc_params, arg_generate_keys);
-  command_line::add_arg(desc_params, arg_peer_id);
-  command_line::add_arg(desc_params, arg_priv_key);
   command_line::add_arg(desc_params, arg_get_daemon_info);
   command_line::add_arg(desc_params, arg_get_aliases);
-  command_line::add_arg(desc_params, arg_upate_maintainers_info);
   command_line::add_arg(desc_params, arg_increment_build_no);
   command_line::add_arg(desc_params, command_line::arg_version);
 
@@ -1177,8 +706,6 @@ int main(int argc, char* argv[])
   command_line::add_arg(desc_params, arg_fork_genesis_total);
   command_line::add_arg(desc_params, arg_genesis_split_amount);
   command_line::add_arg(desc_params, arg_get_info_flags);
-  command_line::add_arg(desc_params, arg_log_journal_len);
-  command_line::add_arg(desc_params, arg_get_anonymized_peers);
   command_line::add_arg(desc_params, arg_do_consloe_log);
   command_line::add_arg(desc_params, arg_generate_integrated_address);
   command_line::add_arg(desc_params, arg_pack_file);
@@ -1218,10 +745,6 @@ int main(int argc, char* argv[])
     std::cout << CURRENCY_NAME << " v" << PROJECT_VERSION_LONG << ENDL;
     return EXIT_SUCCESS;
   }
-  if(command_line::has_arg(vm, arg_request_stat_info) || command_line::has_arg(vm, arg_request_net_state))
-  {
-    return handle_request_stat(vm, command_line::get_arg(vm, arg_peer_id)) ? EXIT_SUCCESS : EXIT_FAILURE;
-  }
   if(command_line::has_arg(vm, arg_get_daemon_info))
   {
     return handle_get_daemon_info(vm) ? EXIT_SUCCESS : EXIT_FAILURE;
@@ -1234,10 +757,6 @@ int main(int argc, char* argv[])
   {
     return handle_get_aliases(vm) ? EXIT_SUCCESS : EXIT_FAILURE;
   }
-  else if(command_line::has_arg(vm, arg_upate_maintainers_info))
-  {
-    return handle_update_maintainers_info(vm) ? EXIT_SUCCESS : EXIT_FAILURE;
-  }
   else if (command_line::has_arg(vm, arg_increment_build_no))
   {
     return handle_increment_build_no(vm) ? EXIT_SUCCESS : EXIT_FAILURE;
@@ -1246,10 +765,6 @@ int main(int argc, char* argv[])
   {
     return generate_fork_genesis(command_line::get_arg(vm, arg_generate_fork_genesis),
       command_line::get_arg(vm, arg_fork_genesis_total)) ? EXIT_SUCCESS : EXIT_FAILURE;
-  }
-  else if (command_line::has_arg(vm, arg_get_anonymized_peers) && command_line::get_arg(vm, arg_get_anonymized_peers))
-  {
-    return handle_get_anonymized_peers(vm) ? EXIT_SUCCESS : EXIT_FAILURE;
   }
   else if (command_line::has_arg(vm, arg_generate_integrated_address))
   {

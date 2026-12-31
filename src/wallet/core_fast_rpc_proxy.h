@@ -58,14 +58,9 @@ namespace tools
       return m_rpc.on_aliases_by_address(req, res, m_err_stub, m_cntxt_stub);
     }
     //------------------------------------------------------------------------------------------------------------------------------
-    bool call_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3(const currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3::request& req, currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3::response& res) override
+    bool call_COMMAND_RPC_GET_CONFIDENTIAL_DECOYS(const currency::COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::request& req, currency::COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::response& res) override
     {
-      return m_rpc.on_get_random_outs3(req, res, m_cntxt_stub);
-    }
-    //------------------------------------------------------------------------------------------------------------------------------
-    bool call_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4(const currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request& req, currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::response& res) override
-    {
-      return m_rpc.on_get_random_outs4(req, res, m_cntxt_stub);
+      return m_rpc.on_get_confidential_decoys(req, res, m_cntxt_stub);
     }
     //------------------------------------------------------------------------------------------------------------------------------
     bool call_COMMAND_RPC_SEND_RAW_TX(const currency::COMMAND_RPC_SEND_RAW_TX::request& req, currency::COMMAND_RPC_SEND_RAW_TX::response& res) override

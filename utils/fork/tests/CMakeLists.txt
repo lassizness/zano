@@ -30,3 +30,8 @@ if(UNIX AND NOT APPLE)
 endif()
 
 add_custom_target(native_tests DEPENDS ${native_test_targets})
+
+add_test(NAME native_legacy_boundary
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/legacy_boundary_test.py")
+add_test(NAME native_genesis_configuration
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/configure_devnet_test.py")

@@ -16,8 +16,6 @@
 #include "wallet_helpers.h"
 #include "core_default_rpc_proxy.h"
 #include "common/db_backend_selector.h"
-#include "common/pre_download.h"
-#include "wallet/wrap_service.h"
 #include "wallet_rpc_server_error_codes.h"
 
 #define GET_WALLET_OPT_BY_ID(wallet_id, name) \
@@ -182,11 +180,6 @@ bool wallets_manager::init_command_line(int argc, char* argv[], std::string& fai
   command_line::add_arg(desc_cmd_sett, command_line::arg_log_level);
   command_line::add_arg(desc_cmd_sett, command_line::arg_console);
   command_line::add_arg(desc_cmd_only, command_line::arg_show_details);
-  command_line::add_arg(desc_cmd_sett, command_line::arg_no_predownload);
-  command_line::add_arg(desc_cmd_sett, command_line::arg_force_predownload);
-  command_line::add_arg(desc_cmd_sett, command_line::arg_process_predownload_from_path);
-  command_line::add_arg(desc_cmd_sett, command_line::arg_validate_predownload);
-  command_line::add_arg(desc_cmd_sett, command_line::arg_predownload_link);
   command_line::add_arg(desc_cmd_only, command_line::arg_deeplink);
   command_line::add_arg(desc_cmd_sett, command_line::arg_disable_ntp);
   
@@ -562,35 +555,7 @@ bool wallets_manager::init_local_daemon()
   dsi.daemon_network_state = currency::COMMAND_RPC_GET_INFO::daemon_network_state_loading_core;
   m_pview->update_daemon_status(dsi);
 
-  // pre-downloading handling
-  tools::db::db_backend_selector dbbs;
-  bool res = dbbs.init(m_vm);
-  CHECK_AND_ASSERT_AND_SET_GUI(res,  "Failed to initialize db_backend_selector");
-  if (!command_line::has_arg(m_vm, command_line::arg_no_predownload) || command_line::has_arg(m_vm, command_line::arg_force_predownload))
-  {
-    auto last_update = std::chrono::system_clock::now();
-    res = tools::process_predownload(m_vm, [&](uint64_t total_bytes, uint64_t received_bytes){
-      auto dif = std::chrono::system_clock::now() - last_update;
-      if (dif > std::chrono::milliseconds(300))
-      {
-        dsi.download_total_data_size = total_bytes;
-        dsi.downloaded_bytes = received_bytes;
-        dsi.daemon_network_state = currency::COMMAND_RPC_GET_INFO::daemon_network_state_downloading_database;
-        m_pview->update_daemon_status(dsi);
-        last_update = std::chrono::system_clock::now();
-      }
-
-      return static_cast<bool>(m_stop_singal_sent);
-    });
-    if (!res)
-    {
-      LOG_PRINT_RED("pre-downloading failed, continue with normal network synchronization", LOG_LEVEL_0);
-    }
-  }
-
-
-
-
+  bool res = false;
   //initialize core here
   LOG_PRINT_L0("Initializing core...");
   dsi.daemon_network_state = currency::COMMAND_RPC_GET_INFO::daemon_network_state_loading_core;
@@ -849,25 +814,6 @@ bool wallets_manager::update_state_info()
   dsi.is_pos_allowed = inf.pos_allowed;
   dsi.expiration_median_timestamp = inf.expiration_median_timestamp; 
 
-  dsi.last_build_available = std::to_string(inf.mi.ver_major)
-    + "." + std::to_string(inf.mi.ver_minor)
-    + "." + std::to_string(inf.mi.ver_revision)
-    + "." + std::to_string(inf.mi.build_no);
-
-  if (inf.mi.mode)
-  {
-    dsi.last_build_displaymode = inf.mi.mode + 1;
-  }
-  else
-  {
-    if (inf.mi.build_no > PROJECT_VERSION_BUILD_NO)
-      dsi.last_build_displaymode = view::ui_last_build_displaymode::ui_lb_dm_new;
-    else
-    {
-      dsi.last_build_displaymode = view::ui_last_build_displaymode::ui_lb_dm_actual;
-    }
-  }
-  
   get_last_blocks(dsi);
   m_last_daemon_network_state = dsi.daemon_network_state;
   m_last_daemon_height = dsi.height = inf.height;
@@ -1177,7 +1123,6 @@ std::string wallets_manager::open_wallet(const std::wstring& path, const std::st
       w->get_recent_transfers_history(owr.recent_history.history, 0, txs_to_return, owr.recent_history.total_history_items, owr.recent_history.last_item_index, exclude_mining_txs);
       //w->get_unconfirmed_transfers(owr.recent_history.unconfirmed);      
       w->get_unconfirmed_transfers(owr.recent_history.history, exclude_mining_txs);
-      w->set_use_assets_whitelisting(true);
       owr.wallet_local_bc_size = w->get_blockchain_current_size();
 
       //workaround for missed fee
@@ -1842,12 +1787,7 @@ std::string wallets_manager::reset_wallet_password(uint64_t wallet_id, const std
   else
     return API_RETURN_CODE_FAIL;
 }
-std::string wallets_manager::use_whitelisting(uint64_t wallet_id, bool use)
-{
-  GET_WALLET_OPT_BY_ID(wallet_id, w);  
-  w.w->get()->set_use_assets_whitelisting(use);
-  return API_RETURN_CODE_OK;
-}
+
 std::string wallets_manager::add_custom_asset_id(uint64_t wallet_id, const crypto::public_key& asset_id, currency::asset_descriptor_base& asset_descriptor)
 {
   GET_WALLET_OPT_BY_ID(wallet_id, w);
@@ -1916,7 +1856,6 @@ void wallets_manager::prepare_wallet_status_info(wallet_vs_options& wo, view::wa
   wsi.is_alias_operations_available = !wo.has_related_alias_in_unconfirmed;
   wo.w->get()->balance(wsi.balances, wsi.minied_total);
   wsi.current_pos_attempts = wo.w->get()->get_current_pos_attempts();
-  wsi.est_iterations_per_pos_block = tools::estimate_iterations_per_pos_block(wsi.balances);
 }
 std::string wallets_manager::check_available_sources(uint64_t wallet_id, std::list<uint64_t>& amounts)
 {
@@ -2025,11 +1964,7 @@ std::string wallets_manager::get_offers_ex(const bc_services::core_offers_filter
 std::string wallets_manager::validate_address(const std::string& addr_str, std::string& payment_id)
 {
   currency::account_public_address acc = AUTO_VAL_INIT(acc);
-  if (currency::is_address_like_wrapped(addr_str))
-  {
-    return API_RETURN_CODE_WRAP;
-  }
-  else if (currency::get_account_address_and_payment_id_from_str(acc, payment_id, addr_str))
+  if (currency::get_account_address_and_payment_id_from_str(acc, payment_id, addr_str))
     return API_RETURN_CODE_TRUE;
   else
     return API_RETURN_CODE_FALSE;

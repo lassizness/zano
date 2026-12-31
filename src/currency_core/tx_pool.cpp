@@ -114,7 +114,7 @@ namespace currency
 
 
     r = m_blockchain.validate_native_transaction(tx, id);
-    CHECK_AND_ASSERT_MES(r, false, "Transaction " << id <<" doesn't fit current hardfork");
+    CHECK_AND_ASSERT_MES(r, false, "Transaction " << id <<" doesn't fit native transaction rules");
 
     TIME_MEASURE_START_PD(tx_processing_time);
     TIME_MEASURE_START_PD(check_inputs_types_supported_time);
@@ -355,7 +355,6 @@ namespace currency
       return false;
     }
 
-#ifndef TESTNET
     std::string prev_alias = m_blockchain.get_alias_by_address(eai.m_address);
     if (!is_in_block && !eai.m_sign.size() &&
       prev_alias.size())
@@ -365,7 +364,6 @@ namespace currency
         << "\" alias in blockchain (new alias: \"" << eai.m_alias  << "\"), transaction rejected");
       return false;
     }
-#endif
 
     if (!is_in_block)
     {
@@ -1241,14 +1239,6 @@ namespace currency
     uint64_t cache_size_l1 = CACHE_SIZE;
     LOG_PRINT_GREEN("Using pool db file cache size(L1): " << cache_size_l1, LOG_LEVEL_0);
 
-    // remove old incompatible DB
-    const std::string old_db_folder_path = m_config_folder + "/" CURRENCY_POOLDATA_FOLDERNAME_OLD;
-    if (boost::filesystem::exists(epee::string_encoding::utf8_to_wstring(old_db_folder_path)))
-    {
-      LOG_PRINT_YELLOW("Removing old DB in " << old_db_folder_path << "...", LOG_LEVEL_0);
-      boost::filesystem::remove_all(epee::string_encoding::utf8_to_wstring(old_db_folder_path));
-    }
-
     const std::string db_folder_path = dbbs.get_pool_db_folder_path();
     
     LOG_PRINT_L0("Loading blockchain from " << db_folder_path << "...");
@@ -1257,15 +1247,7 @@ namespace currency
     for(size_t loading_attempt_no = 0; loading_attempt_no < 2; ++loading_attempt_no)
     {
       bool res = m_db.open(db_folder_path, cache_size_l1);
-      if (!res)
-      {
-        // if DB could not be opened -- try to remove the whole folder and re-open DB
-        LOG_PRINT_YELLOW("Failed to initialize database in folder: " << db_folder_path << ", first attempt", LOG_LEVEL_0);
-        boost::filesystem::remove_all(epee::string_encoding::utf8_to_wstring(db_folder_path));
-        res = m_db.open(db_folder_path, cache_size_l1);
-        CHECK_AND_ASSERT_MES(res, false, "Failed to initialize database in folder: " << db_folder_path << ", second attempt");
-      }
-
+      CHECK_AND_ASSERT_MES(res, false, "Cannot open pool DB; existing data is not deleted");
       res = m_db_transactions.init(TRANSACTION_POOL_CONTAINER_TRANSACTIONS);
       CHECK_AND_ASSERT_MES(res, false, "Unable to init db container");
       res = m_db_black_tx_list.init(TRANSACTION_POOL_CONTAINER_BLACK_TX_LIST);
@@ -1282,30 +1264,7 @@ namespace currency
       m_db_alias_addresses.set_cache_size(10000);
       m_db_black_tx_list.set_cache_size(1000);
 
-      bool need_reinit = false;
-      if (m_db_storage_major_compatibility_version > 0 && m_db_storage_major_compatibility_version != TRANSACTION_POOL_MAJOR_COMPATIBILITY_VERSION)
-      {
-        need_reinit = true;
-        LOG_PRINT_MAGENTA("Tx pool DB needs reinit because it has major compatibility ver is " << m_db_storage_major_compatibility_version << ", expected: " << TRANSACTION_POOL_MAJOR_COMPATIBILITY_VERSION, LOG_LEVEL_0); 
-      }
-
-      if (need_reinit)
-      {
-        LOG_PRINT_L1("DB at " << db_folder_path << " is about to be deleted and re-created...");
-        m_db_transactions.deinit();
-//        m_db_key_images_set.deinit();
-        m_db_black_tx_list.deinit();
-        m_db_alias_names.deinit();
-        m_db_alias_addresses.deinit();
-        m_db_solo_options.deinit();
-        m_db.close();
-        size_t files_removed = boost::filesystem::remove_all(epee::string_encoding::utf8_to_wstring(db_folder_path));
-        LOG_PRINT_L1(files_removed << " files at " << db_folder_path << " removed");
-
-        // try to re-create DB and re-init containers
-        continue;
-      }
-
+      CHECK_AND_ASSERT_MES(m_db_storage_major_compatibility_version == 0 || m_db_storage_major_compatibility_version == TRANSACTION_POOL_MAJOR_COMPATIBILITY_VERSION, false, "Incompatible pool database; use a new data directory (existing data is not deleted)");
       db_opened_okay = true;
       break;
     }
@@ -1348,7 +1307,7 @@ namespace currency
       size_t blob_size = 0;
       uint64_t fee = 0;
       take_tx(id, tx, blob_size, fee);
-      LOG_PRINT_L0("tx " << id << " was incompatible with the hardfork rules and removed");
+      LOG_PRINT_L0("tx " << id << " was incompatible with the native protocol and removed");
     }
   }
   //---------------------------------------------------------------------------------

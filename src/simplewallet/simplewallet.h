@@ -108,7 +108,6 @@ namespace currency
     bool get_ionic_swap_proposal_info(const std::vector<std::string> &args);
     bool accept_ionic_swap_proposal(const std::vector<std::string> &args);
 
-    bool validate_wrap_status(uint64_t amount);
 
     bool get_alias_from_daemon(const std::string& alias_name, currency::extra_alias_entry_base& ai);
     bool get_transfer_address(const std::string& adr_str, currency::account_public_address& addr);
@@ -206,7 +205,6 @@ namespace currency
     std::string m_restore_wallet;
     std::string m_voting_config_file;
     bool m_no_password_confirmations = false;
-    bool m_no_whitelist = false;
     bool m_allow_weak_password = false;
     std::string m_restore_ki_in_wo_wallet;
     std::string m_enable_tx_socks5_relay_proxy;

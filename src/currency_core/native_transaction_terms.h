@@ -118,7 +118,7 @@ namespace currency
       {
         if constexpr (std::is_same_v<T, tx_service_attachment>)
         {
-          if (value.service_id == "P")
+          if (value.service_id == "P" || value.service_id == "W")
           {
             LOG_ERROR("Transaction-wide payment ID service is not supported");
             return false;

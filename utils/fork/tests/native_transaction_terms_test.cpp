@@ -279,11 +279,7 @@ int main()
   if (validate_native_transaction_types(duplicate_generation)) return 4;
 
   // Old gateway address prefixes must not be accepted as spend destinations.
-#ifdef FORK_DEVNET
   constexpr uint64_t retired_gateway_prefix = 0x5d05, retired_integrated_gateway_prefix = 0x5d06;
-#else
-  constexpr uint64_t retired_gateway_prefix = 0x656e, retired_integrated_gateway_prefix = 0x14276e;
-#endif
   const auto key = crypto::c_point_G.to_public_key();
   const std::string valid_key_bytes(reinterpret_cast<const char*>(&key), sizeof(key));
   const std::string valid_address_body = valid_key_bytes + valid_key_bytes;
@@ -295,16 +291,20 @@ int main()
       get_account_address_and_payment_id_from_str(parsed_address, payment_id, gateway_address) ||
       get_account_address_and_payment_id_from_str(parsed_address, payment_id, gateway_integrated_address)) return 5;
 
-  // The retired transaction-wide payment service must be rejected in both
-  // containers. Other service attachments remain available.
-  tx_service_attachment retired_payment{};
-  retired_payment.service_id = "P";
-  transaction retired_extra = tx;
-  retired_extra.extra.emplace_back(retired_payment);
-  if (validate_native_transaction_types(retired_extra)) return 42;
-  transaction retired_attachment = tx;
-  retired_attachment.attachment.emplace_back(retired_payment);
-  if (validate_native_transaction_types(retired_attachment)) return 43;
+  // Retired payment and external custody services must be rejected in both containers.
+  for (const char* service : {"P", "W"})
+  {
+    tx_service_attachment retired{};
+    retired.service_id = service;
+    transaction retired_extra = tx;
+    retired_extra.extra.emplace_back(retired);
+    if (validate_native_transaction_types(retired_extra)) return 42;
+    transaction retired_attachment = tx;
+    retired_attachment.attachment.emplace_back(retired);
+    if (validate_native_transaction_types(retired_attachment)) return 43;
+  }
+  if (get_account_address_and_payment_id_from_str(parsed_address, payment_id,
+      "0x0000000000000000000000000000000000000001")) return 45;
   tx_service_attachment other_service{};
   other_service.service_id = "native-test";
   transaction service_tx = tx;

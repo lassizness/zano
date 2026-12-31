@@ -25,8 +25,6 @@
 #include "wallet/wallet_rpc_server.h"
 #include "version.h"
 #include "string_coding.h"
-#include "wallet/wrap_service.h"
-#include "common/general_purpose_commands_defs.h"
 #include "common/mnemonic-encoding.h"
 #include "wallet/wallet_helpers.h"
 
@@ -69,7 +67,7 @@ namespace ph = boost::placeholders;
           { \
             auto writer = fail_msg_writer(); \
             writer << "not enough outputs for specified mixin_count = " << e.mixin_count() << ":"; \
-            for (const currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount& outs_for_amount : e.scanty_outs()) \
+            for (const currency::confidential_decoy_data::outs_for_amount& outs_for_amount : e.scanty_outs()) \
             { \
               writer << "\noutput amount = " << print_money(outs_for_amount.amount) << ", fount outputs to mix = " << outs_for_amount.outs.size(); \
             } \
@@ -142,7 +140,6 @@ namespace
   const command_line::arg_descriptor<std::string>   arg_voting_config_file("voting-config-file", "Set voting config instead of getting if from daemon", "");
   const command_line::arg_descriptor<bool>          arg_no_password_confirmations("no-password-confirmation", "Enable/Disable password confirmation for transactions", false);
   const command_line::arg_descriptor<bool>          arg_seed_doctor("seed-doctor", "Experimental: if your seed is not working for recovery this is likely because you've made a mistake whene you were doing back up(typo, wrong words order, missing word). This experimental code will attempt to recover seed phrase from with few approaches.");
-  const command_line::arg_descriptor<bool>          arg_no_whitelist("no-white-list", "Do not load white list from interned.");
   const command_line::arg_descriptor<std::string>   arg_restore_ki_in_wo_wallet("restore-ki-in-wo-wallet", "Watch-only missing key images restoration. Please, DON'T use it unless you 100% sure of what are you doing.", "");
   const command_line::arg_descriptor<bool>          arg_resync_and_exit("resync-and-exit", "Resync the wallet, keeping tx keys (but clearing pending key images for watch-only wallets!). Exit when done.", "");
   const command_line::arg_descriptor<bool>          arg_no_idle_unlock_spent("no-idle-unlock-utxo", "Do not unlock utxo that looks like it should be unlocked(marked as spent but no unconfirmed tx that spends it).");
@@ -446,16 +443,6 @@ void process_wallet_command_line_params(const po::variables_map& vm, tools::wall
     }
   }
   
-  if (command_line::has_arg(vm, arg_no_whitelist))
-  {
-    wal.set_use_assets_whitelisting(!command_line::get_arg(vm, arg_no_whitelist));
-  }
-  else
-  {
-    wal.set_use_assets_whitelisting(true);
-  }
-  
-
   if (command_line::has_arg(vm, arg_set_timeout))
   {
     wal.set_connectivity_options(command_line::get_arg(vm, arg_set_timeout));
@@ -727,7 +714,6 @@ void simple_wallet::handle_command_line(const boost::program_options::variables_
   m_disable_tor     = command_line::get_arg(vm, arg_disable_tor_relay);
   m_voting_config_file = command_line::get_arg(vm, arg_voting_config_file);
   m_no_password_confirmations = command_line::get_arg(vm, arg_no_password_confirmations);  
-  m_no_whitelist = command_line::get_arg(vm, arg_no_whitelist);
   m_restore_ki_in_wo_wallet = command_line::get_arg(vm, arg_restore_ki_in_wo_wallet);
   m_do_not_unlock_reserved_on_idle = command_line::get_arg(vm, arg_no_idle_unlock_spent);
   m_do_resync_and_exit = command_line::get_arg(vm, arg_resync_and_exit);
@@ -880,8 +866,6 @@ bool simple_wallet::restore_wallet(const std::string& wallet_file, const std::st
 //----------------------------------------------------------------------------------------------------
 void simple_wallet::preconfig_wallet_obj()
 {
-  if (m_no_whitelist)
-    m_wallet->set_use_assets_whitelisting(false);
 }
 //
 bool simple_wallet::open_wallet(const string &wallet_file, const std::string& password)
@@ -1072,7 +1056,7 @@ std::string print_money_trailing_zeros_replaced_with_spaces(uint64_t amount, siz
 //----------------------------------------------------------------------------------------------------
 std::string simple_wallet::get_asset_info_string(const crypto::public_key& asset_id, uint64_t& decimal_points)
 {
-  std::string result = "ZANO";
+  std::string result = CURRENCY_NAME_ABR;
   decimal_points = CURRENCY_DISPLAY_DECIMAL_POINT;
   if (asset_id != currency::native_coin_asset_id)
   {
@@ -1087,11 +1071,7 @@ std::string simple_wallet::get_asset_info_string(const crypto::public_key& asset
       decimal_points = adb.decimal_point;
       result = adb.ticker;
 
-      if (asset_info_flags & tools::wallet2::aif_whitelisted)
-      {
-        result += "[*]";
-      }
-      else if (asset_info_flags & tools::wallet2::aif_own)
+      if (asset_info_flags & tools::wallet2::aif_own)
       {
         result += "[$]";
       }
@@ -1798,52 +1778,6 @@ bool simple_wallet::show_wallet_bcheight(const std::vector<std::string>& args)
   return true;
 }
 //----------------------------------------------------------------------------------------------------
-bool simple_wallet::validate_wrap_status(uint64_t amount)
-{
-  //check if amount is fit erc20 fees and amount left in circulation 
-  epee::net_utils::http::http_simple_client http_client;
-
-  currency::void_struct req = AUTO_VAL_INIT(req);
-  currency::rpc_get_wrap_info_response res = AUTO_VAL_INIT(res);
-  bool r = epee::net_utils::invoke_http_json_remote_command2("http://wrapped.zano.org/api2/get_wrap_info", req, res, http_client, 10000);
-  if (!r)
-  {
-    fail_msg_writer() << "Failed to request wrap status from server, check internet connection";
-    return false;
-  }
-  //check if amount is bigger then erc20 fee
-  uint64_t zano_needed_for_wrap = std::stoll(res.tx_cost.zano_needed_for_erc20);
-  if (amount <= zano_needed_for_wrap)
-  {
-    fail_msg_writer() << "Too small amount to cover ERC20 fee. ERC20 cost is: " 
-      << print_money(zano_needed_for_wrap) << " Zano" <<
-      "($" << res.tx_cost.usd_needed_for_erc20 << ")";
-    return false;
-  }
-  uint64_t unwrapped_coins_left = std::stoll(res.unwraped_coins_left);
-  if (amount > unwrapped_coins_left)
-  {
-    fail_msg_writer() << "Amount is bigger than ERC20 tokens left available: "
-      << print_money(unwrapped_coins_left) << " wZano";
-    return false;
-  }
-  
-  success_msg_writer(false) << "You'll receive estimate " << print_money(amount - zano_needed_for_wrap) << " wZano (" << print_money(zano_needed_for_wrap)<< " Zano will be used to cover ERC20 fee)";
-  success_msg_writer(false) << "Proceed? (yes/no)";
-  while (true)
-  {
-    std::string user_response;
-    std::getline(std::cin, user_response);
-    if (user_response == "yes" || user_response == "y")
-      return true;
-    else if (user_response == "no" || user_response == "n")
-      return false;
-    else {
-      success_msg_writer(false) << "Wrong response, can be \"yes\" or \"no\"";
-    }
-  }
-}
-//----------------------------------------------------------------------------------------------------
 // parse "[<asset_id>:]<address>"
 bool parse_address_str(const std::string& address_arg, std::string& address, crypto::public_key& asset_id)
 {
@@ -1892,7 +1826,6 @@ bool simple_wallet::transfer_impl(const std::vector<std::string> &args_, uint64_
   
   std::vector<extra_v> extra;
   vector<currency::tx_destination_entry> dsts;
-  bool wrapped_transaction = false;
   for (size_t i = 0; i < local_args.size(); i += 2) 
   {
     currency::tx_destination_entry de{};
@@ -1932,32 +1865,7 @@ bool simple_wallet::transfer_impl(const std::vector<std::string> &args_, uint64_
 
     currency::payment_id_t embedded_payment_id;
     
-    //check if address looks like wrapped address
-    if (is_address_like_wrapped(arg_address))
-    {
-
-      success_msg_writer(false) << "Address " << arg_address << " recognized as wrapped address, creating wrapping transaction.";
-      success_msg_writer(false) << "This transaction will create wZano (\"Wrapped Zano\") which will be sent to the specified address on the Ethereum network.";
-
-      if (!validate_wrap_status(de.amount))
-      {
-        return true;
-      }
-      //put into service attachment specially encrypted entry which will contain wrap address and network
-      tx_service_attachment sa{};
-      sa.service_id = BC_WRAP_SERVICE_ID;
-      sa.instruction = BC_WRAP_SERVICE_INSTRUCTION_ERC20;
-      sa.flags = TX_SERVICE_ATTACHMENT_ENCRYPT_BODY | TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE;
-      sa.body = arg_address;
-      extra.push_back(sa);
-
-      currency::account_public_address acc{};
-      currency::get_account_address_from_str(acc, BC_WRAP_SERVICE_CUSTODY_WALLET);
-      de.addr.front() = acc;
-      wrapped_transaction = true;
-      //encrypt body with a special way
-    }
-    else if (arg_address == "self")
+    if (arg_address == "self")
     {
       de.addr.front() = m_wallet->get_account().get_public_address();
     }
@@ -1997,9 +1905,6 @@ bool simple_wallet::transfer_impl(const std::vector<std::string> &args_, uint64_
 
   if (!m_wallet->is_watch_only())
   {
-    if(wrapped_transaction)
-      success_msg_writer(true) << "Transaction successfully sent to wZano custody wallet, id: " << ftx.tx_id << ", " << get_tx_real_blobsize(ftx.tx) << " bytes";
-    else
       success_msg_writer(true) << "Transaction successfully sent, id: " << ftx.tx_id << ", " << get_tx_real_blobsize(ftx.tx) << " bytes";
   }
   else
@@ -3588,7 +3493,6 @@ int main(int argc, char* argv[])
   command_line::add_arg(desc_params, command_line::arg_generate_rpc_autodoc); 
   command_line::add_arg(desc_params, arg_seed_doctor);
   command_line::add_arg(desc_params, arg_derive_custom_seed);
-  command_line::add_arg(desc_params, arg_no_whitelist);
   command_line::add_arg(desc_params, arg_restore_ki_in_wo_wallet);
   command_line::add_arg(desc_params, arg_no_idle_unlock_spent);
   command_line::add_arg(desc_params, command_line::arg_enable_tx_socks5_relay_proxy);

@@ -75,17 +75,6 @@ namespace view
   };
 
 
-  enum ui_last_build_displaymode
-  {
-    ui_lb_dm_actual = 0,
-    ui_lb_dm_new = 1,
-    ui_lb_dm_new_alert_calm = 2,
-    ui_lb_dm_new_alert_urgent = 3,
-    ui_lb_dm_new_alert_critical = 4
-  };
-
-
-
 
   struct block_info
   {
@@ -133,11 +122,7 @@ public:
     std::string pos_difficulty;
     std::string pow_difficulty;
     uint64_t hashrate;
-    uint64_t last_build_displaymode;
     uint64_t alias_count;
-    std::string last_build_available;
-    uint64_t downloaded_bytes;
-    uint64_t download_total_data_size;
     //std::list<block_info> last_blocks;
     bool is_pos_allowed;
     uint64_t expiration_median_timestamp;
@@ -155,12 +140,8 @@ public:
       KV_SERIALIZE(pos_difficulty)
       KV_SERIALIZE(pow_difficulty)
       KV_SERIALIZE(hashrate)
-      KV_SERIALIZE(last_build_displaymode)
-      KV_SERIALIZE(last_build_available)
       //KV_SERIALIZE(last_blocks)
       KV_SERIALIZE(alias_count)
-      KV_SERIALIZE(downloaded_bytes)
-      KV_SERIALIZE(download_total_data_size)
       KV_SERIALIZE(is_pos_allowed)
       KV_SERIALIZE(expiration_median_timestamp)
       KV_SERIALIZE(is_disconnected)
@@ -194,14 +175,12 @@ public:
     std::list<tools::wallet_public::asset_balance_entry> balances;
     uint64_t minied_total;
     uint64_t current_pos_attempts;
-    uint64_t est_iterations_per_pos_block;
 
     BEGIN_KV_SERIALIZE_MAP()
       KV_CHAIN_BASE(wallet_status_info_base)
       KV_SERIALIZE(balances)
       KV_SERIALIZE(minied_total)
       KV_SERIALIZE(current_pos_attempts)
-      KV_SERIALIZE(est_iterations_per_pos_block)
     END_KV_SERIALIZE_MAP()
   };
   

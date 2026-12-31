@@ -9,7 +9,7 @@
 Из корня клона:
 
 ```bash
-git submodule update --init --recursive
+git submodule update --init --recursive -- contrib/miniupnp contrib/jwt-cpp contrib/bitcoin-secp256k1
 export BOOST_ROOT=/path/to/boost
 export OPENSSL_ROOT_DIR=/path/to/openssl
 # Сборка подготовки genesis без отчёта:
@@ -81,7 +81,7 @@ build/fork-local/src/connectivity_tool \
 В корне репозитория, после подготовки BOOST_ROOT и OPENSSL_ROOT_DIR:
 
 ```bash
-git submodule update --init --recursive
+git submodule update --init --recursive -- contrib/miniupnp contrib/jwt-cpp contrib/bitcoin-secp256k1
 python3 utils/fork/tests/configure_devnet_test.py
 check_dir=$(mktemp -d)
 python3 utils/fork/configure-devnet.py "$check_dir/fork_devnet_build_config.h" ''
@@ -138,7 +138,7 @@ FORK_DEVNET=1 FORK_DEVNET_GENESIS_REPORT="$HOME/cp-devnet-native/allocations.tsv
 
 ### Статус
 
-Для нативного профиля предусмотрены Python tests формата/отказа прежних отчётов, compile-time проверка версии 1 и bash syntax. Полная C++ сборка, сериализация с реальной криптографией и запуск сети на core-build остаются обязательным gate. Награда блока в RPC вычисляется по истории размеров блоков, а не по открытым суммам выходов или разнице эмиссии. `reward_known` / `last_block_reward_known` отличают неподтверждённое значение от известной награды; `amount_known` / `total_amount_known` обозначают скрытые суммы транзакций. Старый PoS-алгоритм и конструирование открытых, multisig и gateway входов удалены. Нативный codec использует allowlist входов, выходов, proof/signature/metadata и числовых ссылок на выходы. Запрещённые альтернативы удалены из реестра wire tags, чтение отклоняет их до разбора тела, запись отклоняет их до вывода тега. Разрешённые wire tags и порядок полей не изменены. Удалены старые sender/receiver payload structures, пустая legacy signature, типы старого multisig, escrow/HTLC, их wallet/RPC/GUI handlers, таблица multisig, устаревшие миграции БД и исторические исключения Zano, старый индекс genesis. Нативные wire tags актуальных входов, выходов и доказательств сохранены. Из production-типов, Boost-архивов, wire codec и helpers физически удалены открытые входы и выходы, NLSAG и вложенный тип цели открытого выхода; старые теги проверяются напрямую байтами. RPC больше не публикует transactions_volume_per_day: объёмы конфиденциальны. Количество транзакций сохранено. Нативный CTest включает 7 регрессий, в том числе проверку криптографических доказательств, удалённых тегов и конфигурации версии 1. Исторические тестовые генераторы не перенесены, полная linked C++ проверка ещё не выполнена. Версия blockchain DB 117.3, версия файла состояния кошелька 175, mempool archive 136; несовместимая DB отклоняется без удаления данных. Для новой сборки используйте отдельные data-dir и новые шаблоны offline signing/Ionic Swap. Старые wallet-файлы не удаляйте: ключи следует сохранить, состояние пересинхронизировать. GUI layout (отдельный submodule) должен соответствовать сокращённым RPC/WebChannel API.
+Для нативного профиля предусмотрены Python tests формата/отказа прежних отчётов, compile-time проверка версии 1 и bash syntax. Полная C++ сборка, сериализация с реальной криптографией и запуск сети на core-build остаются обязательным gate. Награда блока в RPC вычисляется по истории размеров блоков, а не по открытым суммам выходов или разнице эмиссии. `reward_known` / `last_block_reward_known` отличают неподтверждённое значение от известной награды; `amount_known` / `total_amount_known` обозначают скрытые суммы транзакций. Старый PoS-алгоритм и конструирование открытых, multisig и gateway входов удалены. Нативный codec использует allowlist входов, выходов, proof/signature/metadata и числовых ссылок на выходы. Запрещённые альтернативы удалены из реестра wire tags, чтение отклоняет их до разбора тела, запись отклоняет их до вывода тега. Разрешённые wire tags и порядок полей не изменены. Удалены старые sender/receiver payload structures, пустая legacy signature, типы старого multisig, escrow/HTLC, их wallet/RPC/GUI handlers, таблица multisig, устаревшие миграции БД и исторические исключения Zano, старый индекс genesis. Нативные wire tags актуальных входов, выходов и доказательств сохранены. Из production-типов, Boost-архивов, wire codec и helpers физически удалены открытые входы и выходы, NLSAG и вложенный тип цели открытого выхода; старые теги проверяются напрямую байтами. RPC больше не публикует transactions_volume_per_day: объёмы конфиденциальны. Количество транзакций сохранено. Нативный CTest включает 7 регрессий, в том числе проверку криптографических доказательств, удалённых тегов и конфигурации версии 1. Исторические тестовые генераторы не перенесены, полная linked C++ проверка ещё не выполнена. Версии при formation=111: blockchain DB 125.3, wallet state 176, mempool archive 144, peer storage 127 (числа 117.3/136 в прежней записи были рассчитаны по другому formation).; несовместимая DB отклоняется без удаления данных. Для новой сборки используйте отдельные data-dir и новые шаблоны offline signing/Ionic Swap. Старые wallet-файлы не удаляйте: ключи следует сохранить, состояние пересинхронизировать. GUI layout (отдельный submodule) должен соответствовать сокращённым RPC/WebChannel API.
 
 
 ## Proof Anchor v1 (native devnet)
@@ -192,3 +192,5 @@ the decoy RPC are retained solely for explicit rejection. The native variants no
 - Wallet RPC: `get_recent_txs_and_info` и `search_for_transactions` используют актуальный schema `wallet_transfer_info` с `subtransfers_by_pid`. Суффиксные методы `get_recent_txs_and_info2/3`, `search_for_transactions2` и старые структуры удалены. Поля transfer.payment_id и sweep_below.payment_id_hex принимаются только пустыми для явного отказа старым клиентам; для transfer используйте destination.payment_id или integrated address.
 - RPC блока публикует `cumulative_diff_precise_adjusted` (для типа PoW/PoS), а не устаревшую общую метрику. Формула выбора цепочки не изменена.
 - Проверен автономный native_payment_id_test с UBSan. Проверки integrated-address round-trip, отклонения сервиса P в extra/attachment, полноценный перевод/sweep и пересканирование на native devnet требуют linked сборки и runtime gate.
+
+Полная инвентаризация унаследованного кода и оставшихся блокирующих работ: [LEGACY_AUDIT.md](LEGACY_AUDIT.md).

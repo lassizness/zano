@@ -72,7 +72,6 @@ public slots:
   QString webkit_launched_script(const QString& param);
   QString get_smart_wallet_info(const QString& param);
   QString restore_wallet(const QString& param);
-  QString use_whitelisting(const QString& param);
   QString is_pos_allowed(const QString& param);
   QString store_to_file(const QString& path, const QString& buff);
   QString load_from_file(const QString& path);

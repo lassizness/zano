@@ -227,11 +227,6 @@ namespace command_line
   extern const arg_descriptor<bool>        arg_disable_stop_on_low_free_space;
   extern const arg_descriptor<bool>        arg_enable_offers_service;
   extern const arg_descriptor<std::string> arg_db_engine;
-  extern const arg_descriptor<bool>        arg_no_predownload;
-  extern const arg_descriptor<bool>        arg_force_predownload;
-  extern const arg_descriptor<std::string> arg_process_predownload_from_path;
-  extern const arg_descriptor<bool>        arg_validate_predownload;
-  extern const arg_descriptor<std::string> arg_predownload_link;
   extern const arg_descriptor<bool>        arg_non_pruning_mode;
   extern const arg_descriptor<std::string> arg_deeplink;
   extern const arg_descriptor<std::string> arg_generate_rpc_autodoc;

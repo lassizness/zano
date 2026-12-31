@@ -35,9 +35,10 @@ done
 [[ -d "$BOOST_ROOT" && -d "$OPENSSL_ROOT_DIR" ]] || { echo "Dependency installation not found" >&2; exit 1; }
 
 cd "$root"
-submodules="$(git submodule status --recursive)"
+vendor_submodules=(contrib/miniupnp contrib/jwt-cpp contrib/bitcoin-secp256k1)
+submodules="$(git submodule status --recursive -- "${vendor_submodules[@]}")"
 if grep -Eq '^[-+U]' <<< "$submodules"; then
-  echo "Submodules missing or at unexpected revisions. Run git submodule update --init --recursive first." >&2
+  echo "Submodules missing or at unexpected revisions. Run git submodule update --init --recursive -- contrib/miniupnp contrib/jwt-cpp contrib/bitcoin-secp256k1 first." >&2
   exit 1
 fi
 

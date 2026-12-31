@@ -944,7 +944,7 @@ namespace tools::wallet_public
       crypto::public_key asset_id = currency::native_coin_asset_id;
 
       BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(mixin)              DOC_DSCR("Number of outputs from the blockchain to mix with when sending a transaction to improve privacy. Auditable wallets use no decoys. For other wallets, zero requests a direct spend where permitted; a non-zero value for legacy bare inputs is raised to the network minimum used by decoy selection v4, and Zarcanum inputs use the mandatory network minimum.") DOC_EXMP(15) DOC_END
+        KV_SERIALIZE(mixin)              DOC_DSCR("Number of outputs from the blockchain to mix with when sending a transaction to improve privacy. Auditable wallets use no decoys. Confidential spends use the mandatory network minimum.") DOC_EXMP(15) DOC_END
         KV_SERIALIZE(address)            DOC_DSCR("Public address for sending or receiving native coins.") DOC_EXMP("ZxBvJDuQjMG9R2j4WnYUhBYNrwZPwuyXrC7FHdVmWqaESgowDvgfWtiXeNGu8Px9B24pkmjsA39fzSSiEQG1ekB225ZnrMTBp") DOC_END
         KV_SERIALIZE(amount)             DOC_DSCR("Threshold amount of native coins to sweep.") DOC_EXMP(1000000000000) DOC_END
         KV_SERIALIZE(payment_id_hex)     DOC_DSCR("Must be empty. Nonempty transaction-wide payment IDs are rejected; use an integrated address for the recipient.") DOC_EXMP_AUTO("")     DOC_END
@@ -1349,7 +1349,6 @@ namespace tools::wallet_public
     bool is_auditable;
     bool is_watch_only;
     uint64_t current_pos_attempts;              //every attempt happens every 2 seconds
-    uint64_t est_iterations_per_pos_block;      //estimated iterations for PoS block, valid only if balances valid, 
 
     BEGIN_KV_SERIALIZE_MAP()
       KV_SERIALIZE(balances)                    DOC_DSCR("Balances hold by this wallet") DOC_EXMP_AUTO(1) DOC_END
@@ -1360,7 +1359,6 @@ namespace tools::wallet_public
       KV_SERIALIZE(is_auditable)                DOC_DSCR("Flag indicating whether the wallet is auditable")             DOC_EXMP(false) DOC_END
       KV_SERIALIZE(is_watch_only)               DOC_DSCR("Flag indicating whether the wallet is watch-only")            DOC_EXMP(false) DOC_END
       KV_SERIALIZE(current_pos_attempts)        DOC_DSCR("Current POS iterations that reset after PoS block found, used to calculate estimation of the next PoS block time(attempt is happening every 2 seconds)") DOC_EXMP(12344) DOC_END
-      KV_SERIALIZE(est_iterations_per_pos_block)DOC_DSCR("Estimated iterations needed to find PoS block with given balance, valid only if balances valid") DOC_EXMP(464400000) DOC_END
     END_KV_SERIALIZE_MAP()
   };
 
@@ -1535,18 +1533,6 @@ namespace tools::wallet_public
     };
   };
 
-  struct assets_whitelist
-  {
-    std::vector<currency::asset_descriptor_with_id> assets;
-    crypto::signature signature = currency::null_sig;
-
-    BEGIN_KV_SERIALIZE_MAP()
-      KV_SERIALIZE(assets)
-      KV_SERIALIZE_POD_AS_HEX_STRING(signature)
-    END_KV_SERIALIZE_MAP()
-  };
-
-
 
   inline bool operator==(const asset_funds& lhs, const asset_funds& rhs)
   {
@@ -1557,7 +1543,7 @@ namespace tools::wallet_public
 
   struct COMMAND_ASSETS_WHITELIST_GET
   {
-    DOC_COMMAND("Get whitelisted assets for this wallet, assets descriptors present in any of the lists in results would be present in balance() call results(if those assets are part of the wallet transfers). Assets that are not included in those lists won't be included in balance even if the wallet own inputs with such assets.")
+    DOC_COMMAND("Get whitelisted assets for this wallet, asset descriptors in the wallet local list or owned by the wallet will be present in balance() call results(if those assets are part of the wallet transfers). Assets that are not included in those lists won't be included in balance even if the wallet own inputs with such assets.")
 
 
     struct request
@@ -1570,13 +1556,11 @@ namespace tools::wallet_public
     struct response
     {
       std::list<currency::asset_descriptor_with_id> local_whitelist;
-      std::list<currency::asset_descriptor_with_id> global_whitelist;
       std::list<currency::asset_descriptor_with_id> own_assets;
 
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(local_whitelist)   DOC_DSCR("Local whitelist, assets that hase been added to this wallet file manually(!)") DOC_EXMP_AUTO(1) DOC_END
-        KV_SERIALIZE(global_whitelist)  DOC_DSCR("Global whitelist, well-known assets with adoption, mantained by the team and community") DOC_EXMP_AUTO(1) DOC_END
         KV_SERIALIZE(own_assets)        DOC_DSCR("Own assets, the ones that is under control of this wallet") DOC_EXMP_AUTO(1) DOC_END
       END_KV_SERIALIZE_MAP()
     };

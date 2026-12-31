@@ -249,20 +249,7 @@ void blockchain_storage::print_db_l2_cache_state() const
   LOG_PRINT_MAGENTA("CACHE STATE (L2):" << ENDL << get_db_l2_cache_state_str(), LOG_LEVEL_0);
 }
 //------------------------------------------------------------------
-void remove_old_db(const std::string old_db_folder_path)
-{
-  try {
-    if (boost::filesystem::exists(epee::string_encoding::utf8_to_wstring(old_db_folder_path)))
-    {
-      LOG_PRINT_YELLOW("Removing old DB in " << old_db_folder_path << "...", LOG_LEVEL_0);
-      boost::filesystem::remove_all(epee::string_encoding::utf8_to_wstring(old_db_folder_path));
-    }
-  }
-  catch (...)
-  {
 
-  }
-}
 //------------------------------------------------------------------
 bool blockchain_storage::init(const std::string& config_folder, const boost::program_options::variables_map& vm)
 {
@@ -301,14 +288,6 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
 
   m_config_folder = config_folder;
 
-#ifndef FORK_DEVNET
-  // remove old incompatible DB
-  std::string old_db_folder_path = m_config_folder + "/" CURRENCY_BLOCKCHAINDATA_FOLDERNAME_OLD;
-  remove_old_db(old_db_folder_path);
-  remove_old_db(dbbs.get_db_folder_path_old_1());
-  remove_old_db(dbbs.get_db_folder_path_old_2());
-  remove_old_db(dbbs.get_db_folder_path_old_3());
-#endif
 
   const std::string db_folder_path = dbbs.get_db_folder_path();
   LOG_PRINT_L0("Loading blockchain from " << db_folder_path);
@@ -319,22 +298,12 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
     bool res = m_db.open(db_folder_path, cache_size_l1);
     if (!res)
     {
-#ifdef FORK_DEVNET
       CHECK_AND_ASSERT_MES(res, false, "Devnet database open failed; will not delete data: " << db_folder_path);
-#else
-      // if DB could not be opened -- try to remove the whole folder and re-open DB
-      LOG_PRINT_YELLOW("Failed to initialize database in folder: " << db_folder_path << ", first attempt", LOG_LEVEL_0);
-      boost::filesystem::remove_all(epee::string_encoding::utf8_to_wstring(db_folder_path));
-      res = m_db.open(db_folder_path, cache_size_l1);
-      CHECK_AND_ASSERT_MES(res, false, "Failed to initialize database in folder: " << db_folder_path << ", second attempt");
-#endif
     }
 
     res = m_db_blocks.init(BLOCKCHAIN_STORAGE_CONTAINER_BLOCKS);
     CHECK_AND_ASSERT_MES(res, false, "Unable to init db container");
-#ifdef FORK_DEVNET
     CHECK_AND_ASSERT_MES(!m_db_blocks.size() || get_block_hash(m_db_blocks[0]->bl) == gdefault_genesis, false, "Devnet database belongs to another genesis");
-#endif
     res = m_db_blocks_index.init(BLOCKCHAIN_STORAGE_CONTAINER_BLOCKS_INDEX);
     CHECK_AND_ASSERT_MES(res, false, "Unable to init db container");
     res = m_db_transactions.init(BLOCKCHAIN_STORAGE_CONTAINER_TRANSACTIONS);
@@ -1085,13 +1054,6 @@ wide_difficulty_type blockchain_storage::calc_diff_at_h_from_timestamps(std::vec
   TIME_MEASURE_START_PD(target_calculating_calc);
   {
     dif = next_difficulty_2(timestamps, commulative_difficulties, pos ? global_difficulty_pos_target : global_difficulty_pow_target, pos ? global_difficulty_pos_starter : global_difficulty_pow_starter);
-#if defined(TESTNET) && (CURRENCY_FORMATION_VERSION > 103)
-    if (pos && h > DIFFICULTY_POS_STARTER_TESTNET_HEIGHT)
-    {
-      if (dif < DIFFICULTY_POS_STARTER_TESTNET)
-        dif = DIFFICULTY_POS_STARTER_TESTNET;
-    }
-#endif 
 
   }
   TIME_MEASURE_FINISH_PD(target_calculating_calc);
@@ -2452,28 +2414,7 @@ size_t blockchain_storage::get_alternative_blocks_count() const
   return m_alternative_chains.size();
 }
 //------------------------------------------------------------------
-bool blockchain_storage::add_out_to_get_random_outs(COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount& result_outs, uint64_t amount, size_t g_index, uint64_t mix_count, bool use_only_forced_to_mix, uint64_t height_upper_limit) const
-{
-  COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry oen;
-  if (!build_random_out_entry(amount, g_index, mix_count, use_only_forced_to_mix, height_upper_limit, oen))
-    return false;
-
-  result_outs.outs.push_back(oen);
-  return true;
-}
-//------------------------------------------------------------------
-bool blockchain_storage::build_random_out_entry(uint64_t amount, size_t g_index, uint64_t mix_count, bool use_only_forced_to_mix, uint64_t height_upper_limit, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry& oen) const
-{
- CRITICAL_REGION_LOCAL(m_read_lock);
-  auto out_ptr = m_db_outputs.get_subitem(amount, g_index);
-  auto tx_ptr = m_db_transactions.find(out_ptr->tx_id);
-  CHECK_AND_ASSERT_MES(tx_ptr, false, "internal error: transaction " << out_ptr->tx_id << " was not found in transaction DB, amount: " << print_money_brief(amount) <<
-    ", g_index: " << g_index);
-
-  return build_random_out_entry_from_tx_entry(*tx_ptr, out_ptr->out_no, amount, g_index, mix_count, use_only_forced_to_mix, height_upper_limit, oen);
-}
-//------------------------------------------------------------------
-bool blockchain_storage::build_random_out_entry_from_tx_entry(const transaction_chain_entry& tx_entry, uint64_t out_no, uint64_t amount, uint64_t g_index, uint64_t mix_count, bool use_only_forced_to_mix, uint64_t height_upper_limit, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry& oen) const
+bool blockchain_storage::build_random_out_entry_from_tx_entry(const transaction_chain_entry& tx_entry, uint64_t out_no, uint64_t amount, uint64_t g_index, uint64_t mix_count, bool use_only_forced_to_mix, uint64_t height_upper_limit, confidential_decoy_data::out_entry& oen) const
 {
   const transaction& tx = tx_entry.tx;
   CHECK_AND_ASSERT_MES(tx.vout.size() > out_no, false, "internal error: in global outs index, transaction out index="
@@ -2501,7 +2442,7 @@ bool blockchain_storage::build_random_out_entry_from_tx_entry(const transaction_
   if (!get_mix_attr_from_tx_out_v(out_v, mix_attr))
     return false; // output has no mix_attr, skip it
   if (mix_attr == CURRENCY_TO_KEY_OUT_FORCED_NO_MIX)
-    return false; //COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS call means that ring signature will have more than one entry.
+    return false; // Native ring signatures require more than one entry.
   else if (use_only_forced_to_mix && mix_attr == CURRENCY_TO_KEY_OUT_RELAXED)
     return false; //relaxed not allowed
   else if (mix_attr != CURRENCY_TO_KEY_OUT_RELAXED && mix_attr > mix_count)
@@ -2512,7 +2453,7 @@ bool blockchain_storage::build_random_out_entry_from_tx_entry(const transaction_
   const auto& toz = *native_out;
   {
     CHECK_AND_ASSERT_MES(amount == 0, false, "unexpected amount != 0 for tx_out_zarcanum");
-    oen = COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry{};
+    oen = confidential_decoy_data::out_entry{};
     oen.global_amount_index = g_index;
     oen.stealth_address     = toz.stealth_address;
     oen.amount_commitment   = toz.amount_commitment;
@@ -2532,208 +2473,7 @@ bool blockchain_storage::build_random_out_entry_from_tx_entry(const transaction_
   return true;
 }
 //------------------------------------------------------------------
-size_t blockchain_storage::find_end_of_allowed_index(uint64_t amount) const
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-  uint64_t sz = m_db_outputs.get_item_size(amount);
-  
-  if (!sz)
-    return 0;
-  uint64_t i = sz;
-  do
-  {
-    --i;
-    auto out_ptr = m_db_outputs.get_subitem(amount, i);
-    auto tx_ptr = m_db_transactions.find(out_ptr->tx_id);
-    CHECK_AND_ASSERT_MES(tx_ptr, 0, "internal error: failed to find transaction from outputs index with tx_id=" << out_ptr->tx_id << ", amount: " << print_money_brief(amount));
-    if (tx_ptr->m_keeper_block_height + CURRENCY_MINED_MONEY_UNLOCK_WINDOW <= get_current_blockchain_size())
-      return i+1;
-  } while (i != 0);
-  return 0;
-}
-//------------------------------------------------------------------
-bool blockchain_storage::get_random_outs_for_amounts(const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::request& req, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::response& res)const
-{  
-  CRITICAL_REGION_LOCAL(m_read_lock);
-  LOG_PRINT_L3("[get_random_outs_for_amounts] amounts: " << req.amounts.size());
-  std::map<uint64_t, uint64_t> amounts_to_up_index_limit_cache;
-
-  for(uint64_t amount : req.amounts)
-  {
-    COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount& result_outs = *res.outs.insert(res.outs.end(), COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount());
-    result_outs.amount = amount;
-    uint64_t outs_container_size = m_db_outputs.get_item_size(amount);
-    if (!outs_container_size)
-    {
-      LOG_ERROR("COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS: not outs for amount " << amount << ", wallet should use some real outs when it lookup for some mix, so, at least one out for this amount should exist");
-      continue;//actually this is strange situation, wallet should use some real outs when it lookup for some mix, so, at least one out for this amount should exist
-    }
-    //it is not good idea to use top fresh outs, because it increases possibility of transaction canceling on split
-    //lets find upper bound of not fresh outs
-    size_t up_index_limit = 0;
-    auto it_limit = amounts_to_up_index_limit_cache.find(amount);
-    if (it_limit == amounts_to_up_index_limit_cache.end())
-    {
-      up_index_limit = find_end_of_allowed_index(amount);
-      amounts_to_up_index_limit_cache[up_index_limit];
-    }
-    else
-    {
-      up_index_limit = it_limit->second;
-    }
-    
-    CHECK_AND_ASSERT_MES(up_index_limit <= outs_container_size, false, "internal error: find_end_of_allowed_index returned wrong index=" << up_index_limit << ", with amount_outs.size = " << outs_container_size);
-    if (up_index_limit >= req.decoys_count)
-    {
-      std::set<size_t> used;
-      size_t try_count = 0;
-      for(uint64_t j = 0; j != req.decoys_count && try_count < up_index_limit;)
-      {
-        size_t g_index = crypto::rand<size_t>() % up_index_limit;
-        if(used.count(g_index))
-          continue;
-        bool added = add_out_to_get_random_outs(result_outs, amount, g_index, req.decoys_count, req.use_forced_mix_outs, req.height_upper_limit);
-        used.insert(g_index);
-        if(added)
-          ++j;
-        ++try_count;
-      }
-      if (result_outs.outs.size() < req.decoys_count)
-      {
-        LOG_PRINT_YELLOW("Not enough inputs for amount " << print_money_brief(amount) << ", needed " << req.decoys_count << ", added " << result_outs.outs.size() << " good outs from " << up_index_limit << " unlocked of " << outs_container_size << " total", LOG_LEVEL_0);
-      }
-    }
-    else
-    {
-      size_t added = 0;
-      for (size_t i = 0; i != up_index_limit; i++)
-        added += add_out_to_get_random_outs(result_outs, amount, i, req.decoys_count, req.use_forced_mix_outs, req.height_upper_limit) ? 1 : 0;
-      LOG_PRINT_YELLOW("Not enough inputs for amount " << print_money_brief(amount) << ", needed " << req.decoys_count << ", added " << added << " good outs from " << up_index_limit << " unlocked of " << outs_container_size << " total - respond with all good outs", LOG_LEVEL_0);
-    }
-  }
-  return true;
-}
-//------------------------------------------------------------------
-bool blockchain_storage::get_target_outs_for_amount_prezarcanum(const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3::request& req, const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3::offsets_distribution& details,  COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount& result_outs, std::map<uint64_t, uint64_t>& amounts_to_up_index_limit_cache) const
-{  
-  size_t decoys_count = details.global_offsets.size();
-  uint64_t amount = details.amount;
-
-  uint64_t outs_container_size = m_db_outputs.get_item_size(details.amount);
-  if (!outs_container_size)
-  {
-    LOG_ERROR("COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS: not outs for amount " << amount << ", wallet should use some real outs when it lookup for some mix, so, at least one out for this amount should exist");
-    return false;//actually this is strange situation, wallet should use some real outs when it lookup for some mix, so, at least one out for this amount should exist
-  }
-  //it is not good idea to use top fresh outs, because it increases possibility of transaction canceling on split
-  //lets find upper bound of not fresh outs
-  size_t up_index_limit = 0;
-  auto it_limit = amounts_to_up_index_limit_cache.find(amount);
-  if (it_limit == amounts_to_up_index_limit_cache.end())
-  {
-    up_index_limit = find_end_of_allowed_index(amount);
-    amounts_to_up_index_limit_cache[up_index_limit];
-  }
-  else
-  {
-    up_index_limit = it_limit->second;
-  }
-
-  CHECK_AND_ASSERT_MES(up_index_limit <= outs_container_size, false, "internal error: find_end_of_allowed_index returned wrong index=" << up_index_limit << ", with amount_outs.size = " << outs_container_size);
-  if (up_index_limit >= decoys_count)
-  {
-    std::set<size_t> used;
-    //used.insert(details.own_global_index);
-    for (uint64_t j = 0; j != decoys_count || used.size() >= up_index_limit;)
-    {
-      size_t g_index_initial = crypto::rand<size_t>() % up_index_limit;
-      size_t g_index = g_index_initial;
-      //enumerate via whole loop from g_index to up_index_limit and then from 0 to g_index
-      while (true)
-      {
-        if (!used.count(g_index))
-          break;
-        g_index++;
-        
-        if (g_index >= up_index_limit)
-          g_index = 0;
-        if (g_index == g_index_initial)
-        {
-          // we enumerated full circle and couldn't find needed amount of outs
-          LOG_PRINT_YELLOW("Not enough inputs for amount " << print_money_brief(amount) << ", needed " << decoys_count << ", added " << result_outs.outs.size() << " good outs from " << up_index_limit << " unlocked of " << outs_container_size << " total", LOG_LEVEL_0);
-          return true;
-        }
-      }
-
-      bool added = add_out_to_get_random_outs(result_outs, amount, g_index, decoys_count, req.use_forced_mix_outs, req.height_upper_limit);
-      used.insert(g_index);
-      if (added)
-        ++j;      
-    }
-    if (result_outs.outs.size() < decoys_count)
-    {
-      LOG_PRINT_YELLOW("Not enough inputs for amount " << print_money_brief(amount) << ", needed " << decoys_count << ", added " << result_outs.outs.size() << " good outs from " << up_index_limit << " unlocked of " << outs_container_size << " total", LOG_LEVEL_0);
-    }
-    return true;
-  }
-  else
-  {
-    size_t added = 0;
-    for (size_t i = 0; i != up_index_limit; i++)
-      added += add_out_to_get_random_outs(result_outs, amount, i, decoys_count, req.use_forced_mix_outs, req.height_upper_limit) ? 1 : 0;
-    LOG_PRINT_YELLOW("Not enough inputs for amount " << print_money_brief(amount) << ", needed " << decoys_count << ", added " << added << " good outs from " << up_index_limit << " unlocked of " << outs_container_size << " total - respond with all good outs", LOG_LEVEL_0);
-    return true;
-  }
-}
-//------------------------------------------------------------------
-bool blockchain_storage::get_target_outs_for_postzarcanum(const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3::request& req, const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3::offsets_distribution& details, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount& result_outs, std::map<uint64_t, uint64_t>& amounts_to_up_index_limit_cache) const 
-{
-  for (auto global_index : details.global_offsets)
-  {
-    //pick up a random output from selected_global_indes
-    bool res = add_out_to_get_random_outs(result_outs, details.amount, global_index, this->get_core_runtime_config().minimum_decoys, false);
-    if (!res)
-    {
-      COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry& oen = *result_outs.outs.insert(result_outs.outs.end(), COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry{});
-      oen.flags = RANDOM_OUTPUTS_FOR_AMOUNTS_FLAGS_NOT_ALLOWED;
-    }
-  }
-  CHECK_AND_ASSERT_THROW_MES(details.global_offsets.size() == result_outs.outs.size(), "details.global_offsets.size() == result_outs.outs.size() check failed");  
-  return true;
-}
-//------------------------------------------------------------------
-bool blockchain_storage::get_random_outs_for_amounts3(const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3::request& req, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3::response& res)const
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-  LOG_PRINT_L3("[get_random_outs_for_amounts] amounts: " << req.amounts.size());
-  std::map<uint64_t, uint64_t> amounts_to_up_index_limit_cache;  
-
-
-  for (size_t i = 0; i != req.amounts.size(); i++)
-  {
-    uint64_t amount = req.amounts[i].amount;
-    //const std::vector<uint64_t>& offsets = req.amounts[i].offsets;
-    COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount& result_outs = *res.outs.insert(res.outs.end(), COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount());
-    result_outs.amount = amount;
-
-    bool r = false;
-    if (amount == 0)
-    {
-      //zarcanum era inputs
-      r = get_target_outs_for_postzarcanum(req, req.amounts[i], result_outs, amounts_to_up_index_limit_cache);
-    }
-    else
-    {
-      //zarcanum era inputs
-      r = get_target_outs_for_amount_prezarcanum(req, req.amounts[i], result_outs, amounts_to_up_index_limit_cache);
-    }
-    if (!r)
-      return false;
-  }
-  return true;
-}
-//------------------------------------------------------------------
-bool blockchain_storage::get_random_outs_for_amounts4(const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request& req, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::response& res) const
+bool blockchain_storage::get_confidential_decoys(const COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::request& req, COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::response& res) const
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
 
@@ -2817,14 +2557,14 @@ bool blockchain_storage::get_random_outs_for_amounts4(const COMMAND_RPC_GET_RAND
               ++total_blocks_loaded;
               if (is_block_fit_for_strategy(bei_ptr->bl, strategy))
               {
-                std::vector<COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry> oe;
+                std::vector<confidential_decoy_data::out_entry> oe;
                 collect_all_outs_in_block(req.batches[i].input_amount, *bei_ptr, oe);
                 ++total_collects;
                 picked_heights.insert(candidate_height);
 
                 if(!oe.empty())
                 {
-                  COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::outputs_in_block blk_outs{};
+                  COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::outputs_in_block blk_outs{};
                   blk_outs.block_height = candidate_height;
                   blk_outs.outs = std::move(oe);
                   out_blocks.emplace_back(std::move(blk_outs));
@@ -4457,9 +4197,7 @@ bool blockchain_storage::prevalidate_alias_info(const transaction& tx, const ext
 
     if (eae.m_alias.size() < ALIAS_MINIMUM_PUBLIC_SHORT_NAME_ALLOWED)
     {
-#ifdef FORK_DEVNET
       CHECK_AND_ASSERT_MES(false, false, "Short aliases are disabled on devnet");
-#endif
       //short alias name, this aliases should be issued only by specific authority
       CHECK_AND_ASSERT_MES(eae.m_sign.size() == 1, false, "alias " << eae.m_alias << " can't be update, wrong ai.m_sign.size() count: " << eae.m_sign.size());
 
@@ -7189,7 +6927,7 @@ bool blockchain_storage::is_block_fit_for_strategy(const block& blk, const std::
   }
 }
 //------------------------------------------------------------------
-bool blockchain_storage::collect_all_outs_in_block(uint64_t input_amount, uint64_t height, std::vector<COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry>& outs) const
+bool blockchain_storage::collect_all_outs_in_block(uint64_t input_amount, uint64_t height, std::vector<confidential_decoy_data::out_entry>& outs) const
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
 
@@ -7201,7 +6939,7 @@ bool blockchain_storage::collect_all_outs_in_block(uint64_t input_amount, uint64
   return collect_all_outs_in_block(input_amount, *m_db_blocks[height], outs);
 }
 //------------------------------------------------------------------
-bool blockchain_storage::collect_all_outs_in_block(uint64_t input_amount, const block_extended_info& bei, std::vector<COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry>& outs) const
+bool blockchain_storage::collect_all_outs_in_block(uint64_t input_amount, const block_extended_info& bei, std::vector<confidential_decoy_data::out_entry>& outs) const
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
 
@@ -7234,7 +6972,7 @@ bool blockchain_storage::collect_all_outs_in_block(uint64_t input_amount, const 
       if (tx.vout[i].type() != typeid(tx_out_zarcanum))
         continue;
 
-      COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry oen{};
+      confidential_decoy_data::out_entry oen{};
       if (this->build_random_out_entry_from_tx_entry(tx_entry, i, 0, gidx[i], mix_count, /*use_only_forced_to_mix=*/false, /*height_upper_limit=*/0, oen))
       {
         outs.emplace_back(oen);

@@ -28,6 +28,7 @@ using namespace epee;
 #include "currency_protocol/currency_protocol_defs.h"
 #include "rpc/core_rpc_server_commands_defs.h"
 #include "misc_language.h"
+#include "common/encryption_filter.h"
 #include "common/util.h"
 
 #include "common/boost_serialization_helper.h"
@@ -35,7 +36,6 @@ using namespace epee;
 #include "crypto/wallet_kdf.h"
 #include "serialization/binary_utils.h"
 #include "version.h"
-#include "common/encryption_filter.h"
 #include "crypto/bitcoin/sha256_helper.h"
 
 #include "storages/levin_abstract_invoke2.h"
@@ -65,7 +65,7 @@ using namespace currency;
 #define LOG_DEFAULT_CHANNEL "wallet"
 ENABLE_CHANNEL_BY_DEFAULT("wallet")
 
-using out_entry = currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry;
+using out_entry = currency::confidential_decoy_data::out_entry;
 using tx_output_entry = currency::tx_source_entry::output_entry;
 
 namespace tools
@@ -1098,20 +1098,17 @@ uint64_t wallet2::get_wallet_minimum_height()
 //----------------------------------------------------------------------------------------------------
 void wallet2::pull_blocks(size_t& blocks_added, std::atomic<bool>& stop, bool& full_reset_needed)
 {
-#ifdef FORK_DEVNET
   THROW_IF_TRUE_WALLET_EX(!FORK_DEVNET_HAS_GENESIS, error::wallet_internal_error, "Devnet genesis report required");
   THROW_IF_TRUE_WALLET_EX(m_chain.get_genesis() != gdefault_genesis &&
     (m_chain.get_genesis() != null_hash || get_blockchain_current_size() > 1),
     error::wallet_internal_error, "Wallet belongs to another devnet genesis");
-#endif
   blocks_added = 0;
   currency::COMMAND_RPC_GET_BLOCKS_DIRECT::request req = AUTO_VAL_INIT(req);
   currency::COMMAND_RPC_GET_BLOCKS_DIRECT::response res = AUTO_VAL_INIT(res);
 
-  req.m_client_version = PROJECT_VERSION_LONG;
   req.minimum_height = get_wallet_minimum_height();
-  req.m_return_compact = true;
-  req.m_return_legacy_full = !m_compact_sync;
+  req.protocol_version = CURRENT_TRANSACTION_VERSION;
+  req.include_proofs = !m_compact_sync;
   if (req.minimum_height > m_height_of_start_sync)
     m_height_of_start_sync = req.minimum_height;
 
@@ -1146,9 +1143,7 @@ void wallet2::pull_blocks(size_t& blocks_added, std::atomic<bool>& stop, bool& f
     crypto::hash new_genesis_id = null_hash;
     r = string_tools::parse_tpod_from_hex_string(gbd_res.blocks.back().id, new_genesis_id);
     THROW_IF_TRUE_WALLET_EX(!r, error::no_connection_to_daemon, "get_blocks_details");
-#ifdef FORK_DEVNET
     THROW_IF_TRUE_WALLET_EX(new_genesis_id != gdefault_genesis, error::wallet_internal_error, "Wrong devnet genesis");
-#endif
     reset_all();
     m_minimum_height = req.minimum_height;
     m_chain.set_genesis(new_genesis_id);
@@ -1745,7 +1740,6 @@ bool wallet2::scan_not_compliant_unconfirmed_txs()
 //----------------------------------------------------------------------------------------------------
 void wallet2::refresh(size_t& blocks_fetched, bool& received_money, std::atomic<bool>& stop)
 {
-  load_whitelisted_tokens_if_not_loaded();
 
   bool had_full_reset = false;
   received_money = false;
@@ -2454,11 +2448,7 @@ void wallet2::set_use_deffered_global_outputs(bool use)
   m_use_deffered_global_outputs = use;
 }
 //----------------------------------------------------------------------------------------------------
-void wallet2::set_use_assets_whitelisting(bool use)
-{
-  LOG_PRINT_L0("[ASSET_WHITELISTING_MODE]: " << use);
-  m_use_assets_whitelisting = use;
-}
+
 //----------------------------------------------------------------------------------------------------
 void wallet2::store_watch_only(const std::wstring& path_to_save, const std::string& password) const
 {
@@ -2692,7 +2682,6 @@ bool wallet2::truncate_transfers_and_history(const std::list<size_t>& items_to_r
 //----------------------------------------------------------------------------------------------------
 bool wallet2::balance(std::list<wallet_public::asset_balance_entry>& balances, uint64_t& mined) const
 {
-  load_whitelisted_tokens_if_not_loaded();
   balances.clear();
   std::unordered_map<crypto::public_key, wallet_public::asset_balance_entry_base> balances_map;
   this->balance(balances_map, mined);
@@ -2704,10 +2693,7 @@ bool wallet2::balance(std::list<wallet_public::asset_balance_entry>& balances, u
     if (!get_asset_info(asset_id, asset_info, asset_flags))
       continue;
 
-    if (!m_use_assets_whitelisting)
-      asset_flags &= ~aif_whitelisted;
-
-    if ((asset_flags & (aif_native_coin | aif_custom | aif_whitelisted)) == 0)
+    if ((asset_flags & (aif_native_coin | aif_custom | aif_own)) == 0)
       continue;
 
     wallet_public::asset_balance_entry& new_item = balances.emplace_back();
@@ -2734,7 +2720,7 @@ bool wallet2::get_asset_info(const crypto::public_key& asset_id, currency::asset
   if (asset_id == currency::native_coin_asset_id)
   {
     asset_info = currency::get_native_coin_asset_descriptor();
-    asset_flags |= (aif_native_coin | aif_whitelisted);
+    asset_flags |= aif_native_coin;
     return true;
   }
 
@@ -2744,14 +2730,6 @@ bool wallet2::get_asset_info(const crypto::public_key& asset_id, currency::asset
   {
     asset_info = it_own->second;
     asset_flags |= aif_own;
-  }
-
-  // whitelisted?
-  auto it_white = m_whitelisted_assets.find(asset_id);
-  if (it_white != m_whitelisted_assets.end())
-  {
-    asset_info = it_white->second;
-    asset_flags |= aif_whitelisted;
   }
 
   // custom asset?
@@ -2778,11 +2756,6 @@ size_t wallet2::get_asset_decimal_point(const crypto::public_key& asset_id, size
   if (asset_id == currency::native_coin_asset_id)
     return currency::get_native_coin_asset_descriptor().decimal_point;
 
-  // whitelisted?
-  auto it_white = m_whitelisted_assets.find(asset_id);
-  if (it_white != m_whitelisted_assets.end())
-    return it_white->second.decimal_point;
-
   // custom asset?
   auto it_cust = m_custom_assets.find(asset_id);
   if (it_cust != m_custom_assets.end())
@@ -2798,9 +2771,7 @@ size_t wallet2::get_asset_decimal_point(const crypto::public_key& asset_id, size
 std::unordered_map<crypto::public_key, size_t> wallet2::get_assets_decimal_points_map() const
 {
   std::unordered_map<crypto::public_key, size_t> res;
-  res.reserve(m_whitelisted_assets.size() + m_custom_assets.size() + m_own_asset_descriptors.size() + 1);
-  for (const auto& [key, value] : m_whitelisted_assets)
-    res[key] = value.decimal_point;
+  res.reserve(m_custom_assets.size() + m_own_asset_descriptors.size() + 1);
   for (const auto& [key, value] : m_custom_assets)
     res[key] = value.decimal_point;
   for (const auto& [key, value] : m_own_asset_descriptors)
@@ -2857,49 +2828,11 @@ const std::unordered_map<crypto::public_key, currency::asset_descriptor_base>& w
   return m_custom_assets;
 }
 //----------------------------------------------------------------------------------------------------
-const std::unordered_map<crypto::public_key, currency::asset_descriptor_base>& wallet2::get_global_whitelist() const
-{
-  return m_whitelisted_assets;
-}
+
 //----------------------------------------------------------------------------------------------------
 const std::unordered_map<crypto::public_key, tools::wallet_own_asset_context>& wallet2::get_own_assets() const
 {
   return m_own_asset_descriptors;
-}
-//----------------------------------------------------------------------------------------------------
-bool wallet2::load_whitelisted_tokens() const
-{
-#ifdef FORK_DEVNET
-  m_whitelisted_assets.clear();
-  return true;
-#endif
-  if (!m_use_assets_whitelisting)
-    return true;
-
-  m_whitelisted_assets.clear();
-  std::string body;
-  wallet_public::assets_whitelist aw = AUTO_VAL_INIT(aw);
-  if (epee::net_utils::get_http_json_t(WALLET_ASSETS_WHITELIST_URL, aw))
-  {
-    for (auto it = aw.assets.begin(); it != aw.assets.end(); it++)
-    {
-      m_whitelisted_assets[it->asset_id] = static_cast<currency::asset_descriptor_base>(*it);
-    }
-    return true;
-  }
-  return false;
-}
-//----------------------------------------------------------------------------------------------------
-bool wallet2::load_whitelisted_tokens_if_not_loaded() const
-{
-  if (m_whitelist_updated)
-  {
-    return true;
-  }
-  if (!load_whitelisted_tokens())
-    return false;
-  m_whitelist_updated = true;
-  return true;
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::get_transfers(transfer_container& incoming_transfers) const
@@ -3070,8 +3003,6 @@ std::string wallet2::get_balance_str_raw() const
       {
         if (asset_flags & aif_own)
           ss << "own,";
-        if (asset_flags & aif_whitelisted)
-          ss << "whitelisted,";
         if (asset_flags & aif_custom)
           ss << "custom,";
         if (asset_flags & aif_unknown)
@@ -3092,14 +3023,6 @@ std::string wallet2::get_balance_str_raw() const
   }
   print_map(balances_map);
 
-
-  //print whitelist
-  ss << "WHITELIST: " << ENDL;
-
-  for (const auto& entry : m_whitelisted_assets)
-  {
-    ss << " " << std::left << entry.first << "    " << entry.second.ticker << ENDL;
-  }
 
   // print custom list
   ss << "CUSTOM LIST: " << ENDL;
@@ -3779,7 +3702,7 @@ void build_pools_from_outs_for_amount(const std::list<out_entry>& resp_outs, uin
   }
 }
 
-void build_pools_from_blocks(const std::vector<currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::outputs_in_block>& blocks,
+void build_pools_from_blocks(const std::vector<currency::COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::outputs_in_block>& blocks,
   uint64_t real_gindex, std::vector<out_entry>& coinbase_candidates, std::vector<out_entry>& noncb_candidates)
 {
   coinbase_candidates.clear();
@@ -3810,7 +3733,7 @@ void wallet2::append_heights_with_distribution(std::vector<uint64_t>& heights, s
 }
 
 void wallet2::plan_decoy_batches_for_sources(const std::vector<uint64_t>& selected_indices,
-  COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request& req4, std::vector<mix_input_plan>& plans)
+  COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::request& req4, std::vector<mix_input_plan>& plans)
 {
   req4.height_upper_limit = m_last_pow_block_h;
   req4.look_up_strategy = LOOK_UP_STRATEGY_REGULAR_TX;
@@ -3841,7 +3764,7 @@ void wallet2::plan_decoy_batches_for_sources(const std::vector<uint64_t>& select
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::distribute_decoys_and_build_sources(
-  const currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::response& resp4, const std::vector<mix_input_plan>& plans,
+  const currency::COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::response& resp4, const std::vector<mix_input_plan>& plans,
   std::vector<currency::tx_source_entry>& sources) const
 {
   for (const mix_input_plan& plan : plans)
@@ -3889,8 +3812,8 @@ void wallet2::distribute_decoys_and_build_sources(
 
     if (src.outputs.size() < plan.target_decoy_count)
     {
-      std::vector<COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount> scanty_outs;
-      COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount ofa;
+      std::vector<confidential_decoy_data::outs_for_amount> scanty_outs;
+      confidential_decoy_data::outs_for_amount ofa;
       ofa.amount = td.amount();
       scanty_outs.push_back(ofa);
       THROW_IF_FALSE_WALLET_EX(false, error::not_enough_outs_to_mix, scanty_outs, plan.target_decoy_count);
@@ -3941,7 +3864,7 @@ void wallet2::distribute_decoys_and_build_sources(
 }
 
 bool wallet2::prepare_pos_zc_input_and_ring(const transfer_details& td, const currency::tx_out_zarcanum& stake_out, currency::txin_zc_input& stake_input, 
-  std::vector<COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry>& decoy_storage, std::vector<crypto::CLSAG_GGXXG_input_ref_t>& ring, uint64_t& secret_index) const
+  std::vector<confidential_decoy_data::out_entry>& decoy_storage, std::vector<crypto::CLSAG_GGXXG_input_ref_t>& ring, uint64_t& secret_index) const
 {
   bool r = false;
   ring.clear();
@@ -3954,8 +3877,8 @@ bool wallet2::prepare_pos_zc_input_and_ring(const transfer_details& td, const cu
 
   if (required_decoys_count > 0 && !is_auditable())
   {
-    COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request  decoys_req  = AUTO_VAL_INIT(decoys_req);
-    COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::response decoys_resp = AUTO_VAL_INIT(decoys_resp);
+    COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::request  decoys_req  = AUTO_VAL_INIT(decoys_req);
+    COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::response decoys_resp = AUTO_VAL_INIT(decoys_resp);
 
     decoys_req.height_upper_limit = m_last_pow_block_h; // request decoys to be either older than, or the same age as stake output's height
     decoys_req.look_up_strategy = LOOK_UP_STRATEGY_POS_COINBASE;
@@ -3967,10 +3890,10 @@ bool wallet2::prepare_pos_zc_input_and_ring(const transfer_details& td, const cu
       batch.heights.resize(required_decoys_count + 1);  // request outs by heights distribution
       build_distribution_for_input(batch.heights, td.m_ptx_wallet_info->m_block_height, 0, decoy_selection_generator::dist_kind::coinbase);
     }
-    r = m_core_proxy->call_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4(decoys_req, decoys_resp);
+    r = m_core_proxy->call_COMMAND_RPC_GET_CONFIDENTIAL_DECOYS(decoys_req, decoys_resp);
     // TODO @#@# do we need these exceptions?
-    THROW_IF_FALSE_WALLET_EX(r, error::no_connection_to_daemon, "getrandom_outs4.bin");
-    THROW_IF_FALSE_WALLET_EX(decoys_resp.status != API_RETURN_CODE_BUSY, error::daemon_busy, "getrandom_outs4.bin");
+    THROW_IF_FALSE_WALLET_EX(r, error::no_connection_to_daemon, "get_confidential_decoys.bin");
+    THROW_IF_FALSE_WALLET_EX(decoys_resp.status != API_RETURN_CODE_BUSY, error::daemon_busy, "get_confidential_decoys.bin");
     THROW_IF_FALSE_WALLET_EX(decoys_resp.status == API_RETURN_CODE_OK, error::get_random_outs_error, decoys_resp.status);
     WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(!decoys_resp.blocks_batches.empty() && !decoys_resp.blocks_batches[0].blocks.empty(), "daemon returned no decoy blocks for PoS");
     std::vector<out_entry> coinbase_candidates;
@@ -4046,7 +3969,7 @@ bool wallet2::prepare_and_sign_pos_block(const mining_context& cxt, uint64_t ful
   txin_zc_input& stake_input = boost::get<txin_zc_input>(b.miner_tx.vin[1]);
   const tx_out_zarcanum& stake_out = boost::get<tx_out_zarcanum>(stake_out_v);
 
-  std::vector<COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry> decoy_storage;
+  std::vector<confidential_decoy_data::out_entry> decoy_storage;
   std::vector<crypto::CLSAG_GGXXG_input_ref_t> ring;
   uint64_t secret_index = 0;
 
@@ -4334,11 +4257,9 @@ bool wallet2::build_minted_block(const mining_context& cxt, const currency::acco
   // set the timestamp from stake kernel
   b.timestamp = cxt.sk.block_timestamp;
   uint64_t current_timestamp = m_core_runtime_config.get_core_time();
-#ifdef FORK_DEVNET
   // Recheck local policy at submission in case the clock moved during scanning.
   WLT_CHECK_AND_ASSERT_MES(b.timestamp <= current_timestamp, false,
     "Stake timestamp is ahead of local time; waiting");
-#endif
   set_block_datetime(current_timestamp, b);
   WLT_LOG_MAGENTA("Applying actual timestamp: " << current_timestamp, LOG_LEVEL_2);
 
@@ -5478,17 +5399,12 @@ void wallet2::prefetch_global_indicies_if_needed(const std::vector<uint64_t>& se
   }*/
 }
 //----------------------------------------------------------------------------------------------------
-bool wallet2::prepare_tx_sources(size_t fake_outputs_count, std::vector<currency::tx_source_entry>& sources, const std::vector<uint64_t>& selected_indicies)
-{
-  return prepare_tx_sources(fake_outputs_count, false, sources, selected_indicies);
-}
-//----------------------------------------------------------------------------------------------------
-bool wallet2::prepare_tx_sources(size_t /*fake_outputs_count*/, bool /*legacy_allow_insufficient_decoys*/, std::vector<currency::tx_source_entry>& sources, const std::vector<uint64_t>& selected_indices)
+bool wallet2::prepare_tx_sources(size_t /*fake_outputs_count*/, std::vector<currency::tx_source_entry>& sources, const std::vector<uint64_t>& selected_indices)
 {
   prefetch_global_indicies_if_needed(selected_indices);
 
-  COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request  req4  = AUTO_VAL_INIT(req4);
-  COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::response resp4 = AUTO_VAL_INIT(resp4);
+  COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::request  req4  = AUTO_VAL_INIT(req4);
+  COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::response resp4 = AUTO_VAL_INIT(resp4);
 
   std::vector<mix_input_plan> plans;
   plan_decoy_batches_for_sources(selected_indices, req4, plans);
@@ -5500,9 +5416,9 @@ bool wallet2::prepare_tx_sources(size_t /*fake_outputs_count*/, bool /*legacy_al
     resp4.blocks_batches.clear();
     resp4.blocks_batches.reserve(req4.batches.size());
 
-    bool ok = m_core_proxy->call_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4(req4, resp4);
-    THROW_IF_FALSE_WALLET_EX(ok, error::no_connection_to_daemon, "getrandom_outs4.bin");
-    THROW_IF_FALSE_WALLET_EX(resp4.status != API_RETURN_CODE_BUSY, error::daemon_busy, "getrandom_outs4.bin");
+    bool ok = m_core_proxy->call_COMMAND_RPC_GET_CONFIDENTIAL_DECOYS(req4, resp4);
+    THROW_IF_FALSE_WALLET_EX(ok, error::no_connection_to_daemon, "get_confidential_decoys.bin");
+    THROW_IF_FALSE_WALLET_EX(resp4.status != API_RETURN_CODE_BUSY, error::daemon_busy, "get_confidential_decoys.bin");
     THROW_IF_FALSE_WALLET_EX(resp4.status == API_RETURN_CODE_OK,  error::get_random_outs_error, resp4.status);
     WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(resp4.blocks_batches.size() == req4.batches.size(), "daemon returned mismatched blocks_batches size");
   }
@@ -5525,52 +5441,7 @@ typename t_obj_container::value_type extract_random_from_container(t_obj_contain
   return obj;
 }
 //----------------------------------------------------------------------------------------------------------------
-void wallet2::select_decoys(currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount& amount_entry, uint64_t own_g_index)
-{
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(amount_entry.amount == 0, "Amount is not 0 in zc decoys entry");
-  typedef currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry out_entry;
 
-  //TODO: This strategy would be a subject for continuous refactoring
-
-  //first take all real transactions if ther are some
-  std::list<out_entry> local_outs;
-  std::list<out_entry> coinbases;
-
-  while (amount_entry.outs.size() && local_outs.size() != m_core_runtime_config.minimum_decoys)
-  {
-    out_entry entry = extract_random_from_container(amount_entry.outs);
-
-    //
-    if (entry.global_amount_index == own_g_index)
-    {
-      continue;
-    }
-
-    //skip auditable
-    if ((entry.flags & (RANDOM_OUTPUTS_FOR_AMOUNTS_FLAGS_NOT_ALLOWED)))
-    {
-      continue;
-    }
-    if (entry.flags & (RANDOM_OUTPUTS_FOR_AMOUNTS_FLAGS_COINBASE))
-    {
-      coinbases.push_back(entry);
-      continue;
-    }
-
-
-    local_outs.push_back(entry);
-  }
-
-  //extend with coin base outs if needed
-  while (coinbases.size() && local_outs.size() != m_core_runtime_config.minimum_decoys)
-  {
-    out_entry entry = extract_random_from_container(coinbases);
-    local_outs.push_back(entry);
-  }
-
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(local_outs.size() == m_core_runtime_config.minimum_decoys, "Amount is not 0 in zc decoys entry");
-  amount_entry.outs = local_outs;
-}
 //----------------------------------------------------------------------------------------------------------------
 void wallet2::build_distribution_for_input(std::vector<uint64_t>& height_distrib, uint64_t own_height, uint64_t min_height, decoy_selection_generator::dist_kind kind) const
 {
@@ -6274,9 +6145,7 @@ void wallet2::process_genesis_if_needed(const currency::block& genesis, const st
   THROW_IF_TRUE_WALLET_EX(get_blockchain_current_size() > 1, error::wallet_internal_error, "Can't change wallet genesis block once the blockchain has been populated");
 
   crypto::hash genesis_hash = get_block_hash(genesis);
-#ifdef FORK_DEVNET
   THROW_IF_TRUE_WALLET_EX(genesis_hash != gdefault_genesis, error::wallet_internal_error, "Wrong devnet genesis");
-#endif
   if (get_blockchain_current_size() == 1 && m_chain.get_genesis() != genesis_hash)
     WLT_LOG_L0("Changing genesis block for wallet " << m_account.get_public_address_str() << ":" << ENDL << "    " << m_chain.get_genesis() << " -> " << genesis_hash);
 
@@ -6292,9 +6161,7 @@ void wallet2::process_genesis_if_needed(const currency::block& genesis, const st
 //----------------------------------------------------------------------------------------------------
 void wallet2::set_genesis(const crypto::hash& genesis_hash)
 {
-#ifdef FORK_DEVNET
   THROW_IF_TRUE_WALLET_EX(genesis_hash != gdefault_genesis, error::wallet_internal_error, "Wrong devnet genesis");
-#endif
   THROW_IF_TRUE_WALLET_EX(get_blockchain_current_size() != 1, error::wallet_internal_error, "Can't change wallet genesis hash once the blockchain has been populated");
   WLT_LOG_L0("Changing genesis hash for wallet " << m_account.get_public_address_str() << ":" << ENDL << "    " << m_chain.get_genesis() << " -> " << genesis_hash);
   m_chain.set_genesis(genesis_hash);
@@ -6814,8 +6681,10 @@ void wallet2::check_and_throw_if_smth_not_good_with_comment_or_payment_id(const 
   WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(!have_type_in_variant_container<currency::tx_comment>(ctp.attachments), "tx_comment is not allowed to be in attachments");
   WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(
     !bc_services::has_service_attachment_with_given_id(ctp.extra, "P") &&
-    !bc_services::has_service_attachment_with_given_id(ctp.attachments, "P"),
-    "Transaction-wide payment ID service is not supported");
+    !bc_services::has_service_attachment_with_given_id(ctp.attachments, "P") &&
+    !bc_services::has_service_attachment_with_given_id(ctp.extra, "W") &&
+    !bc_services::has_service_attachment_with_given_id(ctp.attachments, "W"),
+    "Retired payment ID or external custody service is not supported");
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::transfer(construct_tx_param& ctp,
@@ -6921,7 +6790,7 @@ void wallet2::sweep_below(const crypto::public_key& asset_id, size_t fake_outs_c
   std::vector<uint64_t> selected_transfers;
   selected_transfers.reserve(m_transfers.size());
   const bool auditable = is_auditable();
-  // getrandom_outs4 filters legacy bare candidates against minimum_decoys.
+  // Confidential decoys follow the network minimum.
   // Keep an explicit zero, but do not build a smaller non-zero ring than the
   // daemon-side filter assumes, otherwise a forced-mix decoy may be invalid for
   // the resulting ring size.

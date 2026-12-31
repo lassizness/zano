@@ -147,22 +147,6 @@ namespace tools
     return API_RETURN_CODE_OK;
   }
 
-  inline std::string load_encrypted_file_legacy(const std::string& app_data_buff_src, const std::string& key, std::string& body, uint64_t signature)
-  {
-    if (app_data_buff_src.size() < sizeof(app_data_file_binary_header))
-      return API_RETURN_CODE_INVALID_FILE;
-
-    std::string app_data_buff = app_data_buff_src;
-    crypto::chacha_crypt_legacy(app_data_buff, key);
-
-    const app_data_file_binary_header* phdr = reinterpret_cast<const app_data_file_binary_header*>(app_data_buff.data());
-    if (phdr->m_signature != signature)
-      return API_RETURN_CODE_WRONG_PASSWORD;
-
-    body.assign(app_data_buff.data() + sizeof(app_data_file_binary_header), app_data_buff.size() - sizeof(app_data_file_binary_header));
-    return API_RETURN_CODE_OK;
-  }
-
   inline std::string load_encrypted_file(const std::string& path, const std::string& key, std::string& body, uint64_t signature)
   {
     std::string app_data_buff;
@@ -177,13 +161,7 @@ namespace tools
       return load_encrypted_file_v2(app_data_buff, key, body, signature);
     }
 
-    if (app_data_buff.size() < sizeof(app_data_file_binary_header))
-    {
-      LOG_ERROR("app_data_buff.size()(" << app_data_buff.size() << ") < sizeof(app_data_file_binary_header) (" << sizeof(app_data_file_binary_header) << ") check failed while loading from " << path);
-      return API_RETURN_CODE_INVALID_FILE;
-    }
-
-    return load_encrypted_file_legacy(app_data_buff, key, body, signature);
+    return API_RETURN_CODE_INVALID_FILE;
   }
 
   inline std::string store_encrypted_file(const std::string& path, const std::string& key, const std::string& body, uint64_t signature)

@@ -46,9 +46,7 @@
 #include "wallet2_base.h"
 #include "decoy_selection.h"
 #include "net/socks5_proxy_transport.h"
-#ifdef FORK_DEVNET
 #include "fork_pos_policy.h"
-#endif
 
 #define WALLET_DEFAULT_TX_SPENDABLE_AGE                               CURRENCY_NATIVE_MIN_COINAGE
 #define WALLET_POS_MINT_CHECK_HEIGHT_INTERVAL                         1
@@ -142,7 +140,6 @@ namespace tools
     tx_secrete_keys_container m_tx_keys;
     std::unordered_map<crypto::public_key, wallet_own_asset_context> m_own_asset_descriptors;
     std::unordered_map<crypto::public_key, currency::asset_descriptor_base> m_custom_assets; //assets that manually added by user
-    mutable std::unordered_map<crypto::public_key, currency::asset_descriptor_base> m_whitelisted_assets; //assets that whitelisted
     std::unordered_map<crypto::public_key, crypto::key_image> m_pending_key_images; // (out_pk -> ki) pairs of change outputs to be added in watch-only wallet without spend sec key
     uint64_t m_last_pow_block_h = 0;
     std::list<std::pair<uint64_t, wallet_event_t>> m_rollback_events;
@@ -153,10 +150,8 @@ namespace tools
     uint64_t m_height_of_start_sync = 0;
     std::atomic<uint64_t> m_last_sync_percent = 0;
     mutable uint64_t m_current_wallet_file_size = 0;
-    bool m_use_assets_whitelisting = true;    
 
     // variables that should be part of state data object but should not be stored during serialization
-    mutable std::atomic<bool> m_whitelist_updated = false;
     //===============================================================
 
     template <class t_archive>
@@ -211,8 +206,6 @@ namespace tools
       a & m_own_asset_descriptors;
       a & m_custom_assets;
       a & m_rollback_events;
-      a & m_whitelisted_assets;
-      a & m_use_assets_whitelisting;
       a & m_last_zc_global_indexs;
 
     }
@@ -425,7 +418,7 @@ namespace tools
 
     uint64_t unlocked_balance() const;
     
-    enum asset_info_flags_t : uint32_t { aif_none = 0, aif_native_coin = 1 << 0, aif_whitelisted = 1 << 1, aif_own = 1 << 2, aif_custom = 1 << 3, aif_unknown = 1 << 4 };
+    enum asset_info_flags_t : uint32_t { aif_none = 0, aif_native_coin = 1 << 0, aif_own = 1 << 2, aif_custom = 1 << 3, aif_unknown = 1 << 4 };
     bool get_asset_info(const crypto::public_key& asset_id, currency::asset_descriptor_base& asset_info, uint32_t& asset_flags, bool ask_daemon_for_unknown = false) const;
     size_t get_asset_decimal_point(const crypto::public_key& asset_id, size_t result_if_not_found = 0) const;
     bool get_asset_decimal_point(const crypto::public_key& asset_id, size_t* p_decimal_point_result) const;
@@ -583,12 +576,12 @@ namespace tools
     void set_genesis(const crypto::hash& genesis_hash);
     bool prepare_and_sign_pos_block(const mining_context& cxt, uint64_t full_block_reward, const currency::pos_entry& pe, currency::tx_generation_context& miner_tx_tgc, currency::block& b) const;
     bool prepare_pos_zc_input_and_ring(const transfer_details& td, const currency::tx_out_zarcanum& stake_out, currency::txin_zc_input& stake_input,
-      std::vector<currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry>& decoy_storage, std::vector<crypto::CLSAG_GGXXG_input_ref_t>& ring, uint64_t& secret_index) const;
+      std::vector<currency::confidential_decoy_data::out_entry>& decoy_storage, std::vector<crypto::CLSAG_GGXXG_input_ref_t>& ring, uint64_t& secret_index) const;
     void distribute_decoys_and_build_sources(
-      const currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::response& resp4, const std::vector<mix_input_plan>& plans,
+      const currency::COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::response& resp4, const std::vector<mix_input_plan>& plans,
       std::vector<currency::tx_source_entry>& sources) const;
     void plan_decoy_batches_for_sources(const std::vector<uint64_t>& selected_indices,
-      currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request& req4, std::vector<mix_input_plan>& plans);
+      currency::COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::request& req4, std::vector<mix_input_plan>& plans);
     void process_new_blockchain_entry(const currency::block& b, 
       const currency::block_direct_data_entry& bche, 
       const crypto::hash& bl_id,
@@ -639,7 +632,6 @@ namespace tools
     uint64_t get_wallet_file_size()const;
     void set_use_deffered_global_outputs(bool use);
     void set_do_not_unlock_reserved_on_idle(bool val) {m_do_not_unlock_reserved_on_idle = val;}
-    void set_use_assets_whitelisting(bool use);
     construct_tx_param get_default_construct_tx_param_inital();
     void set_disable_tor_relay(bool disable);
     uint64_t get_default_fee() {return TX_DEFAULT_FEE;}
@@ -651,11 +643,8 @@ namespace tools
     bool add_custom_asset_id(const crypto::public_key& asset_id, currency::asset_descriptor_base& asset_descriptor);
     bool delete_custom_asset_id(const crypto::public_key& asset_id);
     const std::unordered_map<crypto::public_key, currency::asset_descriptor_base>& get_local_whitelist() const;
-    const std::unordered_map<crypto::public_key, currency::asset_descriptor_base>& get_global_whitelist() const;
     const std::unordered_map<crypto::public_key, tools::wallet_own_asset_context>& get_own_assets() const;
 
-    bool load_whitelisted_tokens_if_not_loaded() const;
-    bool load_whitelisted_tokens() const;
 
     void set_connectivity_options(unsigned int timeout);
     
@@ -684,7 +673,7 @@ namespace tools
     //performance inefficient call, suitable only for rare ocasions or super lazy developers
     bool proxy_to_daemon(const std::string& uri, const std::string& body, int& response_code, std::string& response_body);
     void set_concise_mode(bool enabled) { m_concise_mode = enabled; }
-    // compact is the default, disabling it requests legacy full block responses
+    // compact is the default, disabling it requests full block responses with proofs
     void set_compact_sync(bool enabled) { m_compact_sync = enabled; }
     bool get_compact_sync() const { return m_compact_sync; }
     void set_concise_mode_reorg_max_reorg_blocks(uint64_t max_blocks) { m_wallet_concise_mode_max_reorg_blocks = max_blocks; }
@@ -755,7 +744,6 @@ private:
     void process_genesis_if_needed(const currency::block& genesis, const std::vector<uint64_t>* pglobal_indexes);
     bool prepare_tx_sources(assets_selection_context& needed_money_map, size_t fake_outputs_count, uint64_t dust_threshold, std::vector<currency::tx_source_entry>& sources, std::vector<uint64_t>& selected_indicies);
     bool prepare_tx_sources(size_t fake_outputs_count, std::vector<currency::tx_source_entry>& sources, const std::vector<uint64_t>& selected_indicies);
-    bool prepare_tx_sources(size_t fake_outputs_count, bool use_all_decoys_if_found_less_than_required, std::vector<currency::tx_source_entry>& sources, const std::vector<uint64_t>& selected_indicies);
     bool prepare_tx_sources_for_defragmentation_tx(std::vector<currency::tx_source_entry>& sources, std::vector<uint64_t>& selected_indicies, uint64_t& found_money);
     void prefetch_global_indicies_if_needed(const std::vector<uint64_t>& selected_indicies);
     assets_selection_context get_needed_money(uint64_t fee, const std::vector<currency::tx_destination_entry>& dsts);
@@ -822,7 +810,6 @@ private:
     void append_heights_with_distribution(std::vector<uint64_t>& heights, size_t oversample, uint64_t preincluded_height, uint64_t min_height, decoy_selection_generator::dist_kind kind) const;
     void build_distribution_for_input(std::vector<uint64_t>& height_distrib, uint64_t own_height, uint64_t min_height, decoy_selection_generator::dist_kind kind) const;
     void build_distribution_for_input(std::vector<uint64_t>& offsets, uint64_t own_index);
-    void select_decoys(currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount & amount_entry, uint64_t own_g_index);
 
     void submit_externally_signed_asset_tx_impl(const currency::finalized_tx& ft, const currency::transaction& tx, bool unlock_transfers_on_fail, currency::transaction& result_tx, bool& transfers_unlocked);
 
@@ -997,7 +984,6 @@ namespace tools
     uint64_t timstamp_last_idle_call = runtime_config.get_core_time();
     cxt.iterations_processed = 0;
 
-#ifdef FORK_DEVNET
     // Avoid honest devnet wallets pushing the median beyond wall-clock time.
     // Wait if the previous chain is already too far in the future.
     fork_pos_policy::scan_range range;
@@ -1007,16 +993,6 @@ namespace tools
     const uint64_t ts_from = range.first;
     const uint64_t ts_to = range.last;
     const uint64_t ts_window = ts_to - ts_from;
-#else
-    uint64_t ts_from = cxt.starter_timestamp; // median ts of last BLOCKCHAIN_TIMESTAMP_CHECK_WINDOW blocks
-    ts_from = ts_from - (ts_from % POS_SCAN_STEP) + POS_SCAN_STEP;
-    uint64_t ts_to = runtime_config.get_core_time() + CURRENCY_POS_BLOCK_FUTURE_TIME_LIMIT - 5;
-    ts_to = ts_to - (ts_to % POS_SCAN_STEP);
-    CHECK_AND_ASSERT_MES(ts_to > ts_from, false, "scan_pos: ts_to <= ts_from: " << ts_to << ", " << ts_from);
-    uint64_t ts_middle = (ts_to + ts_from) / 2;
-    ts_middle -= ts_middle % POS_SCAN_STEP;
-    uint64_t ts_window = std::min(ts_middle - ts_from, ts_to - ts_middle);
-#endif
 
     for (auto it = m_transfers.begin(); it != m_transfers.end(); it++)//size_t transfer_index = 0; transfer_index != m_transfers.size(); transfer_index++)
     {
@@ -1028,26 +1004,7 @@ namespace tools
 
       
       uint64_t step = 0;
-#ifdef FORK_DEVNET
       auto next_turn = [&](){ step += POS_SCAN_STEP; };
-#else
-      bool go_past = true;
-      auto next_turn = [&](){
-        if (!step)
-        {
-          step += POS_SCAN_STEP;
-        }
-        else if (go_past)
-        {
-          go_past = false;
-        }
-        else
-        {
-          go_past = true;
-          step += POS_SCAN_STEP;
-        }
-      };
-#endif
 
       do_pos_mining_prepare_entry(cxt, tr);
       cxt.total_items_checked++;
@@ -1067,12 +1024,8 @@ namespace tools
         }
 
 
-#ifdef FORK_DEVNET
         // Search newest eligible timestamp first, moving backwards only.
         const uint64_t ts = ts_to - step;
-#else
-        uint64_t ts = go_past ? ts_middle - step : ts_middle + step;
-#endif
         if (ts < ts_from || ts > ts_to)
         {
           next_turn();

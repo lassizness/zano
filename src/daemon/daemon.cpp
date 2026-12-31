@@ -28,7 +28,6 @@ using namespace epee;
 #include "currency_core/core_tools.h"
 #include "currency_core/currency_format_utils.h"
 #include "common/callstack_helper.h"
-#include "common/pre_download.h"
 
 #include <cstdlib>
 
@@ -165,11 +164,6 @@ int main(int argc, char* argv[])
   command_line::add_arg(desc_cmd_sett, command_line::arg_disable_stop_on_low_free_space);
   command_line::add_arg(desc_cmd_sett, command_line::arg_enable_offers_service);
 
-  command_line::add_arg(desc_cmd_sett, command_line::arg_no_predownload);
-  command_line::add_arg(desc_cmd_sett, command_line::arg_force_predownload);
-  command_line::add_arg(desc_cmd_sett, command_line::arg_process_predownload_from_path);
-  command_line::add_arg(desc_cmd_sett, command_line::arg_validate_predownload);
-  command_line::add_arg(desc_cmd_sett, command_line::arg_predownload_link);
   command_line::add_arg(desc_cmd_sett, command_line::arg_disable_ntp);
 
   command_line::add_arg(desc_cmd_sett, arg_rpc_server_threads);
@@ -241,7 +235,6 @@ int main(int argc, char* argv[])
   if (exit_requested)
     return EXIT_SUCCESS;
 
-#ifdef FORK_DEVNET
   // Fail before opening logs, peers, pool or storage in a legacy devnet directory.
   const boost::filesystem::path selected_dir(epee::string_encoding::utf8_to_wstring(
     command_line::get_arg(vm, command_line::arg_data_dir)));
@@ -265,7 +258,6 @@ int main(int argc, char* argv[])
     std::cerr << "Cannot inspect CryptoPlatform data directory: " << dir_ec.message() << std::endl;
     return EXIT_FAILURE;
   }
-#endif
 
   //set up logging options
   std::string log_dir = data_dir;
@@ -282,11 +274,9 @@ int main(int argc, char* argv[])
     return EXIT_SUCCESS;
   }
 
-#ifdef FORK_DEVNET
   currency::block fork_genesis = AUTO_VAL_INIT(fork_genesis);
   if (!currency::generate_genesis_block(fork_genesis))
     return EXIT_FAILURE;
-#endif
   LOG_PRINT_L0("Starting...");
 
   // stratum server is enabled if any of its options present
@@ -335,42 +325,12 @@ int main(int argc, char* argv[])
 
   bool res = false;
 
-  //do pre_download if needed
-#ifndef FORK_DEVNET
-  if (!command_line::has_arg(vm, command_line::arg_no_predownload) || command_line::has_arg(vm, command_line::arg_force_predownload))
-  {
-    auto is_stop_signal_sent = [&p2psrv]() -> bool {
-      return static_cast<nodetool::i_p2p_endpoint<currency::t_currency_protocol_handler<currency::core>::connection_context>*>(&p2psrv)->is_stop_signal_sent();
-    };
-
-    if (!tools::process_predownload(vm, [&](uint64_t total_bytes, uint64_t received_bytes) { return is_stop_signal_sent(); }))
-    {
-      return EXIT_FAILURE;
-    }
-    
-    if (is_stop_signal_sent())
-      return 1;
-  }
-
-
-#endif
-
   //initialize objects
   LOG_PRINT_L0("Initializing p2p server...");
   res = p2psrv.init(vm);
   CHECK_AND_ASSERT_MES(res, 1, "Failed to initialize p2p server.");
   LOG_PRINT_L0("P2p server initialized OK on port: " << p2psrv.get_this_peer_port());
 
-#ifndef FORK_DEVNET
-  tools::miniupnp_helper upnp_helper;
-
-  if (!command_line::get_arg(vm, command_line::arg_disable_upnp))
-  {
-    LOG_PRINT_L0("Starting UPnP");
-    upnp_helper.start_regular_mapping(p2psrv.get_this_peer_port(), p2psrv.get_this_peer_port(), 20*60*1000);
-  }
-
-#endif
 
   LOG_PRINT_L0("Initializing currency protocol...");
   res = cprotocol.init(vm);

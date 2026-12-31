@@ -51,13 +51,6 @@ namespace tools
   bool sanitize_utf8(std::string& input);
   std::pair<std::string, std::string> pretty_print_big_nums_to_pair(std::uint64_t num);
 
-  inline crypto::hash get_proof_of_trust_hash(const nodetool::proof_of_trust& pot)
-  {
-    std::string s;
-    s.append(reinterpret_cast<const char*>(&pot.peer_id), sizeof(pot.peer_id));
-    s.append(reinterpret_cast<const char*>(&pot.time), sizeof(pot.time));
-    return crypto::cn_fast_hash(s.data(), s.size());
-  }
 
   // the following is unsafe, consider removing -- sowle
   inline 

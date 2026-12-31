@@ -23,10 +23,8 @@
 #include "p2p_protocol_defs.h"
 #include "storages/levin_abstract_invoke2.h"
 #include "net_peerlist.h"
-#include "p2p_networks.h"
 #include "math_helper.h"
 #include "net_node_common.h"
-#include "maintainers_info_boost_serialization.h"
 #include "currency_core/currency_config.h"
 using namespace epee;
 
@@ -35,7 +33,7 @@ using namespace epee;
 ENABLE_CHANNEL_BY_DEFAULT(LOG_DEFAULT_CHANNEL);
 
 
-#define CURRENT_P2P_STORAGE_ARCHIVE_VER    (CURRENCY_FORMATION_VERSION+15)
+#define CURRENT_P2P_STORAGE_ARCHIVE_VER    (CURRENCY_FORMATION_VERSION+16)
 
 #define P2P_SERVER_DEFAULT_THREADS_NUM                                       10
 
@@ -71,9 +69,6 @@ namespace nodetool
                                                         m_allow_local_ip(false), 
                                                         m_hide_my_port(false), 
                                                         m_offline_mode(false),
-                                                        m_alert_mode(0), 
-                                                        m_maintainers_entry_local(AUTO_VAL_INIT(m_maintainers_entry_local)),
-                                                        m_maintainers_info_local(AUTO_VAL_INIT(m_maintainers_info_local)), 
                                                         m_startup_time(time(nullptr)),
                                                         m_config{},
                                                         m_have_address(false),
@@ -81,10 +76,8 @@ namespace nodetool
                                                         m_listenning_port{},
                                                         m_external_port{},
                                                         m_ip_address{},
-                                                        m_last_stat_request_time{},
                                                         m_use_only_priority_peers(false),
                                                         m_peer_livetime{},
-                                                        m_debug_requests_enabled(false),
                                                         m_ip_auto_blocking_enabled(false)
     {}
 
@@ -102,7 +95,7 @@ namespace nodetool
     template <class Archive, class t_version_type>
     void serialize(Archive &a,  const t_version_type ver)
     {
-      if(ver < CURRENT_P2P_STORAGE_ARCHIVE_VER) 
+      if(ver != CURRENT_P2P_STORAGE_ARCHIVE_VER)
         return;
       time_t local_time = time(nullptr);
       a & local_time;
@@ -112,8 +105,6 @@ namespace nodetool
         return;
       }
       a & m_peerlist;
-      a & m_maintainers_info_local;
-      a & m_maintainers_entry_local;
       a & m_blocked_ips;
     }
     // debug functions
@@ -123,11 +114,8 @@ namespace nodetool
     size_t get_outgoing_connections_count();
     size_t get_incoming_connections_count();
     peerlist_manager& get_peerlist_manager(){return m_peerlist;}
-    bool handle_maintainers_entry(const maintainers_entry& me);
-    bool get_maintainers_info(maintainers_info_external& me);
     void get_ip_block_list(std::map<uint32_t, time_t>& blocklist);
     bool reload_p2p_manual_config(bool silent = true);
-    typedef COMMAND_REQUEST_STAT_INFO_T<typename t_payload_net_handler::stat_info> COMMAND_REQUEST_STAT_INFO;
 
     inline static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits{10000, 10000, 10000};
 
@@ -141,15 +129,6 @@ namespace nodetool
       HANDLE_INVOKE_T2(COMMAND_HANDSHAKE, &node_server::handle_handshake)
       HANDLE_INVOKE_T2(COMMAND_TIMED_SYNC, &node_server::handle_timed_sync)
       HANDLE_INVOKE_T2(COMMAND_PING, &node_server::handle_ping)
-#ifdef ALLOW_DEBUG_COMMANDS
-      if (m_debug_requests_enabled)
-      {
-        HANDLE_INVOKE_T2(COMMAND_REQUEST_STAT_INFO, &node_server::handle_get_stat_info)
-        HANDLE_INVOKE_T2(COMMAND_REQUEST_NETWORK_STATE, &node_server::handle_get_network_state)
-        HANDLE_INVOKE_T2(COMMAND_REQUEST_PEER_ID, &node_server::handle_get_peer_id)
-        HANDLE_INVOKE_T2(COMMAND_REQUEST_ANONYMIZED_PEERS, &node_server::handle_request_anonymized_peers)
-      }
-#endif
       CHAIN_INVOKE_MAP_TO_OBJ_FORCE_CONTEXT(m_payload_handler, typename t_payload_net_handler::connection_context&)
     END_INVOKE_MAP2()
 
@@ -157,18 +136,9 @@ namespace nodetool
     int handle_handshake(int command, typename COMMAND_HANDSHAKE::request& arg, typename COMMAND_HANDSHAKE::response& rsp, p2p_connection_context& context);
     int handle_timed_sync(int command, typename COMMAND_TIMED_SYNC::request& arg, typename COMMAND_TIMED_SYNC::response& rsp, p2p_connection_context& context);
     int handle_ping(int command, COMMAND_PING::request& arg, COMMAND_PING::response& rsp, p2p_connection_context& context);
-#ifdef ALLOW_DEBUG_COMMANDS
-  public:
-    int handle_get_stat_info(int command, typename COMMAND_REQUEST_STAT_INFO::request& arg, typename COMMAND_REQUEST_STAT_INFO::response& rsp, p2p_connection_context& context);
-    int handle_get_network_state(int command, COMMAND_REQUEST_NETWORK_STATE::request& arg, COMMAND_REQUEST_NETWORK_STATE::response& rsp, p2p_connection_context& context);
-    int handle_get_peer_id(int command, COMMAND_REQUEST_PEER_ID::request& arg, COMMAND_REQUEST_PEER_ID::response& rsp, p2p_connection_context& context);
-    int handle_request_anonymized_peers(int command, COMMAND_REQUEST_ANONYMIZED_PEERS::request& req, COMMAND_REQUEST_ANONYMIZED_PEERS::response& rsp, p2p_connection_context& context);
-  private:
-#endif
     bool init_config();
     bool make_default_config();
     bool store_config();
-    bool check_trust(const proof_of_trust& tr);
 
 
     //----------------- levin_commands_handler -------------------------------------------------------------
@@ -216,13 +186,7 @@ namespace nodetool
     bool make_expected_connections_count(bool white_list, size_t expected_connections);
     void cache_connect_fail_info(const net_address& addr);
     bool is_addr_recently_failed(const net_address& addr);
-    bool fill_maintainers_entry(maintainers_entry& me);
-    bool on_maintainers_entry_update();
-    bool handle_alert_conditions();
     /*this code is temporary here(to show regular message if need), until we get normal GUI*/
-    bool calm_alert_worker();
-    bool urgent_alert_worker();
-    bool critical_alert_worker();
     bool remove_dead_connections();
     bool is_ip_good_for_adding_to_peerlist(uint32_t adress);
     bool is_ip_in_blacklist(uint32_t adress, bool ignore_auto_blocked_list = false);
@@ -255,7 +219,6 @@ namespace nodetool
     bool m_allow_local_ip;
     bool m_hide_my_port;
     bool m_offline_mode;
-    bool m_debug_requests_enabled;
     bool m_ip_auto_blocking_enabled = false;
     uint64_t m_startup_time;
     uint32_t m_threads_count = P2P_SERVER_DEFAULT_THREADS_NUM;
@@ -273,15 +236,9 @@ namespace nodetool
     math_helper::once_a_time_seconds<60> m_remove_dead_conn_interval;
     
     /*this code is temporary here(to show regular message if need), until we get normal GUI*/
-    math_helper::once_a_time_seconds<60, false>  m_calm_alert_interval;
-    math_helper::once_a_time_seconds<10, false>  m_urgent_alert_interval;
-    math_helper::once_a_time_seconds<1, false>   m_critical_alert_interval;
 
     std::string m_bind_ip;
     std::string m_port;
-#ifdef ALLOW_DEBUG_COMMANDS
-    int64_t m_last_stat_request_time;
-#endif
     std::list<net_address>   m_priority_peers;
     bool m_use_only_priority_peers;
     std::vector<net_address> m_seed_nodes;
@@ -292,12 +249,7 @@ namespace nodetool
 
     std::map<net_address, time_t> m_conn_fails_cache;
     critical_section m_conn_fails_cache_lock;
-    crypto::public_key m_maintainers_pub_key;
 
-    maintainers_info m_maintainers_info_local;
-    maintainers_entry m_maintainers_entry_local;
-    uint8_t m_alert_mode;
-    critical_section m_maintainers_local_lock;
     
     critical_section m_blocked_ips_lock;
     std::map<uint32_t, time_t> m_blocked_ips;

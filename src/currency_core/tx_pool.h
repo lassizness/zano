@@ -139,7 +139,7 @@ namespace currency
     
     bool remove_stuck_transactions(); // made public to be called from coretests
 
-    void remove_incompatible_txs(); // made public to be called after the BCS is loaded and hardfork info is ready
+    void remove_incompatible_txs(); // made public to be called after the BCS is loaded and native rules are ready
 
     bool is_tx_blacklisted(const crypto::hash& id) const;
 
