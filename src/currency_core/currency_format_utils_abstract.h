@@ -207,11 +207,6 @@ namespace currency
         return true;
       }
 
-      if (in_v.type() == typeid(txin_to_key))
-      {
-        result = boost::get<txin_to_key>(in_v).k_image;
-        return true;
-      }
     }
     catch(...)
     {
@@ -227,8 +222,6 @@ namespace currency
     if (in_v.type() == typeid(txin_zc_input))
       return boost::get<txin_zc_input>(in_v).k_image;
 
-    if (in_v.type() == typeid(txin_to_key))
-      return boost::get<txin_to_key>(in_v).k_image;
     
     CHECK_AND_ASSERT_THROW_MES(false, "[get_key_image_from_txin_v] Wrong type: " << in_v.type().name());
   }
@@ -239,8 +232,6 @@ namespace currency
     if (in_v.type() == typeid(txin_zc_input))
       return boost::get<txin_zc_input>(in_v).key_offsets;
 
-    if (in_v.type() == typeid(txin_to_key))
-      return boost::get<txin_to_key>(in_v).key_offsets;
     
     CHECK_AND_ASSERT_THROW_MES(false, "[get_key_offsets_from_txin_v] Wrong type: " << in_v.type().name());
   }
@@ -250,15 +241,6 @@ namespace currency
   {
     try
     {
-      if (out_v.type() == typeid(tx_out_bare))
-      {
-        const tx_out_bare& ob = boost::get<tx_out_bare>(out_v);
-        if (ob.target.type() == typeid(txout_to_key))
-        {
-          result = boost::get<txout_to_key>(ob.target).mix_attr;
-          return true;
-        }
-      }
     
       if (out_v.type() == typeid(tx_out_zarcanum))
       {
@@ -279,15 +261,6 @@ namespace currency
   {
     try
     {
-      if (out_v.type() == typeid(tx_out_bare))
-      {
-        const txout_target_v& target_v = boost::get<tx_out_bare>(out_v).target;
-        if (target_v.type() == typeid(txout_to_key))
-        {
-          result = boost::get<txout_to_key>(target_v).key;
-          return true;
-        }
-      }
       
       if (out_v.type() == typeid(tx_out_zarcanum))
       {

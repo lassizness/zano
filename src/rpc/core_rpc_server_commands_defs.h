@@ -621,7 +621,7 @@ namespace currency
       std::vector<uint64_t> global_offsets; //[i] = global_index to pick up
 
       BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(amount)                     DOC_DSCR("If set to 0, only ZC outputs are considered. If nonzero, only old bare outputs are considered.") DOC_EXMP_AUTO(0) DOC_END
+        KV_SERIALIZE(amount)                     DOC_DSCR("Must be 0 (confidential outputs only). Nonzero amounts are rejected.") DOC_EXMP_AUTO(0) DOC_END
         KV_SERIALIZE(global_offsets)             DOC_DSCR("List of global indices for picking decoys. Each index corresponds to a potential decoy output.") DOC_EXMP_AGGR(1, 3, 5928, 2811) DOC_END
       END_KV_SERIALIZE_MAP()
     };
@@ -633,7 +633,7 @@ namespace currency
       bool                use_forced_mix_outs;
       uint64_t            coinbase_percents;     //from 0 to 100, estimate percents of coinbase outputs included in decoy sets  
       BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(amounts)                    DOC_DSCR("List of amount distributions specifying where to look for decoys, based on old bare outputs or ZC outputs.") DOC_EXMP_AUTO(1) DOC_END
+        KV_SERIALIZE(amounts)                    DOC_DSCR("List of confidential decoy distributions. Each amount must be 0.") DOC_EXMP_AUTO(1) DOC_END
         KV_SERIALIZE(height_upper_limit)         DOC_DSCR("Maximum blockchain height from which decoys can be taken. If nonzero, decoys must be at this height or older.") DOC_EXMP(2555000) DOC_END
         KV_SERIALIZE(use_forced_mix_outs)        DOC_DSCR("If true, only outputs with a 'mix_attr' greater than 0 are used as decoys.") DOC_EXMP(false) DOC_END
         KV_SERIALIZE(coinbase_percents)          DOC_DSCR("Specifies the estimated percentage of coinbase outputs to be included in the decoy sets, ranging from 0 to 100.") DOC_EXMP(15) DOC_END
@@ -1089,7 +1089,6 @@ namespace currency
       uint64_t synchronization_start_height;
       uint64_t max_net_seen_height;
       uint64_t transactions_cnt_per_day;
-      uint64_t transactions_volume_per_day;
       nodetool::maintainers_info_external mi;
       uint64_t pos_sequence_factor; 
       uint64_t pow_sequence_factor;
@@ -1151,7 +1150,6 @@ namespace currency
         KV_SERIALIZE(seconds_for_10_blocks)      DOC_DSCR("The time period in seconds between the most recent block and the 10th block older. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_SECONDS_FOR_10_BLOCKS flag is set.") DOC_EXMP(476) DOC_END
         KV_SERIALIZE(seconds_for_30_blocks)      DOC_DSCR("The time period in seconds between the most recent block and the 30th block older. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_SECONDS_FOR_30_BLOCKS flag is set.") DOC_EXMP(1264) DOC_END
         KV_SERIALIZE(transactions_cnt_per_day)   DOC_DSCR("The number of non-mining transactions recorded over the last 24 hours. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_TRANSACTIONS_DAILY_STAT flag is set.") DOC_EXMP(1325) DOC_END
-        KV_SERIALIZE(transactions_volume_per_day)DOC_DSCR("The total sum of input amounts from all non-mining transactions over the last 24 hours. Only old bare inputs with explicit amounts are considered. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_TRANSACTIONS_DAILY_STAT flag is set.") DOC_EXMP(6615220203700000) DOC_END
         KV_SERIALIZE(last_pos_timestamp)         DOC_DSCR("The timestamp of the most recent PoS block. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_LAST_POS_TIMESTAMP flag is set.") DOC_EXMP(1719585105) DOC_END
         KV_SERIALIZE(last_pow_timestamp)         DOC_DSCR("The timestamp of the most recent PoW block. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_LAST_POW_TIMESTAMP flag is set.") DOC_EXMP(1719586493) DOC_END
         KV_SERIALIZE(total_coins)                DOC_DSCR("The total amount of all emitted coins in the system. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_TOTAL_COINS flag is set.") DOC_EXMP("14308874719144585856") DOC_END

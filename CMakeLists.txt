@@ -366,20 +366,17 @@ if(BUILD_GUI)
   )
 endif()
 
-set(BUILD_TESTS FALSE CACHE BOOL "Build Zano tests")
+option(BUILD_NATIVE_TESTS "Build CryptoPlatform native regression tests" OFF)
 set(DISABLE_MDBX FALSE CACHE BOOL "Exclude mdbx from build(need for a first time)") 
 if(NOT DISABLE_MDBX)
    add_definitions(-DENABLED_ENGINE_MDBX)
 endif()
 
-if (BUILD_TESTS)
-  add_definitions(-DBUILD_TESTS)
-endif()
 
   
 add_subdirectory(contrib)
 add_subdirectory(src)
 
-if (BUILD_TESTS)
-  add_subdirectory(tests)
+if (BUILD_NATIVE_TESTS)
+  add_subdirectory(utils/fork/tests)
 endif()

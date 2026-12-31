@@ -197,7 +197,7 @@ namespace currency
     if (req.flags&COMMAND_RPC_GET_INFO_FLAG_SECONDS_FOR_30_BLOCKS)
       res.seconds_for_30_blocks = m_core.get_blockchain_storage().get_seconds_between_last_n_block(30);
     if (req.flags&COMMAND_RPC_GET_INFO_FLAG_TRANSACTIONS_DAILY_STAT)
-      m_core.get_blockchain_storage().get_transactions_daily_stat(res.transactions_cnt_per_day, res.transactions_volume_per_day);
+      m_core.get_blockchain_storage().get_transactions_daily_stat(res.transactions_cnt_per_day);
     if (req.flags&COMMAND_RPC_GET_INFO_FLAG_LAST_POS_TIMESTAMP)
     {
       auto pos_bl_ptr = m_core.get_blockchain_storage().get_last_block_of_type(true);

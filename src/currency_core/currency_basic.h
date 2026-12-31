@@ -190,17 +190,6 @@ namespace currency
 #define CURRENCY_TO_KEY_OUT_FORCED_NO_MIX             1 // the output can't be mixed, only direct spend allowed
 #define CURRENCY_TO_KEY_OUT_FORCED_MIX_LOWER_BOUND    2 // this and greather values means minimum number of total outputs (fakes + 1) must be mixed together for using that one
 
-  #pragma pack(push, 1)
-  struct txout_to_key
-  {
-    txout_to_key() : key(null_pkey), mix_attr(0) { }
-    txout_to_key(const crypto::public_key &_key) : key(_key), mix_attr(0) { }
-
-    crypto::public_key key;
-    uint8_t mix_attr;
-  };
-  #pragma pack(pop)
-
   /* inputs */
 
   struct txin_gen
@@ -235,39 +224,6 @@ namespace currency
   {
     std::vector<txout_ref_v> key_offsets;
   };
-
-  struct txin_to_key : public referring_input
-  {
-    uint64_t amount;
-    crypto::key_image k_image;                    // double spending protection
-    std::vector<txin_etc_details_v> etc_details;  // see also TX_FLAG_SIGNATURE_MODE_SEPARATE
-
-    BEGIN_SERIALIZE_OBJECT()
-      VARINT_FIELD(amount)
-      FIELD(key_offsets) // from referring_input
-      FIELD(k_image)
-      FIELD(etc_details)
-    END_SERIALIZE()
-  };
-
-
-  typedef boost::variant<txout_to_key> txout_target_v;
-
-  //typedef std::pair<uint64_t, txout> out_t;
-  struct tx_out_bare
-  {
-    uint64_t amount;
-    txout_target_v target;
-
-    BEGIN_SERIALIZE_OBJECT()
-      VARINT_FIELD(amount)
-      FIELD(target)
-    END_SERIALIZE()
-  };
-
-
-
-
 
   /////////////////////////////////////////////////////////////////////////////
   // Zarcanum structures
@@ -455,9 +411,9 @@ namespace currency
 
 //#pragma pack(pop)
 
-  typedef boost::variant<txin_gen, txin_to_key, txin_zc_input> txin_v;
+  typedef boost::variant<txin_gen, txin_zc_input> txin_v;
 
-  typedef boost::variant<tx_out_bare, tx_out_zarcanum> tx_out_v;
+  typedef boost::variant<tx_out_zarcanum> tx_out_v;
 
 
   struct tx_comment
@@ -847,26 +803,7 @@ namespace currency
 
 
 
-  ///////////////////////////////////////////////////////////////////////////////////
-  // Legacy structures
-
-  //classic CryptoNote signature by Nicolas Van Saberhagen
-  struct NLSAG_sig
-  {
-    std::vector<crypto::signature> s;
-
-    BEGIN_SERIALIZE_OBJECT()
-      FIELD(s)
-    END_SERIALIZE()
-
-    //BEGIN_BOOST_SERIALIZATION()
-    //  BOOST_SERIALIZE(s)
-    //END_BOOST_SERIALIZATION_TOTAL_FIELDS(1)
-  };
-
-
-
-  typedef boost::variant<NLSAG_sig, ZC_sig, zarcanum_sig> signature_v;
+  typedef boost::variant<ZC_sig, zarcanum_sig> signature_v;
 
   typedef boost::variant<zc_asset_surjection_proof, zc_outs_range_proof, zc_balance_proof, asset_operation_proof, asset_operation_ownership_proof, asset_operation_ownership_proof_eth> proof_v;
 
@@ -1071,21 +1008,18 @@ namespace currency
   bool operator ==(const currency::transaction& a, const currency::transaction& b);
   bool operator ==(const currency::block& a, const currency::block& b);
   bool operator ==(const currency::extra_attachment_info& a, const currency::extra_attachment_info& b);
-  bool operator ==(const currency::NLSAG_sig& a, const currency::NLSAG_sig& b);
   bool operator ==(const currency::ZC_sig& a, const currency::ZC_sig& b);
   bool operator ==(const currency::zarcanum_sig& a, const currency::zarcanum_sig& b);
 
   // TODO: REPLACE all of the following operators to "bool operator==(..) const = default" once we moved to C++20 -- sowle
   bool operator ==(const currency::signed_parts& a, const currency::signed_parts& b);
   bool operator ==(const currency::txin_gen& a, const currency::txin_gen& b);
-  bool operator ==(const currency::txin_to_key& a, const currency::txin_to_key& b);
   bool operator ==(const currency::txin_zc_input& a, const currency::txin_zc_input& b);
 } // namespace currency
 
 POD_MAKE_HASHABLE(currency, account_public_address);
 POD_MAKE_HASHABLE(currency, account_public_address_old);
 
-BLOB_SERIALIZER(currency::txout_to_key);
 
 #define SET_VARIANT_TAGS(type_name, id, json_tag)  \
   VARIANT_TAG(binary_archive, type_name, id); \
@@ -1103,8 +1037,6 @@ LOOP_BACK_BOOST_SERIALIZATION_VERSION(currency::asset_descriptor_base);
 
 // txin_v variant currency
 SET_VARIANT_TAGS(currency::txin_gen, 0, "gen");
-// txout_target_v variant definitions
-SET_VARIANT_TAGS(currency::txout_to_key, 3, "key");
 SET_VARIANT_TAGS(currency::transaction, 5, "tx");
 SET_VARIANT_TAGS(currency::block, 6, "block");
 //attachment_v definitions 

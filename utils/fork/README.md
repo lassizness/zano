@@ -12,12 +12,16 @@
 git submodule update --init --recursive
 export BOOST_ROOT=/path/to/boost
 export OPENSSL_ROOT_DIR=/path/to/openssl
-BUILD_JOBS=2 bash utils/fork/build-local.sh build
-# На изолированном стенде с достаточными ресурсами:
-BUILD_JOBS=2 bash utils/fork/build-local.sh test
+# Сборка подготовки genesis без отчёта:
+FORK_DEVNET=1 BUILD_JOBS=2 bash utils/fork/build-local.sh prepare
+
+# После генерации собственного отчёта genesis:
+export FORK_DEVNET_GENESIS_REPORT=/path/to/local.fork-genesis.txt
+FORK_DEVNET=1 BUILD_JOBS=2 bash utils/fork/build-local.sh all
 ```
 
-Команда `all` выполняет обе стадии. BUILD_DIR по умолчанию build/fork-local. Логи конфигурации, сборки и тестов, SHA исходников и submodules, версии toolchain остаются в BUILD_DIR. Ошибка прекращает выполнение; успешный запуск ещё не доказывает воспроизводимость бинарников. Скрипт не запускает daemon. Не использовать исходный бинарник для подключения к upstream production network. Обеспечить изоляцию сети ОС/гипервизором при выполнении штатных тестов.
+Команда `all` собирает daemon, simplewallet, connectivity_tool и нативные тесты, `test` только нативные тесты. BUILD_DIR по умолчанию build/fork-devnet-native. Логи конфигурации, сборки и тестов, SHA исходников и submodules, версии toolchain остаются в BUILD_DIR. Скрипт не запускает daemon. Исторический BUILD_TESTS не поддерживается: используйте BUILD_NATIVE_TESTS. Сценарии старого core_tests сохранены до переноса полезных случаев на нативный генератор, но не входят в новую сборку. Для связанных тестов используются те же библиотеки и конфигурация протокола, что у daemon; assert не отключён даже в Release.
+
 
 ## Проверка строгого парсера без зависимостей ядра
 
@@ -134,7 +138,7 @@ FORK_DEVNET=1 FORK_DEVNET_GENESIS_REPORT="$HOME/cp-devnet-native/allocations.tsv
 
 ### Статус
 
-Для нативного профиля предусмотрены Python tests формата/отказа прежних отчётов, compile-time проверка версии 1 и bash syntax. Полная C++ сборка, сериализация с реальной криптографией и запуск сети на core-build остаются обязательным gate. Награда блока в RPC вычисляется по истории размеров блоков, а не по открытым суммам выходов или разнице эмиссии. `reward_known` / `last_block_reward_known` отличают неподтверждённое значение от известной награды; `amount_known` / `total_amount_known` обозначают скрытые суммы транзакций. Старый PoS-алгоритм и конструирование открытых, multisig и gateway входов удалены. Нативный codec использует allowlist входов, выходов, proof/signature/metadata и числовых ссылок на выходы. Запрещённые альтернативы удалены из реестра wire tags, чтение отклоняет их до разбора тела, запись отклоняет их до вывода тега. Разрешённые wire tags и порядок полей не изменены. Удалены старые sender/receiver payload structures, пустая legacy signature, типы старого multisig, escrow/HTLC, их wallet/RPC/GUI handlers, таблица multisig, устаревшие миграции БД и исторические исключения Zano, старый индекс genesis. Нативные wire tags актуальных входов, выходов и доказательств сохранены. Остались внутренние bare/NLSAG-типы, их вспомогательные функции и старые тестовые генераторы; wire codec их отклоняет. Физическое удаление этих типов и перевод оставшихся тестовых генераторов на Zarcanum ещё не закончены. Полный linked C++ regression test (в том числе отказ на удалённых тегах) ещё не выполнен. Версия формата blockchain DB увеличена, версия файла состояния кошелька 173; несовместимая DB отклоняется без удаления данных. Для новой сборки используйте отдельные data-dir и новые шаблоны offline signing/Ionic Swap. Старые wallet-файлы не удаляйте: ключи следует сохранить, состояние пересинхронизировать. GUI layout (отдельный submodule) должен соответствовать сокращённым RPC/WebChannel API.
+Для нативного профиля предусмотрены Python tests формата/отказа прежних отчётов, compile-time проверка версии 1 и bash syntax. Полная C++ сборка, сериализация с реальной криптографией и запуск сети на core-build остаются обязательным gate. Награда блока в RPC вычисляется по истории размеров блоков, а не по открытым суммам выходов или разнице эмиссии. `reward_known` / `last_block_reward_known` отличают неподтверждённое значение от известной награды; `amount_known` / `total_amount_known` обозначают скрытые суммы транзакций. Старый PoS-алгоритм и конструирование открытых, multisig и gateway входов удалены. Нативный codec использует allowlist входов, выходов, proof/signature/metadata и числовых ссылок на выходы. Запрещённые альтернативы удалены из реестра wire tags, чтение отклоняет их до разбора тела, запись отклоняет их до вывода тега. Разрешённые wire tags и порядок полей не изменены. Удалены старые sender/receiver payload structures, пустая legacy signature, типы старого multisig, escrow/HTLC, их wallet/RPC/GUI handlers, таблица multisig, устаревшие миграции БД и исторические исключения Zano, старый индекс genesis. Нативные wire tags актуальных входов, выходов и доказательств сохранены. Из production-типов, Boost-архивов, wire codec и helpers физически удалены открытые входы и выходы, NLSAG и вложенный тип цели открытого выхода; старые теги проверяются напрямую байтами. RPC больше не публикует transactions_volume_per_day: объёмы конфиденциальны. Количество транзакций сохранено. Нативный CTest включает 6 регрессий, в том числе проверку криптографических доказательств, удалённых тегов и конфигурации версии 1. Исторические тестовые генераторы не перенесены, полная linked C++ проверка ещё не выполнена. Версия blockchain DB 116.3, версия файла состояния кошелька 174, mempool archive 135; несовместимая DB отклоняется без удаления данных. Для новой сборки используйте отдельные data-dir и новые шаблоны offline signing/Ionic Swap. Старые wallet-файлы не удаляйте: ключи следует сохранить, состояние пересинхронизировать. GUI layout (отдельный submodule) должен соответствовать сокращённым RPC/WebChannel API.
 
 
 ## Proof Anchor v1 (native devnet)
@@ -178,6 +182,4 @@ retrieve and compare its root with a known test vector; negative cases (bad enve
 unsupported version, coinbase, separate signature, zero fee), restart/reorg
 and expiry policy. The native decoy route no longer selects bare amounts, and
 legacy bare export and sweep RPC/CLI were removed. The old selector fields in
-the decoy RPC are retained solely for explicit rejection. The remaining
-historical variant definitions/compatibility APIs still need a full-tree
-inventory and clean build.
+the decoy RPC are retained solely for explicit rejection. The native variants no longer contain the clear-amount alternatives. The historical test generators still require migration; a full clean build and native CTest run remain gates.

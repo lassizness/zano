@@ -2368,10 +2368,10 @@ bool blockchain_storage::handle_get_objects(NOTIFY_REQUEST_GET_OBJECTS::request&
   return true;
 }
 //------------------------------------------------------------------
-bool blockchain_storage::get_transactions_daily_stat(uint64_t& daily_cnt, uint64_t& daily_volume) const
+bool blockchain_storage::get_transactions_daily_stat(uint64_t& daily_cnt) const
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
-  daily_cnt = daily_volume = 0;
+  daily_cnt = 0;
   for(size_t i =  (m_db_blocks.size() > CURRENCY_BLOCKS_PER_DAY ? m_db_blocks.size() - CURRENCY_BLOCKS_PER_DAY:0 ); i!=m_db_blocks.size(); i++)
   {
     auto ptr = m_db_blocks[i];
@@ -2380,10 +2380,6 @@ bool blockchain_storage::get_transactions_daily_stat(uint64_t& daily_cnt, uint64
       ++daily_cnt;
       auto tx_ptr = m_db_transactions.find(h);
       CHECK_AND_ASSERT_MES(tx_ptr, false, "Wrong transaction hash " << h << " in block on height " << i);
-      uint64_t am = 0;
-      bool r = get_inputs_money_amount(tx_ptr->tx, am);
-      CHECK_AND_ASSERT_MES(r, false, "failed to get_inputs_money_amount");
-      daily_volume += am;
     }
   }
   return true;

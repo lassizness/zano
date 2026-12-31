@@ -352,7 +352,6 @@ namespace currency
   bool decode_output_data(const tx_out_zarcanum& zo, const crypto::key_derivation& derivation, const size_t output_index, uint64_t& decoded_amount, crypto::public_key& decoded_asset_id, crypto::scalar_t& amount_blinding_mask, crypto::scalar_t& asset_id_blinding_mask, uint64_t& decoded_payment_id, crypto::scalar_t* derived_h_ptr = nullptr);
 
   bool decode_output_amount_and_asset_id(const tx_out_zarcanum& zo, const crypto::key_derivation& derivation, const size_t output_index, uint64_t& decoded_amount, crypto::public_key& decoded_asset_id, crypto::scalar_t& amount_blinding_mask, crypto::scalar_t& asset_id_blinding_mask, crypto::scalar_t* derived_h_ptr = nullptr);
-  bool is_out_to_acc(const account_public_address& addr, const txout_to_key& out_key, const crypto::key_derivation& derivation, size_t output_index);
   bool is_out_to_acc(const account_public_address& addr, const tx_out_zarcanum& zo, const crypto::key_derivation& derivation, size_t output_index, uint64_t& decoded_amount, crypto::public_key& decoded_asset_id, crypto::scalar_t& amount_blinding_mask, crypto::scalar_t& asset_id_blinding_mask, uint64_t& decoded_payment_id);
   bool lookup_acc_outs(const account_keys& acc, const transaction& tx, const crypto::public_key& tx_pub_key, std::vector<wallet_out_info>& outs, crypto::key_derivation& derivation);
   bool lookup_acc_outs(const account_keys& acc, const transaction& tx, std::vector<wallet_out_info>& outs, crypto::key_derivation& derivation);
@@ -387,9 +386,6 @@ namespace currency
   bool generate_genesis_block(block& bl);
   const crypto::hash& get_genesis_hash(bool need_to_set = false, const crypto::hash& h = null_hash);
   bool parse_and_validate_block_from_blob(const blobdata& b_blob, block& b);
-  uint64_t get_inputs_money_amount(const transaction& tx);
-  bool get_inputs_money_amount(const transaction& tx, uint64_t& money);
-  uint64_t get_outs_money_amount(const transaction& tx, const currency::account_keys& acc_keys_for_hidden_amounts = currency::null_acc_keys);
   bool check_inputs_types_supported(const transaction& tx);
   bool additional_inputs_types_validations(const transaction& tx);
   bool check_outs_valid(const transaction& tx);
@@ -459,9 +455,7 @@ namespace currency
   {
     static typename std::conditional<std::is_const<t_txin_v>::value, const std::vector<txin_etc_details_v>, std::vector<txin_etc_details_v> >::type stub;
 
-    if (in.type() == typeid(txin_to_key))
-      return boost::get<txin_to_key>(in).etc_details;
-    else if (in.type() == typeid(txin_zc_input))
+    if (in.type() == typeid(txin_zc_input))
       return boost::get<txin_zc_input>(in).etc_details;
     else
        return stub;
@@ -470,8 +464,6 @@ namespace currency
   template<typename out_t>
   inline bool is_out_burned(const out_t& out)           { CHECK_AND_ASSERT_THROW_MES(false, "incorrect out type: " << typeid(out).name()); }
   template<>
-  inline bool is_out_burned(const txout_to_key& o)      { return o.key == null_pkey; }
-  template<>
   inline bool is_out_burned(const tx_out_zarcanum& o)   { return o.stealth_address == null_pkey; }
   struct zz_is_out_burned_helper_visitor : boost::static_visitor<bool>
   {
@@ -479,11 +471,7 @@ namespace currency
     bool operator()(const T& v) const { return is_out_burned(v); }
   };
   template<>
-  inline bool is_out_burned(const txout_target_v& v)    { return boost::apply_visitor(zz_is_out_burned_helper_visitor(), v); }
-  template<>
   inline bool is_out_burned(const tx_out_v& v)          { return boost::apply_visitor(zz_is_out_burned_helper_visitor(), v); }
-  template<>
-  inline bool is_out_burned(const tx_out_bare& o)       { return is_out_burned(o.target); }
   
   template<class t_extra_container>
   bool add_attachments_info_to_extra(t_extra_container& extra_container, const std::vector<attachment_v>& attachments)
@@ -536,13 +524,6 @@ namespace currency
   }
 
   //---------------------------------------------------------------
-  template<class tx_out_t>
-  bool is_out_to_acc(const account_keys& acc, const tx_out_t& out_key, const crypto::public_key& tx_pub_key, size_t output_index)
-  {
-    crypto::key_derivation derivation;
-    generate_key_derivation(tx_pub_key, acc.view_secret_key, derivation);
-    return is_out_to_acc(acc, out_key, derivation, output_index);
-  }
   //----------------------------------------------------------------------------------------------------
   template<class t_container>
   bool validate_attachment_info(const t_container& container, const std::vector<attachment_v>& attachments, bool allow_no_info_for_non_empty_attachments_container)
@@ -817,78 +798,13 @@ namespace currency
   }
 
   //---------------------------------------------------------------
-  /*
-  inline size_t get_input_expected_signatures_count(const txin_v& tx_in)
-  {
-    struct txin_signature_size_visitor : public boost::static_visitor<size_t>
-    {
-      size_t operator()(const txin_gen& txin) const           { return 0; }
-      size_t operator()(const txin_to_key& txin) const            { return txin.key_offsets.size(); }
-      size_t operator()(const txin_zc_input& txin) const          { throw std::runtime_error("Not implemented yet"); }
-    };
-
-    return boost::apply_visitor(txin_signature_size_visitor(), tx_in);
-  }*/
-  //---------------------------------------------------------------
-  inline size_t get_input_expected_signature_size(const txin_v& tx_in, bool last_input_in_separately_signed_tx)
-  {
-    struct txin_signature_size_visitor : public boost::static_visitor<size_t>
-    {
-      txin_signature_size_visitor(size_t add) : a(add) {}
-      size_t a;
-      size_t operator()(const txin_gen& /*txin*/) const   { return 0; }
-      size_t operator()(const txin_to_key& txin) const    { return tools::get_varint_packed_size(txin.key_offsets.size() + a) + sizeof(crypto::signature) * (txin.key_offsets.size() + a); }
-      size_t operator()(const txin_zc_input& txin) const  { return 97 + tools::get_varint_packed_size(txin.key_offsets.size()) + txin.key_offsets.size() * 32; }
-    };
-
-    return boost::apply_visitor(txin_signature_size_visitor(last_input_in_separately_signed_tx ? 1 : 0), tx_in);
-  }
-  //---------------------------------------------------------------
   template<class txin_t>
   typename std::conditional<std::is_const<txin_t>::value, const std::vector<txin_etc_details_v>, std::vector<txin_etc_details_v> >::type*
     get_input_etc_details(txin_t& in)
   {
-    if (in.type() == typeid(txin_to_key))
-      return &boost::get<txin_to_key>(in).etc_details;
     if (in.type() == typeid(txin_zc_input))
       return &boost::get<txin_zc_input>(in).etc_details;
     return nullptr;
-  }
-  //---------------------------------------------------------------
-  struct input_amount_getter : public boost::static_visitor<uint64_t>
-  {
-    template<class t_input>
-    uint64_t operator()(const t_input& i)             const { return i.amount; }
-    uint64_t operator()(const txin_zc_input&)         const { return 0; }
-    uint64_t operator()(const txin_gen& i)            const { return 0; }
-  };
-  inline uint64_t get_amount_from_variant(const txin_v& v) noexcept
-  {
-    try
-    {
-      return boost::apply_visitor(input_amount_getter(), v);
-    }
-    catch(...)
-    {
-      return 0;
-    }
-  }
-  //---------------------------------------------------------------
-  struct output_amount_getter : public boost::static_visitor<uint64_t>
-  {
-    template<class out_t>
-    uint64_t operator()(const out_t&)                 const { return 0; }
-    uint64_t operator()(const tx_out_bare& ob)        const { return ob.amount; }
-  };
-  inline uint64_t get_amount_from_variant(const tx_out_v& out_v)
-  {
-    return boost::apply_visitor(output_amount_getter(), out_v);
-  }
-  //---------------------------------------------------------------
-  inline const tx_out_bare& get_tx_out_bare_from_out_v(const tx_out_v& o)
-  {
-    //this function will throw if type is not matching
-    return boost::get<tx_out_bare>(o);
   }
   //---------------------------------------------------------------
   /*

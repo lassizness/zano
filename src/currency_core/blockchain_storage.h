@@ -370,7 +370,7 @@ namespace currency
     wide_difficulty_type block_difficulty(size_t i)const;
     bool forecast_difficulty(std::vector<std::pair<uint64_t, wide_difficulty_type>> &out_height_2_diff_vector, bool pos) const;
     bool prune_aged_alt_blocks();
-    bool get_transactions_daily_stat(uint64_t& daily_cnt, uint64_t& daily_volume)const;
+    bool get_transactions_daily_stat(uint64_t& daily_cnt)const;
     bool check_keyimages(const std::list<crypto::key_image>& images, std::list<uint64_t>& images_stat)const;//true - unspent, false - spent
     // --- PoS ---  
     bool build_kernel(const crypto::key_image& ki,

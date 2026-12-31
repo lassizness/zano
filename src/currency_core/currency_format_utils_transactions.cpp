@@ -391,7 +391,7 @@ namespace currency
   //---------------------------------------------------------------
   bool validate_tx_details_against_tx_generation_context(const transaction& tx, const tx_generation_context& tgc)
   {
-    CHECK_AND_ASSERT_MES(tx.version == CURRENT_TRANSACTION_VERSION, false, "validate_tx_details_against_tx_generation_context should never be called for pre-HF4 txs");
+    CHECK_AND_ASSERT_MES(tx.version == CURRENT_TRANSACTION_VERSION, false, "Unsupported transaction version in generation context");
 
     //
     // outputs

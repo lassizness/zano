@@ -2545,24 +2545,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
 
   }
   //---------------------------------------------------------------
-  uint64_t get_inputs_money_amount(const transaction& tx)
-  {
-    uint64_t r = 0;
-    get_inputs_money_amount(tx, r);
-    return r;
-  }
-  //---------------------------------------------------------------
-  bool get_inputs_money_amount(const transaction& tx, uint64_t& money)
-  {
-    money = 0;
-    for(const auto& in : tx.vin)
-    {
-      uint64_t this_amount = get_amount_from_variant(in);
-      money += this_amount;
-    }
-    return true;
-  }
-  //---------------------------------------------------------------
   uint64_t get_block_height(const transaction& coinbase)
   {
     CHECK_AND_ASSERT_MES(coinbase.vin.size() == 1 || coinbase.vin.size() == 2, 0, "wrong miner tx in block: -----, b.miner_tx.vin.size() != 1");
@@ -2665,44 +2647,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     return true;
   }
   //-----------------------------------------------------------------------------------------------
-  uint64_t get_outs_money_amount(const transaction& tx, const currency::account_keys& keys /* = currency::null_acc_keys */)
-  {
-    uint64_t outputs_amount = 0;
-
-    bool process_hidden_amounts = false;
-    crypto::key_derivation derivation = null_derivation;
-    if (keys.spend_secret_key != null_skey && keys.view_secret_key != null_skey)
-    {
-      process_hidden_amounts = true;
-      bool r = crypto::generate_key_derivation(get_tx_pub_key_from_extra(tx), keys.view_secret_key, derivation);
-      if (!r)
-        LOG_PRINT_YELLOW("generate_key_derivation failed in get_outs_money_amount", LOG_LEVEL_0);
-    }
-
-    for (size_t output_index = 0; output_index < tx.vout.size(); ++output_index)
-    {
-      const auto& o = tx.vout[output_index];
-      VARIANT_SWITCH_BEGIN(o);
-      VARIANT_CASE_CONST(tx_out_bare, bo)
-        outputs_amount += bo.amount;
-      VARIANT_CASE_CONST(tx_out_zarcanum, zo)
-        if (process_hidden_amounts)
-        {
-          uint64_t decoded_amount = 0, decoded_payment_id = 0;
-          crypto::public_key decoded_asset_id{};
-          crypto::scalar_t amount_blinding_mask{}, asset_id_blinding_mask{};
-          if (is_out_to_acc(keys.account_address, zo, derivation, output_index, decoded_amount, decoded_asset_id, amount_blinding_mask, asset_id_blinding_mask, decoded_payment_id))
-          {
-            if (decoded_asset_id == currency::native_coin_asset_id)
-              outputs_amount += decoded_amount;
-          }
-        }
-      VARIANT_SWITCH_END();
-    }
-
-    return outputs_amount;
-  }
-  //---------------------------------------------------------------
   std::string short_hash_str(const crypto::hash& h)
   {
     std::string res = string_tools::pod_to_hex(h);
@@ -2712,14 +2656,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
     return res;
   }
   //---------------------------------------------------------------
-  // out_key.key =?= Hs(derivation || output_index) * G + addr.spend_public_key
-  bool is_out_to_acc(const account_public_address& addr, const txout_to_key& out_key, const crypto::key_derivation& derivation, size_t output_index)
-  {
-    crypto::public_key pk;
-    if (!derive_public_key(derivation, output_index, addr.spend_public_key, pk))
-      return false;
-    return pk == out_key.key;
-  }
   //---------------------------------------------------------------
   //---------------------------------------------------------------
   bool decode_output_data(const tx_out_zarcanum& zo, const crypto::key_derivation& derivation, const size_t output_index, uint64_t& decoded_amount, crypto::public_key& decoded_asset_id,
@@ -3958,10 +3894,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
       return false;
   }
   //--------------------------------------------------------------------------------
-  bool operator ==(const currency::NLSAG_sig& a, const currency::NLSAG_sig& b)
-  {
-    return a.s == b.s;
-  }
   //--------------------------------------------------------------------------------
   //--------------------------------------------------------------------------------
   bool operator ==(const currency::ZC_sig& a, const currency::ZC_sig& b)
@@ -3989,14 +3921,6 @@ encrypt_decrypt_key_derivation_for_sender(tx_pub_key, acc_keys.spend_secret_key,
   bool operator ==(const currency::txin_gen& a, const currency::txin_gen& b)
   {
     return a.height == b.height;
-  }
-  bool operator ==(const currency::txin_to_key& a, const currency::txin_to_key& b)
-  {
-    return
-      a.amount      == b.amount &&
-      a.etc_details == b.etc_details &&
-      a.key_offsets == b.key_offsets &&
-      a.k_image     == b.k_image;
   }
   bool operator ==(const currency::txin_zc_input& a, const currency::txin_zc_input& b)
   {

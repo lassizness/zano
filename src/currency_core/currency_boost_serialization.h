@@ -42,12 +42,6 @@ namespace boost
       a & x.view_public_key;
     }
 
-    template <class Archive>
-    inline void serialize(Archive &a, currency::txout_to_key &x, const boost::serialization::version_type ver)
-    {
-      a & x.key;
-      a & x.mix_attr;
-    }
 
 
     template <class Archive>
@@ -59,21 +53,7 @@ namespace boost
 
 
 
-    template <class Archive>
-    inline void serialize(Archive &a, currency::txin_to_key &x, const boost::serialization::version_type ver)
-    {
-      a & x.amount;
-      a & x.key_offsets;
-      a & x.k_image;
-      a & x.etc_details;
-    }
 
-    template <class Archive>
-    inline void serialize(Archive &a, currency::tx_out_bare &x, const boost::serialization::version_type ver)
-    {
-      a & x.amount;
-      a & x.target;
-    }
 
     template <class Archive>
     inline void serialize(Archive &a, currency::tx_out_zarcanum &x, const boost::serialization::version_type ver)

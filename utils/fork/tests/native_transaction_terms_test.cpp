@@ -4,35 +4,20 @@
 #include "../../../src/currency_core/currency_format_utils_transactions.h"
 #include "../../../src/currency_core/currency_format_utils.h"
 #include "../../../src/common/base58.h"
+#include <boost/mpl/size.hpp>
 
 using namespace currency;
 using namespace currency::native_transaction_terms;
 
 static_assert(type_terms_traits<tx_out_zarcanum>::permitted == many);
-static_assert(type_terms_traits<tx_out_bare>::permitted == no);
-static_assert(type_terms_traits<txin_to_key>::permitted == no);
-static_assert(type_terms_traits<NLSAG_sig>::permitted == no);
+static_assert(boost::mpl::size<txin_v::types>::value == 2);
+static_assert(boost::mpl::size<tx_out_v::types>::value == 1);
+static_assert(boost::mpl::size<signature_v::types>::value == 2);
 static_assert(type_terms_traits<zc_balance_proof>::permitted == one);
 static_assert(type_terms_traits<zc_outs_range_proof>::permitted == one);
 static_assert(type_terms_traits<zc_asset_surjection_proof>::permitted == one);
 static_assert(type_terms_traits<zarcanum_sig>::permitted == many);
 static_assert(type_terms_traits<asset_descriptor_operation>::permitted == one);
-
-template<class Variant, class T>
-bool rejects_wire_alternative(unsigned char tag, T value)
-{
-  static_assert(!variant_wire_allowed<Variant, T>::value);
-  std::string body;
-  if (!t_serializable_object_to_blob(value, body))
-    return false;
-  Variant decoded{};
-  const std::string encoded = std::string(1, static_cast<char>(tag)) + body;
-  if (t_unserializable_object_from_blob(decoded, encoded))
-    return false;
-  Variant old{value};
-  std::string rejected;
-  return !t_serializable_object_to_blob(old, rejected);
-}
 
 template<class Variant>
 bool rejects_removed_tag(unsigned char tag)
@@ -177,23 +162,20 @@ bool check_native_proof_fixture(native_proof_mode mode)
   if (check_tx_balance(altered, context_hash, reward))
     return false;
 
-  // Direct helper admission must not revive the old in-memory variants.
-  transaction unsupported = tx;
-  unsupported.vin.emplace_back(txin_to_key{});
-  if (check_tx_balance(unsupported, context_hash, reward) ||
-      verify_asset_surjection_proof(unsupported, context_hash))
-    return false;
-  unsupported = tx;
-  unsupported.vout.emplace_back(tx_out_bare{});
+  // Every output must be covered by the range/balance proofs. Duplicating
+  // a valid output without rebuilding the proofs must not be accepted.
+  transaction duplicated_output = tx;
+  duplicated_output.vout.push_back(out);
   std::vector<zc_outs_range_proofs_with_commitments> range_proofs;
-  if (check_tx_balance(unsupported, context_hash, reward) ||
-      verify_asset_surjection_proof(unsupported, context_hash) ||
-      collect_rangeproofs_data_from_tx(unsupported, context_hash, range_proofs))
+  if (check_tx_balance(duplicated_output, context_hash, reward) ||
+      collect_rangeproofs_data_from_tx(duplicated_output, context_hash, range_proofs))
     return false;
-  unsupported = tx;
-  unsupported.signatures.emplace_back(NLSAG_sig{});
-  if (check_tx_balance(unsupported, context_hash, reward) ||
-      verify_asset_surjection_proof(unsupported, context_hash))
+
+  // A modified asset commitment must not pass the surjection proof.
+  transaction changed_asset = tx;
+  boost::get<tx_out_zarcanum>(changed_asset.vout[0]).blinded_asset_id =
+    (crypto::c_scalar_1div8 * (blinded_out + crypto::c_point_X)).to_public_key();
+  if (verify_asset_surjection_proof(changed_asset, context_hash))
     return false;
 
   return true;
@@ -201,12 +183,11 @@ bool check_native_proof_fixture(native_proof_mode mode)
 
 int main()
 {
-  // Disallowed variants must fail both codec directions before semantic checks.
-  if (!rejects_wire_alternative<txin_v>(1, txin_to_key{}) ||
+  // Removed tags must be rejected before attempting to decode their payload.
+  if (!rejects_removed_tag<txin_v>(1) ||
       !rejects_removed_tag<txin_v>(2) ||
-      !rejects_wire_alternative<tx_out_v>(36, tx_out_bare{}) ||
-      !rejects_wire_alternative<signature_v>(42, NLSAG_sig{}) ||
-      !rejects_removed_tag<txout_target_v>(4) ||
+      !rejects_removed_tag<tx_out_v>(36) ||
+      !rejects_removed_tag<signature_v>(42) ||
       !rejects_removed_tag<txout_ref_v>(25) ||
       !rejects_removed_tag<signature_v>(44))
     return 26;
@@ -292,9 +273,10 @@ int main()
   wrong_container.attachment.emplace_back(tx_comment{});
   if (validate_native_transaction_types(wrong_container)) return 3;
 
-  transaction bare_output = tx;
-  bare_output.vout.emplace_back(tx_out_bare{});
-  if (validate_native_transaction_types(bare_output)) return 4;
+  transaction duplicate_generation = tx;
+  duplicate_generation.vin.emplace_back(txin_gen{});
+  duplicate_generation.vin.emplace_back(txin_gen{});
+  if (validate_native_transaction_types(duplicate_generation)) return 4;
 
   // Old gateway address prefixes must not be accepted as spend destinations.
 #ifdef FORK_DEVNET
@@ -340,14 +322,6 @@ int main()
   blk.miner_tx = tx;
   if (blk.major_version != 1 || blk.minor_version != 0 ||
       tx_out_zarcanum{}.version != 1) return 11;
-  transaction legacy_input = tx;
-  legacy_input.vin.emplace_back(txin_to_key{});
-  if (validate_native_transaction_types(legacy_input)) return 12;
-
-  transaction legacy_signature = tx;
-  legacy_signature.signatures.emplace_back(NLSAG_sig{});
-  if (validate_native_transaction_types(legacy_signature)) return 13;
-
   tx_source_entry source{};
   if (source.is_zc()) return 14;
   source.outputs.emplace_back();

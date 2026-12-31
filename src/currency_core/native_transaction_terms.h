@@ -95,11 +95,8 @@ namespace currency
     DEFINE_TERMS(one, extra, asset_descriptor_operation);
     DEFINE_TERMS(one, extra, etc_coinbase_block_cumulative_size);
     DEFINE_TERMS(one, input, txin_gen);
-    DEFINE_TERMS(no, input, txin_to_key);
     DEFINE_TERMS(many, input, txin_zc_input);
-    DEFINE_TERMS(no, output, tx_out_bare);
     DEFINE_TERMS(many, output, tx_out_zarcanum);
-    DEFINE_TERMS(no, signtr, NLSAG_sig);
     DEFINE_TERMS(many, signtr, ZC_sig);
     DEFINE_TERMS(many, signtr, zarcanum_sig);
     DEFINE_TERMS(one, proofs, zc_asset_surjection_proof);

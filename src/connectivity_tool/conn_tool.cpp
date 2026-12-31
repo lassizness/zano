@@ -517,7 +517,6 @@ bool handle_get_daemon_info(po::variables_map& vm)
     << "seconds_between_30_blocks: " << res.seconds_for_30_blocks << ENDL
     << "alias_count: " << res.alias_count << ENDL
     << "transactions_cnt_per_day: " << res.transactions_cnt_per_day << ENDL
-    << "transactions_volume_per_day: " << res.transactions_volume_per_day << ENDL
     << "pos_sequence_factor: " << res.pos_sequence_factor << ENDL
     << "pow_sequence_factor: " << res.pow_sequence_factor << ENDL
     << "last_pos_timestamp: " << res.last_pos_timestamp << ENDL
