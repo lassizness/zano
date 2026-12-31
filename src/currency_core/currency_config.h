@@ -6,13 +6,13 @@
 
 #pragma once
 
-#if !defined(FORK_DEVNET) || defined(TESTNET)
+#if !defined(FORK_DEVNET)
 #error "Only CryptoPlatform native devnet is supported"
 #endif
 
 
 #include "fork_devnet_build_config.h"
-#define CURRENCY_FORMATION_VERSION                      112 // 2 * formation version + 20 must fit Boost's 8-bit class version
+#define CURRENCY_FORMATION_VERSION                      113 // 2 * formation version + 20 must fit Boost's 8-bit class version
 
 #define CURRENCY_GENESIS_NONCE                          0x43504445564e5631ULL // CPDEVNV1: native format genesis domain
 
@@ -231,7 +231,7 @@ static_assert((BC_OFFERS_CURRENT_OFFERS_SERVICE_ARCHIVE_VER) < 256, "Boost offer
 #define BC_OFFERS_CURRENCY_MARKET_FILENAME              "market.bin"
 
 
-#define WALLET_FILE_SERIALIZATION_VERSION               178
+#define WALLET_FILE_SERIALIZATION_VERSION               179
 
 #define CURRENT_MEMPOOL_ARCHIVE_VER                     (CURRENCY_FORMATION_VERSION+34)
 

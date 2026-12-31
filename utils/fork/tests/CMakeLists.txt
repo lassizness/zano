@@ -48,7 +48,12 @@ endforeach()
 
 add_custom_target(native_tests DEPENDS ${native_test_targets})
 
+find_program(CP_BASH_EXECUTABLE bash)
+if(NOT CP_BASH_EXECUTABLE)
+  message(FATAL_ERROR "Native boundary checks require Bash")
+endif()
 add_test(NAME native_legacy_boundary
-  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/legacy_boundary_test.py")
+  COMMAND "${CP_BASH_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/legacy_boundary_test.sh")
 add_test(NAME native_genesis_configuration
-  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/configure_devnet_test.py")
+  COMMAND "${CMAKE_COMMAND}" "-DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/genesis-config-test"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/configure_devnet_test.cmake")

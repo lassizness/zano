@@ -61,10 +61,10 @@ inline bool do_serialize(Archive &ar, T &v)
 #define VARIANT_TAG(A, T, Tg) \
   template <bool W> struct variant_serialization_traits<A<W>, T> { static inline typename A<W>::variant_tag_type get_tag() { return Tg; } }
 #define BEGIN_SERIALIZE() BEGIN_SERIALIZE_OBJECT()
-//  template <bool W, template <bool> class Archive> bool do_serialize(Archive<W> &_ser_ar) {uint8_t s_current_version ATTRIBUTE_UNUSED = 0; uint8_t s_version ATTRIBUTE_UNUSED = 0;
+//  template <bool W, template <bool> class Archive> bool do_serialize(Archive<W> &_ser_ar) {uint8_t s_version ATTRIBUTE_UNUSED = 0;
 #define BEGIN_SERIALIZE_OBJECT() \
   template <bool W, template <bool> class Archive> bool do_serialize(Archive<W> &_ser_ar) {_ser_ar.begin_object(); bool _ser_res = do_serialize_object(_ser_ar); _ser_ar.end_object(); return _ser_res; } \
-  template <bool W, template <bool> class Archive> bool do_serialize_object(Archive<W> &_ser_ar){ uint8_t s_current_version ATTRIBUTE_UNUSED = 0; uint8_t s_version ATTRIBUTE_UNUSED = 0; 
+  template <bool W, template <bool> class Archive> bool do_serialize_object(Archive<W> &_ser_ar){ uint8_t s_version ATTRIBUTE_UNUSED = 0;
 #define PREPARE_CUSTOM_VECTOR_SERIALIZATION(size, vec) ::serialization::detail::prepare_custom_vector_serialization(size, vec, typename Archive<W>::is_saving())
 
 #define END_SERIALIZE() return true;}
@@ -106,33 +106,21 @@ do { \
 #define VERSION(ver)                                       \
 do {                                                    \
   _ser_ar.tag("VERSION");                               \
-  if (!_ser_ar.stream().good()){break;}                 \
+  if (!_ser_ar.stream().good()) return false;          \
+  if (W) s_version = ver;                               \
   _ser_ar.serialize_varint(s_version);                   \
-  if (!_ser_ar.stream().good()) return false;           \
-  if(s_version > s_current_version) return false;       \
+  if (!_ser_ar.stream().good() || s_version != ver) return false;       \
 } while (0);
 
 #define VERSION_TO_MEMBER(last_ver, this_version_member)                                       \
 do {                                                    \
   _ser_ar.tag("VERSION");                               \
-  if (!_ser_ar.stream().good()){break;}                 \
+  if (!_ser_ar.stream().good()) return false;                 \
   _ser_ar.serialize_varint(this_version_member);        \
   if (!_ser_ar.stream().good()) return false;           \
-  if(this_version_member > last_ver) return false;      \
+  if(this_version_member != last_ver) return false;      \
   s_version = this_version_member;                      \
 } while (0);
-
-
-/*
-#define CURRENT_VERSION(v)                              \
-do {                                                    \
-  s_current_version = v;                                \
-  if (_ser_ar.is_saving_arch()) { s_version = v; }      \
-} while (0);
-*/
-
-#define END_VERSION_UNDER(x)                            \
-  if(s_version < x ) {return true;}
 
 
 #define BEGIN_VERSIONED_SERIALIZE(last_ver, this_version_member) \
@@ -255,57 +243,6 @@ std::string t_serializable_object_to_blob(const t_object& to)
   return b;
 }
 
-
-template<bool IsSaving, typename destination_t>
-struct transition_t {};
-
-template<typename destination_t>
-struct transition_t<true, destination_t>
-{
-  template <typename archive, typename origin_type>
-  static bool chain_serialize(archive &ar, const origin_type& origin_obj)
-  {
-    destination_t dst_obj = AUTO_VAL_INIT(dst_obj);
-    transition_convert(origin_obj, dst_obj);
-    return ::do_serialize(ar, dst_obj);//dst_obj.do_serialize(ar);
-  }
-
-  template <typename archive, typename origin_type>
-  static bool chain_serialize_object(archive &ar, const origin_type& origin_obj)
-  {
-    destination_t dst_obj = AUTO_VAL_INIT(dst_obj);
-    transition_convert(origin_obj, dst_obj);
-    return dst_obj.do_serialize_object(ar);
-  }
-};
-
-template<typename destination_t>
-struct transition_t<false, destination_t>
-{
-  template <typename archive, typename origin_type>
-  static bool chain_serialize(archive &ar, origin_type& origin_obj)
-  {
-    // TODO: consider using move semantic for temporary 'dst_obj'
-    destination_t dst_obj = AUTO_VAL_INIT(dst_obj);
-    //bool r = dst_obj.do_serialize(ar);
-    bool r = ::do_serialize(ar, dst_obj);
-    if (!r) return r;
-    return transition_convert(dst_obj, origin_obj);
-  }
-
-  template <typename archive, typename origin_type>
-  static bool chain_serialize_object(archive &ar, origin_type& origin_obj)
-  {
-    destination_t dst_obj = AUTO_VAL_INIT(dst_obj);
-    bool r = dst_obj.do_serialize_object(ar);
-    if (!r) return r;
-    return transition_convert(dst_obj, origin_obj);
-  }
-};
-
-#define CHAIN_TRANSITION_VER(tx_version, old_type)   if (tx_version == version) return transition_t<W, old_type>::chain_serialize_object(_ser_ar, *this);
-
-#define FIELD_TRANSITION_VER(transition_if_version_is_lower_than, field, old_type)   if (transition_if_version_is_lower_than > version) { _ser_ar.tag(#field); if (!transition_t<W, old_type>::chain_serialize(_ser_ar, field) || !_ser_ar.stream().good()) return false; } else { FIELD(field) }
 
 #include "serialize_basic_types.h"
 #include "string.h"

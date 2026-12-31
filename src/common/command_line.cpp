@@ -33,7 +33,6 @@ namespace command_line
   const arg_descriptor<bool>        arg_enable_offers_service  ( "enable-offers-service", "Enables marketplace feature", false);
   const arg_descriptor<std::string> arg_db_engine              ( "db-engine", "Specify database engine for storage. May be \"lmdb\"(default) or \"mdbx\"", ARG_DB_ENGINE_LMDB );
 
-  const arg_descriptor<bool>        arg_non_pruning_mode      ( "non-pruning-mode", "Enables a special operational mode with full retention of all tx signatures. Will terminate if the DB was previously in (normal) pruning mode. Use only if you know what you do.");
 
   const arg_descriptor<std::string>   arg_enable_tx_socks5_relay_proxy("enable-tx-socks5-relay-proxy", "Enable SOCKS5 relay proxy for Transactions", "");
   const arg_descriptor<std::string>   arg_tx_relay_url("tx-relay-url", "Override base URL used to send tx via proxy when --enable-tx-socks5-relay-proxy is set", "");

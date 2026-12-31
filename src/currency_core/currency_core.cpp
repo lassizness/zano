@@ -60,10 +60,6 @@ namespace currency
     m_critical_error_handler = handler;
   }
   //-----------------------------------------------------------------------------------
-  bool core::set_checkpoints(checkpoints&& chk_pts)
-  {
-    return m_blockchain_storage.set_checkpoints(std::move(chk_pts));
-  }
   //-----------------------------------------------------------------------------------
   void core::init_options(boost::program_options::options_description& desc)
   {

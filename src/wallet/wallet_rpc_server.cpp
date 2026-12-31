@@ -606,16 +606,7 @@ namespace tools
       }
       ctp.extra.emplace_back(std::move(data));
     }
-    if (req.service_entries_permanent)
-    {
-      //put it to extra
-      ctp.extra.insert(ctp.extra.end(), req.service_entries.begin(), req.service_entries.end());
-    }
-    else
-    {
-      //put it to attachments
-      ctp.attachments.insert(ctp.attachments.end(), req.service_entries.begin(), req.service_entries.end());
-    }
+    ctp.attachments.insert(ctp.attachments.end(), req.service_entries.begin(), req.service_entries.end());
 
     auto cb_get_address = [&](const std::string& address, currency::address_v& addr_v, std::string& embedded_payment_id) -> bool {
       if (!w.get_wallet()->get_transfer_address(address, addr_v, embedded_payment_id))

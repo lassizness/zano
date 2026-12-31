@@ -169,7 +169,7 @@ namespace boost
     template <class Archive>
     inline void serialize(Archive &a, currency::block &b, const boost::serialization::version_type ver)
     {
-      if (ver < CURRENT_BLOCK_ARCHIVE_VER)
+      if (ver != CURRENT_BLOCK_ARCHIVE_VER)
       {
         throw std::runtime_error("wrong block serialization version");
       }

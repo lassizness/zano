@@ -559,11 +559,7 @@ bool wallets_manager::init_local_daemon()
     if (ph) ph->on_clear_events();
   }
 
-  currency::checkpoints checkpoints;
-  res = currency::create_checkpoints(checkpoints);
-  CHECK_AND_ASSERT_MES(res, false, "Failed to initialize checkpoints");
-  res = m_ccore.set_checkpoints(std::move(checkpoints));
-  CHECK_AND_ASSERT_AND_SET_GUI(res, "Failed to initialize core: set_checkpoints failed");
+
 
   //initialize objects
   LOG_PRINT_L0("Initializing p2p server...");
@@ -572,8 +568,6 @@ bool wallets_manager::init_local_daemon()
   CHECK_AND_ASSERT_AND_SET_GUI(res, "Failed to initialize p2p server.");
   LOG_PRINT_L0("P2p server initialized OK on port: " << m_p2psrv.get_this_peer_port());
 
-  //LOG_PRINT_L0("Starting UPnP");
-  //upnp_helper.run_port_mapping_loop(p2psrv.get_this_peer_port(), p2psrv.get_this_peer_port(), 20*60*1000);
 
   LOG_PRINT_L0("Initializing currency protocol...");
   m_pview->update_daemon_status(dsi);

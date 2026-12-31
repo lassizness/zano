@@ -1908,7 +1908,7 @@ bool simple_wallet::transfer_impl(const std::vector<std::string> &args_, uint64_
   }
   else
   {
-    success_msg_writer(true) << "Transaction prepared for signing and saved into \"zano_tx_unsigned\" file, use full wallet to sign transfer and then use \"submit_transfer\" on this wallet to broadcast the transaction to the network";
+    success_msg_writer(true) << "Transaction prepared for signing and saved into \"cryptoplatform_tx_unsigned\" file, use full wallet to sign transfer and then use \"submit_transfer\" on this wallet to broadcast the transaction to the network";
   }  
   SIMPLE_WALLET_CATCH_TRY_ENTRY()
 
@@ -3043,7 +3043,7 @@ bool simple_wallet::sweep_below(const std::vector<std::string> &args)
   size_t outs_total = 0, outs_swept = 0;
   uint64_t amount_total = 0, amount_swept = 0;
   currency::transaction result_tx{};
-  std::string filename = "zano_tx_unsigned";
+  std::string filename = "cryptoplatform_tx_unsigned";
   m_wallet->sweep_below(asset_id, fake_outs_count, addr, amount, integrated_payment_id, fee, max_inputs, min_outputs, outs_total, amount_total, outs_swept, amount_swept, &result_tx, &filename);
 
   success_msg_writer(false) << outs_swept << " outputs (" << print_money_brief(amount_swept, decimal_point) << " coins) of " << outs_total << " total (" << print_money_brief(amount_total, decimal_point)

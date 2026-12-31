@@ -17,7 +17,6 @@ using namespace epee;
 #include "crypto/hash.h"
 #include "console_handler.h"
 #include "p2p/net_node.h"
-#include "currency_core/checkpoints_create.h"
 #include "currency_core/currency_core.h"
 #include "rpc/core_rpc_server.h"
 #include "stratum/stratum_server.h"
@@ -362,11 +361,7 @@ int main(int argc, char* argv[])
     CHECK_AND_ASSERT_MES(res, 1, "Failed to initialize core: resync_market");
   }
 
-  currency::checkpoints checkpoints;
-  res = currency::create_checkpoints(checkpoints);
-  CHECK_AND_ASSERT_MES(res, 1, "Failed to initialize checkpoints");
-  res = ccore.set_checkpoints(std::move(checkpoints));
-  CHECK_AND_ASSERT_MES(res, 1, "Failed to initialize core");
+
 
 
   //do full warp mode if needed

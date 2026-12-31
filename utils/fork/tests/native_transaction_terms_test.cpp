@@ -181,8 +181,30 @@ bool check_native_proof_fixture(native_proof_mode mode)
   return true;
 }
 
+struct fixed_version_fixture
+{
+  uint64_t payload = 42;
+  BEGIN_SERIALIZE_OBJECT()
+    VERSION(1)
+    FIELD(payload)
+  END_SERIALIZE()
+};
+
 int main()
 {
+  fixed_version_fixture fixture{}, decoded{};
+  std::string versioned_blob;
+  if (!t_serializable_object_to_blob(fixture, versioned_blob) || versioned_blob.empty() ||
+      static_cast<unsigned char>(versioned_blob.front()) != 1 ||
+      !t_unserializable_object_from_blob(decoded, versioned_blob) || decoded.payload != fixture.payload)
+    return 40;
+  for (char rejected : {char(0), char(2)})
+  {
+    versioned_blob.front() = rejected;
+    if (t_unserializable_object_from_blob(decoded, versioned_blob))
+      return 41;
+  }
+
   // Removed tags must be rejected before attempting to decode their payload.
   if (!rejects_removed_tag<txin_v>(1) ||
       !rejects_removed_tag<txin_v>(2) ||

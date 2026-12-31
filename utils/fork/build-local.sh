@@ -20,7 +20,6 @@ else
   [[ -n "$report" && -f "$report" ]] || { echo "Set FORK_DEVNET_GENESIS_REPORT to a local devnet report" >&2; exit 2; }
   report="$(cd "$(dirname "$report")" && pwd)/$(basename "$report")"
 fi
-command -v python3 >/dev/null || { echo "Missing python3" >&2; exit 1; }
 tests=FALSE
 if [[ "$mode" == test || "$mode" == all ]]; then
   tests=TRUE
@@ -54,7 +53,7 @@ printf 'BOOST_ROOT=%s\nOPENSSL_ROOT_DIR=%s\n' "$BOOST_ROOT" "$OPENSSL_ROOT_DIR" 
 cmake -S "$root" -B "$build_dir" \
   -DCMAKE_BUILD_TYPE=Release -DBUILD_NATIVE_TESTS="$tests" \
   -DFORK_DEVNET="$devnet" -DFORK_DEVNET_GENESIS_REPORT="$report" \
-  -DTESTNET=FALSE -DSTATIC=TRUE -DUSE_BITCOIN_SECP256K1_FOR_ECDSA=FALSE \
+  -DSTATIC=TRUE -DUSE_BITCOIN_SECP256K1_FOR_ECDSA=FALSE \
   -DBOOST_ROOT="$BOOST_ROOT" -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" \
   2>&1 | tee "$build_dir/configure.log"
 

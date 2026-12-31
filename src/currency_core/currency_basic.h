@@ -283,7 +283,6 @@ namespace currency
 //       BOOST_SERIALIZE(blinded_asset_id)
 //       BOOST_SERIALIZE(encrypted_amount)
 //       BOOST_SERIALIZE(mix_attr)
-//       BOOST_END_VERSION_UNDER(1)
 //       BOOST_SERIALIZE(encrypted_payment_id)
 //       BOOST_SERIALIZE(version)
 //     END_BOOST_SERIALIZATION_TOTAL_FIELDS(8)
@@ -554,9 +553,7 @@ namespace currency
     crypto::public_key  owner = currency::null_pkey; // consider premultipling by 1/8
     bool                hidden_supply = false;
     uint8_t             version = ASSET_DESCRIPTOR_BASE_CURRENT_VERSION;
-    //version 1 members
     boost::optional<crypto::eth_public_key> owner_eth_pub_key; // note: the size is 33 bytes (if present) // NOTE: using boost::optional instead of std::optional because of the Boost compilation issue: https://github.com/boostorg/serialization/issues/319 -- sowle
-    //version 2 members
     std::vector<asset_descriptor_base_etc_fields> etc;  //container for future use if we would be adding some optional parameters that is not known yet, but without mess related to format version
 
 
@@ -576,6 +573,8 @@ namespace currency
 
      BOOST_SERIALIZATION_CURRENT_ARCHIVE_VER(3)
      BEGIN_BOOST_SERIALIZATION()
+      if (ver != current_boost_version_serialization_version)
+        throw std::runtime_error("Unsupported asset archive");
       BOOST_CHAIN_TO_CRYPTO_SERIALIZATION()
      END_BOOST_SERIALIZATION_TOTAL_FIELDS(11)
 
@@ -677,7 +676,6 @@ namespace currency
     //BEGIN_BOOST_SERIALIZATION()
     //  BOOST_SERIALIZE(opt_amount_commitment_composition_proof)
     //  BOOST_SERIALIZE(opt_amount_commitment_g_proof)
-    //  BOOST_END_VERSION_UNDER(1)
     //  BOOST_SERIALIZE(version)
     //END_BOOST_SERIALIZATION_TOTAL_FIELDS(3)
   };
@@ -696,7 +694,6 @@ namespace currency
     
     //BEGIN_BOOST_SERIALIZATION()
     //  BOOST_SERIALIZE(gss)
-    //  BOOST_END_VERSION_UNDER(1)
     //  BOOST_SERIALIZE(version)
     //END_BOOST_SERIALIZATION_TOTAL_FIELDS(2)
   };
@@ -878,8 +875,9 @@ namespace currency
     END_SERIALIZE()
 
 
-    BOOST_SERIALIZATION_CURRENT_ARCHIVE_VER(1)
     BEGIN_BOOST_SERIALIZATION()
+      if (ver != 0)
+        throw std::runtime_error("Unsupported transaction archive");
       BOOST_CHAIN_TO_CRYPTO_SERIALIZATION()
     END_BOOST_SERIALIZATION()
   };
@@ -1011,12 +1009,7 @@ POD_MAKE_HASHABLE(currency, compact_account_public_address);
 
 
 
-//LOOP_BACK_BOOST_SERIALIZATION_VERSION(currency::asset_descriptor_operation);
 LOOP_BACK_BOOST_SERIALIZATION_VERSION(currency::asset_descriptor_base);
-//LOOP_BACK_BOOST_SERIALIZATION_VERSION(currency::asset_operation_proof);
-//LOOP_BACK_BOOST_SERIALIZATION_VERSION(currency::asset_operation_ownership_proof);
-//LOOP_BACK_BOOST_SERIALIZATION_VERSION(currency::transaction);
-//LOOP_BACK_BOOST_SERIALIZATION_VERSION(currency::tx_out_zarcanum);
 
 
 // txin_v variant currency

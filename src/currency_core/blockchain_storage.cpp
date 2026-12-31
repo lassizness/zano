@@ -68,7 +68,6 @@ using namespace currency;
 #define BLOCKCHAIN_STORAGE_CONTAINER_ASSETS                  "assets"
 
 #define BLOCKCHAIN_STORAGE_OPTIONS_ID_CURRENT_BLOCK_CUMUL_SZ_LIMIT          0
-#define BLOCKCHAIN_STORAGE_OPTIONS_ID_CURRENT_PRUNED_RS_HEIGHT              1
 #define BLOCKCHAIN_STORAGE_OPTIONS_ID_LAST_WORKED_VERSION                   2
 #define BLOCKCHAIN_STORAGE_OPTIONS_ID_STORAGE_MAJOR_COMPATIBILITY_VERSION   3 //DON'T CHANGE THIS, if you need to resync db change BLOCKCHAIN_STORAGE_MAJOR_COMPATIBILITY_VERSION
 #define BLOCKCHAIN_STORAGE_OPTIONS_ID_STORAGE_MINOR_COMPATIBILITY_VERSION   4 //mismatch here means some reinitializations
@@ -97,16 +96,13 @@ blockchain_storage::blockchain_storage(tx_memory_pool& tx_pool) :m_db(nullptr, m
                                                                  m_db_addr_to_default_alias(m_db),
                                                                  m_read_lock(m_rw_lock),
                                                                  m_db_current_block_cumul_sz_limit(BLOCKCHAIN_STORAGE_OPTIONS_ID_CURRENT_BLOCK_CUMUL_SZ_LIMIT, m_db_solo_options),
-                                                                 m_db_current_pruned_rs_height(BLOCKCHAIN_STORAGE_OPTIONS_ID_CURRENT_PRUNED_RS_HEIGHT, m_db_solo_options),
                                                                  m_db_last_worked_version(BLOCKCHAIN_STORAGE_OPTIONS_ID_LAST_WORKED_VERSION, m_db_solo_options),
                                                                  m_db_storage_major_compatibility_version(BLOCKCHAIN_STORAGE_OPTIONS_ID_STORAGE_MAJOR_COMPATIBILITY_VERSION, m_db_solo_options),
                                                                  m_db_storage_minor_compatibility_version(BLOCKCHAIN_STORAGE_OPTIONS_ID_STORAGE_MINOR_COMPATIBILITY_VERSION, m_db_solo_options),
                                                                  m_db_major_failure(BLOCKCHAIN_STORAGE_OPTIONS_ID_MAJOR_FAILURE, m_db_solo_options),
                                                                  m_db_per_block_gindex_incs(m_db),
                                                                  m_tx_pool(tx_pool), 
-                                                                 m_is_in_checkpoint_zone(false), 
                                                                  m_is_blockchain_storing(false), 
-                                                                 m_is_irreverseble_prunning_on(false),
                                                                  m_core_runtime_config(get_default_core_runtime_config()),
                                                                  //m_bei_stub(AUTO_VAL_INIT(m_bei_stub)),
                                                                  m_event_handler(&m_event_handler_stub), 
@@ -117,8 +113,7 @@ blockchain_storage::blockchain_storage(tx_memory_pool& tx_pool) :m_db(nullptr, m
                                                                  m_deinit_is_done(false), 
                                                                  m_cached_next_pow_difficulty(0), 
                                                                  m_cached_next_pos_difficulty(0), 
-                                                                 m_blockchain_launch_timestamp(0),
-                                                                 m_non_pruning_mode_enabled(false)
+                                                                 m_blockchain_launch_timestamp(0)
 
 {
   m_services_mgr.set_core_runtime_config(m_core_runtime_config);
@@ -161,7 +156,6 @@ void blockchain_storage::init_options(boost::program_options::options_descriptio
 {
   command_line::add_arg(desc, arg_db_cache_l1);
   command_line::add_arg(desc, arg_db_cache_l2);
-  command_line::add_arg(desc, command_line::arg_non_pruning_mode);
 }
 //------------------------------------------------------------------
 uint64_t blockchain_storage::get_block_h_older_then(uint64_t timestamp) const 
@@ -270,13 +264,6 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
   {
     LOG_ERROR("Failed to initialize instance");
     return false;
-  }
-
-  bool npm_env_enabled = false;
-  m_non_pruning_mode_enabled = tools::is_non_pruning_mode_enabled(vm, &npm_env_enabled);
-  if (m_non_pruning_mode_enabled)
-  {
-    LOG_PRINT_CYAN("*** Non-pruning mode ENABLED" << (npm_env_enabled ? " (via an environment variable)" : "") << ". This build will allways retain all transaction data regardless of checkpoints. The DB is expected to have all data and will be verified soon.", LOG_LEVEL_0);
   }
 
   uint64_t cache_size_l1 = CACHE_SIZE;
@@ -389,51 +376,6 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
     LOG_LEVEL_0);
 
 
-  if (m_non_pruning_mode_enabled)
-  {
-    size_t txs = 0;
-    size_t pruned_txs = 0;
-    size_t signatures = 0;
-    size_t attachments = 0;
-
-    uint64_t last_block_height = m_db_blocks.size() > 0 ? m_db_blocks.size() - 1 : 0;
-
-    LOG_PRINT_CYAN("The blockchain will be scanned now; it takes a while, please wait...", LOG_LEVEL_0);
-
-    for (uint64_t height = 0; height <= last_block_height; height++)
-    {
-      auto vptr = m_db_blocks[height];
-      CHECK_AND_ASSERT_MES(vptr.get(), false, "Failed to get block on height");
-
-      for (const auto& h : vptr->bl.tx_hashes)
-      {
-        auto it = m_db_transactions.find(h);
-        CHECK_AND_ASSERT_MES(it != m_db_transactions.end(), false, "failed to find transaction " << h << " in blockchain index, in block on height = " << height);
-        CHECK_AND_ASSERT_MES(it->m_keeper_block_height == height, false,
-          "failed to validate extra check, it->second.m_keeper_block_height = " << it->m_keeper_block_height <<
-          "is mot equal to height = " << height << " in blockchain index, for block on height = " << height);
-
-        if (it->tx.signatures.size() == 0)
-        {
-          pruned_txs += 1;
-          CHECK_AND_ASSERT_THROW_MES(false, "found pruned tx " << h << ", non pruning mode couldn't be activated on pruned DB, terminating...");
-        }
-
-        txs += 1;
-        signatures += it->tx.signatures.size();
-        attachments += it->tx.attachment.size();
-      }
-    }
-
-    LOG_PRINT_CYAN(ENDL << "blockchain (non)pruning status:" << ENDL <<
-      "  last block height: " << last_block_height << ENDL <<
-      "  total txs:         " << txs << ENDL <<
-      "  pruned txs:        " << pruned_txs << ENDL <<
-      "  total signatures:  " << signatures << ENDL <<
-      "  total attachments: " << attachments << ENDL <<
-      ENDL << "Blockchain DB was successfully scanned for pruned txs.", LOG_LEVEL_0);
-  }
-
   return true;
 }
 
@@ -478,93 +420,6 @@ bool blockchain_storage::pop_block_from_blockchain(transactions_map& onboard_tra
   m_db_blocks.pop_back();
 
   on_block_removed(*bei_ptr);
-  return true;
-}
-//------------------------------------------------------------------
-bool blockchain_storage::set_checkpoints(checkpoints&& chk_pts) 
-{
-  m_checkpoints = chk_pts;
-  try
-  {
-    auto db_tx_ptr = m_db.begin_transaction_obj();
-    if (m_db_blocks.size() < m_checkpoints.get_top_checkpoint_height())
-      m_is_in_checkpoint_zone = !m_non_pruning_mode_enabled; // set to true unless non-pruning mode is on
-    prune_ring_signatures_and_attachments_if_need();
-    db_tx_ptr->commit_transaction();
-    return true;
-  }
-  catch (const std::exception& ex)
-  {
-    LOG_ERROR("UNKNOWN EXCEPTION WHILE SETTING CHECKPOINTS: " << ex.what());
-    return false;
-  }
-  catch (...)
-  {
-    LOG_ERROR("UNKNOWN EXCEPTION WHILE SETTING CHECKPOINTS.");
-    return false;
-  }
-  
-}
-//------------------------------------------------------------------
-bool blockchain_storage::prune_ring_signatures_and_attachments(uint64_t height, uint64_t& transactions_pruned, uint64_t& signatures_pruned, uint64_t& attachments_pruned)
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-  CHECK_AND_ASSERT_MES(!m_non_pruning_mode_enabled, false, "cannot prune while non-pruning mode is enabled");
-
-  CHECK_AND_ASSERT_MES(height < m_db_blocks.size(), false, "prune_ring_signatures called with wrong parameter: " << height << ", m_blocks.size() = " << m_db_blocks.size());
-  auto vptr = m_db_blocks[height];
-  CHECK_AND_ASSERT_MES(vptr.get(), false, "Failed to get block on height");
-
-  for (const auto& h : vptr->bl.tx_hashes)
-  {
-    auto it = m_db_transactions.find(h);
-    CHECK_AND_ASSERT_MES(it != m_db_transactions.end(), false, "failed to find transaction " << h << " in blockchain index, in block on height = " << height);    
-
-
-    CHECK_AND_ASSERT_MES(it->m_keeper_block_height == height, false, 
-      "failed to validate extra check, it->second.m_keeper_block_height = " << it->m_keeper_block_height  << 
-      "is mot equal to height = " << height << " in blockchain index, for block on height = " << height);
-    
-    transaction_chain_entry lolcal_chain_entry = *it;
-    signatures_pruned = lolcal_chain_entry.tx.signatures.size();
-    lolcal_chain_entry.tx.signatures.clear();
-        
-    attachments_pruned += lolcal_chain_entry.tx.attachment.size();
-    lolcal_chain_entry.tx.attachment.clear();
-
-    //reassign to db
-    m_db_transactions.set(h, lolcal_chain_entry);
-
-    ++transactions_pruned;
-  }
-  return true;
-}
-//------------------------------------------------------------------
-bool blockchain_storage::prune_ring_signatures_and_attachments_if_need()
-{
-  CRITICAL_REGION_LOCAL(m_read_lock);
-
-  if (m_non_pruning_mode_enabled)
-    return true;
-
-  // Pruning is temporary disabled to avoid unnecessary load delays. TODO: re-enable in future together with the checkpoints -- sowle
-  /*
-  uint64_t top_block_height = get_top_block_height();
-  uint64_t pruning_end_height = m_checkpoints.get_checkpoint_before_height(top_block_height);
-  if (pruning_end_height > m_db_current_pruned_rs_height)
-  {
-    LOG_PRINT_CYAN("Starting pruning ring signatues and attachments from height " << m_db_current_pruned_rs_height + 1 << " to height " << pruning_end_height
-      << " (" << pruning_end_height - m_db_current_pruned_rs_height << " blocks), top block height is " << top_block_height, LOG_LEVEL_0);
-    uint64_t tx_count = 0, sig_count = 0, attach_count = 0;
-    for(uint64_t height = m_db_current_pruned_rs_height + 1; height <= pruning_end_height; height++)
-    {
-      bool res = prune_ring_signatures_and_attachments(height, tx_count, sig_count, attach_count);
-      CHECK_AND_ASSERT_MES(res, false, "failed to prune_ring_signatures_and_attachments for height = " << height);
-    }
-    m_db_current_pruned_rs_height = pruning_end_height;
-    LOG_PRINT_CYAN("Transaction pruning finished: " << sig_count << " signatures and " << attach_count << " attachments released in " << tx_count << " transactions.", LOG_LEVEL_0);
-  }
-  */
   return true;
 }
 //------------------------------------------------------------------
@@ -659,7 +514,7 @@ bool blockchain_storage::purge_transaction_from_blockchain(const crypto::hash& t
   CHECK_AND_ASSERT_MES(r, false, "failed to unprocess_blockchain_tx_extra for tx " << tx_id);
 
   bool added_to_the_pool = false;
-  if(!m_is_irreverseble_prunning_on && !is_coinbase(tx))
+  if(!is_coinbase(tx))
   {
     currency::tx_verification_context tvc = AUTO_VAL_INIT(tvc);
     added_to_the_pool = m_tx_pool.add_tx(tx, tvc, true, true);
@@ -1234,7 +1089,7 @@ bool blockchain_storage::validate_miner_transaction(const transaction& miner_tx,
   uint64_t block_reward = block_reward_without_fee;
   // Native transaction fees are burned.
 
-  crypto::hash miner_tx_id = get_transaction_hash(miner_tx); // used in the input context for the proofs for txs ver >= 2
+  crypto::hash miner_tx_id = get_transaction_hash(miner_tx); // Used in the proof input context
   if (!check_tx_balance(miner_tx, miner_tx_id, block_reward))
   {
     LOG_ERROR("coinbase transaction balance check failed. Block reward is " << print_money_brief(block_reward) << " (" << print_money(block_reward_without_fee) << "+" << print_money(fee) << "), tx:");
@@ -1585,13 +1440,6 @@ bool blockchain_storage::purge_altblock_keyimages_from_big_heap(const block& b, 
 bool blockchain_storage::handle_alternative_block(const block& b, const crypto::hash& id, block_verification_context& bvc)
 {
   uint64_t coinbase_height = get_block_height(b);
-  if (m_checkpoints.is_height_passed_zone(coinbase_height, get_top_block_height()))
-  {
-    LOG_PRINT_RED_L0("Block with id: " << id << "[" << coinbase_height << "]" << ENDL << " for alternative chain, is under checkpoint zone, declined");
-    bvc.m_verification_failed = true;
-    return false;
-  }
-
   TRY_ENTRY();
 
 
@@ -1694,21 +1542,6 @@ bool blockchain_storage::handle_alternative_block(const block& b, const crypto::
     CHECK_AND_ASSERT_MES_CUSTOM(coinbase_height == abei.height, false, bvc.m_verification_failed = true, "block coinbase height doesn't match with altchain height, declined");
     uint64_t connection_height = alt_chain.size() ? alt_chain.front()->second.height:abei.height;
     CHECK_AND_ASSERT_MES_CUSTOM(connection_height, false, bvc.m_verification_failed = true, "INTERNAL ERROR: Wrong connection_height==0 in handle_alternative_block");
-
-    if (!m_checkpoints.is_in_checkpoint_zone(abei.height))
-    {
-      m_is_in_checkpoint_zone = false;
-    }
-    else
-    {
-      m_is_in_checkpoint_zone = !m_non_pruning_mode_enabled; // set to true unless non-pruning mode is on
-      if (!m_checkpoints.check_block(abei.height, id))
-      {
-        LOG_ERROR("CHECKPOINT VALIDATION FAILED");
-        bvc.m_verification_failed = true;
-        return false;
-      }
-    }
 
     bool pos_block = is_pos_block(abei.bl);
 
@@ -4648,7 +4481,6 @@ bool blockchain_storage::check_tx_inputs(const transaction& tx, const crypto::ha
   TIME_MEASURE_FINISH_PD(tx_check_inputs_loop);
 
   TIME_MEASURE_START_PD(tx_check_inputs_attachment_check);
-  if (!m_is_in_checkpoint_zone)
   {
     CHECK_AND_ASSERT_MES(tx.signatures.size() == sig_index, false, "tx signatures count differs from inputs");
     if (!(get_tx_flags(tx) & TX_FLAG_SIGNATURE_MODE_SEPARATE))
@@ -4776,8 +4608,6 @@ bool blockchain_storage::check_tx_input(const transaction& tx, size_t in_index, 
     return false;
   }
 
-  if (m_is_in_checkpoint_zone) // TODO @#@# reconsider placement of this check
-    return true;
 
   // here we don't need to check zc_in.k_image validity because it is checked in verify_CLSAG_GG()
 
@@ -5398,19 +5228,6 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
     return false;
   }
 
-  if (m_checkpoints.is_in_checkpoint_zone(get_current_blockchain_size()))
-  {
-    m_is_in_checkpoint_zone = !m_non_pruning_mode_enabled; // set to true unless non-pruning mode is on
-    if (!m_checkpoints.check_block(get_current_blockchain_size(), id))
-    {
-      LOG_ERROR("CHECKPOINT VALIDATION FAILED @ " << height);
-      bvc.m_verification_failed = true;
-      return false;
-    }
-  }
-  else
-    m_is_in_checkpoint_zone = false;
-
   crypto::hash proof_hash = null_hash;
   uint64_t pos_coinstake_amount = UINT64_MAX; 
   wide_difficulty_type this_coin_diff = 0;
@@ -5531,16 +5348,8 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
 
     append_per_block_increments_for_tx(tx, gindices);
     
-    //If we under checkpoints, attachments, ring signatures and proofs should be pruned    
-    if(m_is_in_checkpoint_zone)
-    {
-      tx.attachment.clear();
-      tx.signatures.clear();
-      tx.proofs.clear();
-    }
     currency::tx_verification_context tvc = AUTO_VAL_INIT(tvc);
     //std::vector<crypto::point_t&> tx_outs_commitments;
-    if (!m_is_in_checkpoint_zone)
     {
       auto cleanup = [&](){ 
         m_tx_pool.add_tx(tx, tvc, true, true);
@@ -5640,12 +5449,6 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
       return false;
     }
 
-    if (m_is_in_checkpoint_zone)
-    {
-      //Override cumulative block size with value from coinbase extra for blocks in checkpoint zone to avoid possible mismatches due to pruning of old transactions attachments, signatures and proofs under checkpoints
-      cumulative_block_size = ecbs.v;
-    }
-    else
     {
       if (cumulative_block_size != ecbs.v)
       {
@@ -5667,7 +5470,6 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
     return false;
   }
 
-  if (!m_is_in_checkpoint_zone)
   {
     TIME_MEASURE_START_PD(validate_miner_transaction_time);
     if (!validate_miner_transaction(bl.miner_tx, fee_summary, block_reward_without_fee))
@@ -5723,7 +5525,7 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
 
   //////////////////////////////////////////////////////////////////////////
 
-  //old style cumulative difficulty collecting
+  // Cumulative difficulty for the current proof type
 
   //precise difficulty - difficulty used to calculate next difficulty
   uint64_t last_x_h = get_last_x_block_height(is_pos_bl);

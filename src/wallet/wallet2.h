@@ -775,7 +775,7 @@ private:
     const crypto::public_key& out_get_pub_key(const currency::tx_out_v& out_t);
     bool add_required_native_input(assets_selection_context& needed_money_map, uint64_t fake_outputs_count, std::vector<uint64_t>& selected_indexes);
 
-    void push_alias_info_to_extra_according_to_hf_status(const currency::extra_alias_entry& ai, std::vector<currency::extra_v>& extra);
+    void append_alias_entry(const currency::extra_alias_entry& ai, std::vector<currency::extra_v>& extra);
     void remove_transfer_from_gindex_map(uint64_t tid);
     uint64_t get_alias_cost(const std::string& alias);
     void append_heights_with_distribution(std::vector<uint64_t>& heights, size_t oversample, uint64_t preincluded_height, uint64_t min_height, decoy_selection_generator::dist_kind kind) const;
@@ -860,26 +860,6 @@ private:
 
 BOOST_CLASS_VERSION(tools::wallet2, WALLET_FILE_SERIALIZATION_VERSION)
 
-namespace boost
-{
-  namespace serialization
-  {
-
-//     template <class Archive>
-//     inline void serialize(Archive &a, tools::transfer_details &x, const boost::serialization::version_type ver)
-//     {
-//       a & x.m_global_output_index;
-//       a & x.m_key_image;
-//       a & static_cast<tools::transfer_details_base&>(x);
-//       if (ver < 3)
-//         return;
-//     }
-
-    
-
-
-  }
-}
 
 namespace tools
 {

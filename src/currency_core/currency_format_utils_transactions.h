@@ -325,7 +325,6 @@ namespace currency
       FIELD(tx_key.sec)
       FIELD(tx_pub_key_p)
       
-      END_VERSION_UNDER(1)
 
       FIELD(tx_outs_attr)
     END_SERIALIZE()

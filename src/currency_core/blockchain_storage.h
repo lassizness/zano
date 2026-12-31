@@ -37,7 +37,6 @@
 #include "currency_core/currency_format_utils.h"
 #include "verification_context.h"
 #include "crypto/hash.h"
-#include "checkpoints.h"
 #include "core_runtime_config.h"
 #include "dispatch_core_events.h"
 #include "bc_attachments_service_manager.h"
@@ -198,11 +197,8 @@ namespace currency
     bool deinit();
     static void init_options(boost::program_options::options_description& desc);
 
-    bool set_checkpoints(checkpoints&& chk_pts);
 
     //TODO: set this method to const
-    checkpoints& get_checkpoints() { return m_checkpoints; }
-    bool is_in_checkpoint_zone() const { return m_is_in_checkpoint_zone; }
    
     //------------- modifying members --------------
     bool add_new_block(const block& bl_, block_verification_context& bvc);
@@ -323,8 +319,6 @@ namespace currency
     uint64_t get_current_hashrate(size_t aprox_count)const;
     uint64_t get_seconds_between_last_n_block(size_t n)const;
     boost::multiprecision::uint128_t total_coins()const;
-    bool is_non_pruning_mode_enabled() const { return m_non_pruning_mode_enabled; }
-    void override_non_pruning_mode_state_after_init(bool enabled) { m_non_pruning_mode_enabled = enabled; } // primarally for tests, consider moving into core runtime config in future
     uint64_t get_tx_fee_median()const;
     uint64_t get_tx_fee_window_value_median() const;
     uint64_t get_tx_expiration_median() const;
@@ -549,7 +543,6 @@ namespace currency
     key_images_container m_db_spent_keys;
     solo_options_container m_db_solo_options;
     tools::db::solo_db_value<uint64_t, uint64_t, solo_options_container> m_db_current_block_cumul_sz_limit;
-    tools::db::solo_db_value<uint64_t, uint64_t, solo_options_container> m_db_current_pruned_rs_height;
     tools::db::solo_db_value<uint64_t, std::string, solo_options_container, true> m_db_last_worked_version;
     tools::db::solo_db_value<uint64_t, uint64_t, solo_options_container> m_db_storage_major_compatibility_version;
     tools::db::solo_db_value<uint64_t, uint64_t, solo_options_container> m_db_storage_minor_compatibility_version;
@@ -572,14 +565,10 @@ namespace currency
     std::unordered_map<crypto::hash, size_t> m_alternative_chains_txs; // tx_id -> how many alt blocks it related to (always >= 1)
     std::unordered_map<crypto::key_image, std::list<crypto::hash>> m_altblocks_keyimages; // key image -> list of alt blocks hashes where it appears in inputs
 
-    std::atomic<bool> m_is_in_checkpoint_zone;
     std::atomic<bool> m_is_blockchain_storing;
-    std::atomic<bool> m_is_irreverseble_prunning_on;
-    bool m_non_pruning_mode_enabled;
 
     std::string m_config_folder;
     //events
-    checkpoints m_checkpoints;
     mutable core_runtime_config m_core_runtime_config;
     mutable i_core_event_handler* m_event_handler;
     mutable i_core_event_handler m_event_handler_stub;
@@ -681,8 +670,6 @@ namespace currency
 
     void fill_addr_to_alias_dict();
     //bool resync_spent_tx_flags();
-    bool prune_ring_signatures_and_attachments_if_need();
-    bool prune_ring_signatures_and_attachments(uint64_t height, uint64_t& transactions_pruned, uint64_t& signatures_pruned, uint64_t& attachments_pruned);
 
     template<class visitor_t>
     bool enum_blockchain(visitor_t& v, const alt_chain_type& alt_chain = alt_chain_type(), uint64_t split_height = 0) const;

@@ -30,6 +30,7 @@ int main()
   using transfer = tools::wallet_public::COMMAND_RPC_TRANSFER::request;
   assert(!accepts<transfer>(R"({"payment_id":""})"));
   assert(!accepts<transfer>(R"({"unlock_time":0})"));
+  assert(!accepts<transfer>(R"({"service_entries_permanent":true})"));
   using sweep = tools::wallet_public::COMMAND_SWEEP_BELOW::request;
   assert(!accepts<sweep>(R"({"payment_id_hex":""})"));
   assert(!accepts<currency::pos_entry>(R"({"stake_unlock_time":0})"));

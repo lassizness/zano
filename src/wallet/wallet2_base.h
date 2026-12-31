@@ -386,13 +386,14 @@ namespace tools
 
     BOOST_SERIALIZATION_CURRENT_ARCHIVE_VER(3)
     BEGIN_BOOST_SERIALIZATION()
+      if (ver != current_boost_version_serialization_version)
+        throw std::runtime_error("Unsupported transfer archive");
       BOOST_SERIALIZE(m_ptx_wallet_info)
       BOOST_SERIALIZE(m_internal_output_index)
       BOOST_SERIALIZE(m_flags)
       BOOST_SERIALIZE(m_spent_height)
       BOOST_SERIALIZE(m_amount)
       BOOST_SERIALIZE(m_zc_info_ptr)
-      BOOST_END_VERSION_UNDER(3)
       BOOST_SERIALIZE(m_payment_id)
     END_BOOST_SERIALIZATION_TOTAL_FIELDS(7)
   };
@@ -414,6 +415,8 @@ namespace tools
 
     BOOST_SERIALIZATION_CURRENT_ARCHIVE_VER(4)
     BEGIN_BOOST_SERIALIZATION()
+      if (ver != current_boost_version_serialization_version)
+        throw std::runtime_error("Unsupported transfer detail archive");
       BOOST_SERIALIZE(m_global_output_index)
       BOOST_SERIALIZE(m_key_image)
       BOOST_SERIALIZE_BASE_CLASS(transfer_details_base)

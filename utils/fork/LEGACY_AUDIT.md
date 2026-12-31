@@ -11,9 +11,11 @@ The native branch is an independent development network, not a released mainnet.
 | Encryption | CPA1/OpenSSL is the sole active encryption format. Removed internal ChaCha stream, legacy KDF and its bypass, encrypted wallet files/archives, local app config and wallet-data RPC replaced by authenticated, domain-separated AEAD; mandatory scrypt for password-protected local storage. |
 | Wallet | Only current archive accepted; previous wallet files deliberately not auto-migrated. Current confidential output indexes and selection only; removed old transparent amount buckets and mixed-input fallback. Seed format itself unchanged. |
 | RPC | Canonical JSON-RPC endpoint, one submitblock object request, confidential output lookup by index, one binary confidential decoy method; no old duplicate JSON routes or amount-specific output statistics. Binary synchronization remains. |
-| Storage | Formation 112, DB 127.3, wallet cache 178, pool 146, P2P archive 128, peerlist 119. Flat output index; per-block counts and alternative-chain ranges replace amount-keyed data. New network ID derived from genesis and native-rules-v1. |
+| Storage | Formation 113, DB 128.3, wallet cache 179, pool 147, P2P archive 129, peerlist 120. Flat output index; per-block counts and alternative-chain ranges replace amount-keyed data. New network ID derived from genesis and native-full-validation-v1. |
 | Network | Removed inherited minimum peer build 600, debug peer bypass, UPnP and NTP code/options; explicit peers and peer median time remain. No remote build-number schedule; network ID and native validation determine compatibility. |
-| Dead code / builds | Removed obsolete overloads, reward parameters, seed helpers, retired crypto and network source files and miniupnp gitlink. |
+| Full node | Checkpoints and irreversible pruning removed, including RPC/P2P/CLI switches and validation bypasses. Full signatures/proofs/attachments retained. Ordinary service entries have one canonical attachment route; the old permanence flag is rejected. Stratum requires an actually synchronized core. |
+| Archive | Exact current versions, without transition macros or older layouts. Fixed serialization version emission/validation. |
+| Dead code / builds | Removed obsolete overloads, reward parameters, seed helpers, retired crypto and network source files and miniupnp gitlink. Replaced mandatory Python genesis configuration and boundary tests with CMake/Bash. |
 | Native functionality retained | Assets, proof anchors, alias, marketplace, swap, payment IDs, maturity, confidential proofs, hybrid consensus, native CLI and wallet RPC. |
 | Verification | Source cleanup completed in one package; full linked build and fresh-chain acceptance still required. See NATIVE_INTEGRATION_GATE.md. |
 
@@ -29,14 +31,13 @@ The native branch is an independent development network, not a released mainnet.
 
 ## Verification
 
-- Current Python native-boundary and genesis-format tests and shell syntax
-  checks passed. The native AEAD standalone executable covers all domains,
+- Current Bash source-boundary and shell syntax checks passed. CMake report generator/test and linked tests require the build environment. The native AEAD standalone executable covers all domains,
   multi-record wallet archives, mutation, wrong context/password, truncation,
   reordering, and empty archives.
 - Native CTest includes linked proof/wire, RPC serializer and fork-choice tests.
   These, full build and runtime were not executed here: the builder is
   unavailable and the local source mirror lacks the required Boost/vendor tree.
-- The complete wallet archive is authenticated before Boost parsing; although
+- CPA1 is unchanged in this pass; review of cryptography remains open. The complete wallet archive is authenticated before Boost parsing; although
   individual records are bounded to 1 MiB, the decoded archive is held in memory.
 - Keep prior binaries, wallet files, seeds and data directories. Use a fresh
   directory and restore keys from seed/previous software where necessary.

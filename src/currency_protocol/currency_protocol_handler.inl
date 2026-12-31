@@ -127,12 +127,6 @@ namespace currency
   bool t_currency_protocol_handler<t_core>::process_payload_sync_data(const CORE_SYNC_DATA& hshd, currency_connection_context& context, bool is_inital)
   {
     context.m_remote_version = hshd.client_version;
-    if (!tools::parse_client_version_build_number(context.m_remote_version, context.m_build_number))
-    {
-      LOG_PRINT_RED_L0("Couldn't parse remote node's version: " << context.m_remote_version << ". Connection will be dropped.");
-      return false;
-    }
-
     if(context.m_state == currency_connection_context::state_befor_handshake && !is_inital)
       return true;
 
@@ -177,43 +171,12 @@ namespace currency
       LOG_PRINT_L0("wtf");
     }
 
-    if (m_core.get_blockchain_storage().is_non_pruning_mode_enabled())
-    {
-      // if non-pruning mode is enabled, allow syncronization iff the remote is also in non-pruning mode,
-      // or if this node top height above the last checkpoint height of the remote
-      if (!hshd.non_pruning_mode_enabled && m_core.get_top_block_height() < hshd.last_checkpoint_height)
-      {
-        LOG_PRINT_YELLOW("Non-pruning mode: current top block height (" << m_core.get_top_block_height() << ") is less than the remote's most recent checkpoint height (" << hshd.last_checkpoint_height <<
-          ") and the remove isn't in non-pruning mode, disconnecting.", LOG_LEVEL_0);
-        return false;
-      }
-    }
-
     int64_t diff = static_cast<int64_t>(hshd.current_height) - static_cast<int64_t>(m_core.get_current_blockchain_size());
     LOG_PRINT_COLOR2(LOG_DEFAULT_TARGET, (is_inital ? "Inital ":"Idle ") << "sync data returned unknown top block (" << hshd.top_id << "): " << m_core.get_top_block_height() << " -> " << hshd.current_height - 1
       << " [" << std::abs(diff) << " blocks (" << diff / (24 * 60 * 60 / DIFFICULTY_TOTAL_TARGET ) << " days) "
       << (0 <= diff ? std::string("behind") : std::string("ahead"))
       << "] " << ENDL << "SYNCHRONIZATION started", (is_inital ? LOG_LEVEL_0 : LOG_LEVEL_1), (is_inital ? epee::log_space::console_color_yellow : epee::log_space::console_color_magenta));
     LOG_PRINT_L1("Remote top block height: " << hshd.current_height - 1 << ", id: " << hshd.top_id);
-
-    /*check if current height is in remote's checkpoints zone*/
-    if(hshd.last_checkpoint_height 
-      && m_core.get_blockchain_storage().get_checkpoints().get_top_checkpoint_height() < hshd.last_checkpoint_height 
-      && m_core.get_top_block_height() < hshd.last_checkpoint_height )
-    {
-      LOG_PRINT_RED("Remote node has longer checkpoints zone (" << hshd.last_checkpoint_height <<  ") " << 
-        "than local (" << m_core.get_blockchain_storage().get_checkpoints().get_top_checkpoint_height() << "). " <<
-        (m_core.get_blockchain_storage().is_non_pruning_mode_enabled() ? "It is expected since this node is in non-pruning mode. " : "It means that current software is outdated, please updated it! ") << 
-        "Current height lays under checkpoints zone on remote host, so it's impossible to validate remote transactions locally, disconnecting.", LOG_LEVEL_0);
-      return false;
-    }
-    
-    if (m_core.get_blockchain_storage().get_checkpoints().get_top_checkpoint_height() < hshd.last_checkpoint_height)
-    {
-      LOG_PRINT_MAGENTA("Remote node has longer checkpoints zone (" << hshd.last_checkpoint_height <<  ") " <<
-        "than local (" << m_core.get_blockchain_storage().get_checkpoints().get_top_checkpoint_height() << "). " << 
-        "It means that current software is outdated, please updated it!", LOG_LEVEL_0);
-    }
 
     context.m_state = currency_connection_context::state_synchronizing;
     context.m_remote_blockchain_size = hshd.current_height;
@@ -249,10 +212,8 @@ namespace currency
   {
     m_core.get_blockchain_top(hshd.current_height, hshd.top_id);
     hshd.current_height +=1;
-    hshd.last_checkpoint_height = m_core.get_blockchain_storage().get_checkpoints().get_top_checkpoint_height();
     hshd.core_time = m_core.get_blockchain_storage().get_core_runtime_config().get_core_time();
     hshd.client_version = PROJECT_VERSION_LONG;
-    hshd.non_pruning_mode_enabled = m_core.get_blockchain_storage().is_non_pruning_mode_enabled();
     return true;
   }
   //------------------------------------------------------------------------------------------------------------------------  

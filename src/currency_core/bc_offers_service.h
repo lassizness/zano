@@ -214,11 +214,8 @@ namespace bc_services
   template<class archive_t>
   void bc_offers_service::serialize(archive_t & ar, const unsigned int version)
   {
-    if (version < BC_OFFERS_CURRENT_OFFERS_SERVICE_ARCHIVE_VER)
-    {
-      LOG_PRINT_BLUE("[OFFERS_SERVICE] data truncated cz new version", LOG_LEVEL_0);
-      return;
-    }
+    if (version != BC_OFFERS_CURRENT_OFFERS_SERVICE_ARCHIVE_VER)
+      throw std::runtime_error("Unsupported market cache archive");
     CHECK_PROJECT_NAME();
     ar & m_last_trimed_height;
     ar & m_last_seen_block_id;

@@ -18,25 +18,25 @@ export OPENSSL_ROOT_DIR=/root/zano-deps/openssl
 export BUILD_DIR="$PWD/build/native-v1-clean"
 # Prepare a manifest/report if one is not already available using the
 # documented native genesis procedure. Use the same genesis on both nodes.
-FORK_DEVNET_GENESIS_REPORT=/absolute/path/to/native-genesis-report.json bash utils/fork/build-local.sh all
+FORK_DEVNET_GENESIS_REPORT=/absolute/path/to/native-genesis-report.txt bash utils/fork/build-local.sh all
 ```
 
 Binaries: build/native-v1-clean/src/cryptoplatformd,
 cryptoplatform-wallet, cryptoplatform-tool. Software version 1.0.0.1
 (commit suffix); block and transaction wire version remain 1. DB/pool/wallet
-archive versions are 127.3/146/178 respectively. The network UUID now includes native-rules-v1. Previous wallets and node data are not accepted; recover keys using the seed or the previous binary, preserving originals.
+archive versions are 128.3/147/179 respectively. The network UUID now includes native-full-validation-v1. Previous wallets and node data are not accepted; recover keys using the seed or the previous binary, preserving originals.
 
 ## Acceptance matrix
 
 | Current feature | Acceptance, not a status claim |
 |---|---|
-| Linked native CTest | All targets pass: real proof serialization, confidential payload/seed recovery, strict RPC deserializer, hybrid fork choice and known-answer hash cases. |
-| Fresh chain | Two isolated nodes agree on genesis, full block 1+ verification, tip and emission; test mined and accepted PoS blocks, no activation heights or former protocols; exercise the consecutive PoS limit on main and alternative chains and compare staking RPC. |
-| Transfers | Fund two fresh wallets, wait required maturity, send confidential transfers, validate receipts and fee/asset totals; reject duplicate spend and bad proof; verify per-output payment ID. |
+| Linked native CTest | All targets pass: CMake genesis report validation, Bash source boundary, exact archive-version rejection, real proof serialization, confidential payload/seed recovery, strict RPC deserializer, hybrid fork choice and known-answer hash cases. |
+| Fresh chain | Two isolated nodes agree on genesis, full block 1+ verification, tip and emission; reject invalid signatures/balance/range proofs from genesis (no checkpoints); test mined and accepted PoS blocks, no activation heights or former protocols; exercise the consecutive PoS limit on main and alternative chains and compare staking RPC. |
+| Transfers | Fund two fresh wallets, wait required maturity, send confidential transfers, validate receipts and fee/asset totals; reject duplicate spend and bad proof; verify per-output payment ID; verify complete service attachments remain available after resync/restart. |
 | Reorg / persistence | Confirm a payment on one branch, build a competing stronger branch, reconnect; verify orphaned payment, rollback, mempool re-entry/rejection, no duplicate balance, restart persistence and subsequent block relay; verify flat output IDs and alt-chain output ranges before and after the split. |
 | RPC auth | Start wallet RPC on loopback with a test secret; correct HS256 token in CryptoPlatform-Access-Token succeeds, missing/wrong/replayed token and altered body fail; old header fails, any browser Origin yields 403 (including explicitly unauthenticated mode). |
 | Encryption | Sender and receiver recover comments/ordinary service payload; watch-only cannot recover isolated body; mutation fails; offline signing/submit and Ionic context round-trip; reject older encrypted frames and retired protected seeds. Reopen fresh wallets with correct/wrong passwords, mutate/truncate/reorder wallet archive records; verify application config and wallet-data RPC scopes. |
-| RPC schema | All former HTTP JSON shortcuts rejected; equivalent /json_rpc methods work. submitblock accepts object only, get_confidential_output accepts index only; binary sync/decoy calls work. |
+| RPC schema | All former HTTP JSON shortcuts rejected; equivalent /json_rpc methods work. submitblock accepts object only, get_confidential_output accepts index only; binary sync/decoy calls work; retired service_entries_permanent rejected; Stratum refuses an unsynchronized core. |
 | Native business primitives | Proof Anchor include/verify and tamper; issue/transfer/burn assets with current ownership proofs, alias registration/update; marketplace and swap if retained in supported surface. |
 | Dependency audit | Record exact installed versions and vendor pins; review vulnerabilities and release notes before public deployment. |
 

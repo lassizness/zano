@@ -4418,12 +4418,9 @@ void wallet2::update_offer_by_id(const crypto::hash& tx_id, uint64_t of_ind, con
   transfer(destinations, 0, od.fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), res_tx);
 }
 //----------------------------------------------------------------------------------------------------
-void wallet2::push_alias_info_to_extra_according_to_hf_status(const currency::extra_alias_entry& ai, std::vector<currency::extra_v>& extra)
+void wallet2::append_alias_entry(const currency::extra_alias_entry& ai, std::vector<currency::extra_v>& extra)
 {
-  {
-
-    extra.push_back(ai);
-  }
+  extra.push_back(ai);
 }
 //----------------------------------------------------------------------------------------------------
 uint64_t wallet2::get_alias_cost(const std::string& alias)
@@ -4480,7 +4477,7 @@ void wallet2::request_alias_registration(currency::extra_alias_entry& ai, curren
   std::vector<currency::extra_v> extra;
   std::vector<currency::attachment_v> attachments;
 
-  push_alias_info_to_extra_according_to_hf_status(ai, extra);
+  append_alias_entry(ai, extra);
 
   account_public_address dst_acc;
   get_aliases_reward_account(dst_acc);
@@ -4758,7 +4755,7 @@ void wallet2::request_alias_update(currency::extra_alias_entry& ai, currency::tr
   std::vector<currency::extra_v> extra;
   std::vector<currency::attachment_v> attachments;
 
-  push_alias_info_to_extra_according_to_hf_status(ai, extra);
+  append_alias_entry(ai, extra);
 
   transfer(destinations, 0, fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), res_tx, CURRENCY_TO_KEY_OUT_RELAXED, false);
 }
@@ -6611,7 +6608,7 @@ void wallet2::transfer(construct_tx_param& ctp,
 
   if (m_watch_only)
   {
-    bool r = store_unsigned_tx_to_file_and_reserve_transfers(ftp, (p_unsigned_filename_or_tx_blob_str != nullptr ? *p_unsigned_filename_or_tx_blob_str : "zano_tx_unsigned"), p_unsigned_filename_or_tx_blob_str);
+    bool r = store_unsigned_tx_to_file_and_reserve_transfers(ftp, (p_unsigned_filename_or_tx_blob_str != nullptr ? *p_unsigned_filename_or_tx_blob_str : "cryptoplatform_tx_unsigned"), p_unsigned_filename_or_tx_blob_str);
     WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(r, "failed to store unsigned tx");
     WLT_LOG_GREEN("[wallet::transfer]" << " prepare_transaction_time: " << print_fixed_decimal_point(prepare_transaction_time, 3), LOG_LEVEL_0);
     return;

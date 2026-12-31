@@ -88,7 +88,6 @@ namespace currency
      void set_currency_protocol(i_currency_protocol* pprotocol);
      void set_critical_error_handler(i_critical_error_handler *handler);
      i_critical_error_handler* get_critical_error_handler() const { return m_critical_error_handler; }
-     bool set_checkpoints(checkpoints&& chk_pts);
 
      bool get_pool_transactions(std::list<transaction>& txs);
      size_t get_pool_transactions_count();

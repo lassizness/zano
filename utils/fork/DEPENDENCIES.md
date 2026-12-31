@@ -23,7 +23,7 @@ The UPnP gitlink and NTP client are removed. The GUI Qt/WebEngine/WebChannel and
 JavaScript example dependencies and old DMG packaging helpers are removed.
 Licenses and attribution for retained code remain intact. The optional
 secp256k1 revision remains pinned for an explicitly selected alternative build;
-build-local uses OpenSSL only and no longer requires that submodule. No external
+build-local uses OpenSSL only and no longer requires that submodule. Genesis configuration and native boundary tests use CMake and Bash, not Python. No external
 cryptography providers or browser extension are needed by wallet RPC.
 
 Before public deployment: reconcile version manifests on the actual builder

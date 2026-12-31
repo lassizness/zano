@@ -720,19 +720,17 @@ namespace tools::wallet_public
       uint64_t fee;
       uint64_t mixin;
       std::string comment; 
-      bool service_entries_permanent;
       std::vector<currency::tx_service_attachment> service_entries;
       std::vector<uint64_t> out_ids_to_spend;
       std::string proof_anchor_root; // optional 32-byte root, hex encoded
 
       BEGIN_KV_SERIALIZE_MAP()
-        if constexpr (!is_store) native_rpc::require_fields(stg, hparent_section, {"destinations", "fee", "mixin", "comment", "service_entries", "service_entries_permanent", "out_ids_to_spend", "proof_anchor_root"});
+        if constexpr (!is_store) native_rpc::require_fields(stg, hparent_section, {"destinations", "fee", "mixin", "comment", "service_entries", "out_ids_to_spend", "proof_anchor_root"});
         KV_SERIALIZE(destinations)     DOC_DSCR("List of destinations") DOC_EXMP_AUTO(1)     DOC_END
         KV_SERIALIZE(fee)              DOC_DSCR("Fee to be paid on behalf of sender's wallet(paid in native coins)") DOC_EXMP_AUTO(10000000000)     DOC_END
         KV_SERIALIZE(mixin)            DOC_DSCR("Requested number of decoys; native consensus enforces its minimum.") DOC_EXMP(15)     DOC_END
         KV_SERIALIZE(comment)          DOC_DSCR("Text comment that is displayed in UI") DOC_EXMP_AUTO("Thanks for the coffe")     DOC_END
-        KV_SERIALIZE(service_entries)  DOC_DSCR("Service entries that might be used by different apps that works on top of CryptoPlatform network, not part of consensus") DOC_EXMP_AUTO(1)     DOC_END
-        KV_SERIALIZE(service_entries_permanent) DOC_DSCR("Point to wallet that service_entries should be placed to 'extra' section of transaction(which won't be pruned after checkpoints)") DOC_EXMP_AUTO(1)     DOC_END
+        KV_SERIALIZE(service_entries)  DOC_DSCR("Service attachments retained by all nodes; available to applications on CryptoPlatform") DOC_EXMP_AUTO(1)     DOC_END
         KV_SERIALIZE(out_ids_to_spend) DOC_DSCR("[optional] List of output IDs that should only be used for this transfer. If empty or not present -- no restriction (default).") DOC_EXMP_AGGR({10, 15, 305}) DOC_END
         KV_SERIALIZE(proof_anchor_root) DOC_DSCR("Optional public proof anchor Merkle root, 64 hex characters; attached to a regular transfer. Do not send personal data.") DOC_EXMP("a6e8da986858e6825fce7a192097e6afae4e889cabe853a9c29b964985b23da8") DOC_END
       END_KV_SERIALIZE_MAP()

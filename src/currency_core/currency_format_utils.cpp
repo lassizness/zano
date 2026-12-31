@@ -2851,7 +2851,6 @@ out.encrypted_payment_id = de.payment_id ^ amount_mask.m_u64[1];
   bool check_native_coins_amount_burnt_in_outs(const transaction& tx, const uint64_t amount, uint64_t* p_amount_burnt /* = nullptr */)
   {
 
-    // post HF-4 txs
     // assuming: zero out pubkey, explicit asset_id, zero amount blinding mask
     crypto::point_t sum_of_amount_commitments = crypto::c_point_0;
     for (const auto& out : tx.vout)
