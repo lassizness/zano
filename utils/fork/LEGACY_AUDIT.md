@@ -11,7 +11,7 @@ The native branch is an independent development network, not a released mainnet.
 | Encryption | CPA1/OpenSSL is the sole active encryption format. Removed internal ChaCha stream, legacy KDF and its bypass, encrypted wallet files/archives, local app config and wallet-data RPC replaced by authenticated, domain-separated AEAD; mandatory scrypt for password-protected local storage. |
 | Wallet | Only current archive accepted; previous wallet files deliberately not auto-migrated. Current confidential output indexes and selection only; removed old transparent amount buckets and mixed-input fallback. Seed format itself unchanged. |
 | RPC | Canonical JSON-RPC endpoint, one submitblock object request, confidential output lookup by index, one binary confidential decoy method; no old duplicate JSON routes or amount-specific output statistics. Binary synchronization remains. |
-| Storage | Formation 114, DB 129.3, wallet cache 180, pool 148, P2P archive 130, peerlist 121. Flat output index; per-block counts and alternative-chain ranges replace amount-keyed data. New network ID derived from genesis and native-ring-policy-v1. |
+| Storage | LMDB only; alternate MDBX dependency, selector and runtime option removed. Existing native LMDB folder names unchanged. Formation 114, DB 129.3, wallet cache 180, pool 148, P2P archive 130, peerlist 121. Flat output index; per-block counts and alternative-chain ranges replace amount-keyed data. New network ID derived from genesis and native-ring-policy-v1. |
 | Network | Removed inherited minimum peer build 600, debug peer bypass, UPnP and NTP code/options; explicit peers and peer median time remain. No remote build-number schedule; network ID and native validation determine compatibility. |
 | Full node | Checkpoints and irreversible pruning removed, including RPC/P2P/CLI switches and validation bypasses. Full signatures/proofs/attachments retained. Ordinary service entries have one canonical attachment route; the old permanence flag is rejected. Stratum requires an actually synchronized core. |
 | Archive | Exact current versions, without transition macros or older layouts. Fixed serialization version emission/validation. |
@@ -28,8 +28,8 @@ The native branch is an independent development network, not a released mainnet.
   ID, active serialization tags, proofs, hybrid consensus and genesis.
   These are cryptographic/protocol contracts, not product branding.
 - Production library sources and copyright/license notices, even when inherited.
-- Optional alternative DB and ECDSA implementation, preserved as optional
-  dependencies and not silently selected by the native build script.
+- Optional alternative ECDSA implementation, preserved as an optional
+  dependency and not silently selected by the native build script.
 
 ## Verification
 

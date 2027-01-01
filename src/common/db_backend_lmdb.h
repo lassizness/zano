@@ -12,9 +12,6 @@
 #include "db_backend_base.h"
 #include "db/liblmdb/lmdb.h"
 
-struct lmdb_txn_destructor_abort_test;
-struct lmdb_ro_double_begin_bad_rslot_test;
-struct lmdb_ro_cross_thread_finish_test;
 
 
 
@@ -22,13 +19,9 @@ namespace tools
 {
   namespace db
   {
-    struct lmdb_txn_destructor_abort_test;
     class lmdb_db_backend : public i_db_backend
     {
       friend class lmdb_txn;
-      friend struct ::lmdb_txn_destructor_abort_test;
-      friend struct ::lmdb_ro_double_begin_bad_rslot_test;
-      friend struct ::lmdb_ro_cross_thread_finish_test;
       
       
       class lmdb_txn 

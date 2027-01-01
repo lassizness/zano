@@ -35,10 +35,7 @@ set_property(TARGET zlib PROPERTY FOLDER "contrib")
 set_property(TARGET zlibstatic PROPERTY FOLDER "contrib")
 set_property(TARGET lmdb PROPERTY FOLDER "contrib")
 
-if(NOT DISABLE_MDBX)
-  set_property(TARGET mdbx PROPERTY FOLDER "contrib")
-  set_property(TARGET mdbx_chk mdbx_copy mdbx_dump mdbx_load mdbx_stat PROPERTY FOLDER "unused")
-endif()
+
 
 if(MSVC)
   #set_property(TARGET ntdll_extra_target PROPERTY FOLDER "unused")

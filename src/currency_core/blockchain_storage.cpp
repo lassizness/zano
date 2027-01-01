@@ -18,7 +18,7 @@
 
 
 
-#include "common/db_backend_selector.h"
+#include "common/db_backend_lmdb.h"
 #include "common/command_line.h"
 
 #include "blockchain_storage.h"
@@ -250,15 +250,7 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
 {
 //  CRITICAL_REGION_LOCAL(m_read_lock);
 
-  tools::db::db_backend_selector dbbs;
-  dbbs.init(vm);
-  auto p_backend = dbbs.create_backend();
-  if (!p_backend)
-  {
-    LOG_PRINT_RED_L0("Failed to create db engine");
-    return false;
-  }
-  m_db.reset_backend(p_backend);
+  m_db.reset_backend(std::make_shared<tools::db::lmdb_db_backend>());
   LOG_PRINT_L0("DB ENGINE USED BY CORE: " << m_db.get_backend()->name());
   
   if (!validate_instance(config_folder))
@@ -277,7 +269,7 @@ bool blockchain_storage::init(const std::string& config_folder, const boost::pro
   m_config_folder = config_folder;
 
 
-  const std::string db_folder_path = dbbs.get_db_folder_path();
+  const std::string db_folder_path = config_folder + "/" CURRENCY_BLOCKCHAINDATA_FOLDERNAME;
   LOG_PRINT_L0("Loading blockchain from " << db_folder_path);
 
   bool db_opened_okay = false;

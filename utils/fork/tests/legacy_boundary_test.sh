@@ -4,6 +4,11 @@ set -euo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "$root"
 retired=(
+  src/common/db_backend_selector.h
+  src/common/db_backend_selector.cpp
+  src/common/db_backend_mdbx.h
+  src/common/db_backend_mdbx.cpp
+  contrib/db/libmdbx
   src/common/ntp.h
   src/common/ntp.cpp
   src/common/miniupnp_helper.h
@@ -68,4 +73,15 @@ grep -Fq 'validate_ring_reference(out_zc, verified_input' src/currency_core/bloc
 grep -Fq 'validate_ring_reference(out, input_v, source_version, source_height' src/currency_core/blockchain_storage.cpp
 grep -Fq 'add_output_to_the_ring(entry.output, CURRENT_TRANSACTION_VERSION,' src/currency_core/blockchain_storage.cpp
 grep -Fq 'add_output_to_the_ring(*out, p->tx.version,' src/currency_core/blockchain_storage.cpp
+# The database engine is fixed; no runtime selector or alternate build path.
+if grep -RInE --include='*.cpp' --include='*.h' --include='*.hpp' --include='*.inl' 'db_backend_selector|arg_db_engine|db-engine|ARG_DB_ENGINE_|DISABLE_MDBX|ENABLED_ENGINE_MDBX|mdbx_db_backend' src; then
+  echo "Retired storage selector restored" >&2
+  exit 1
+fi
+if grep -iEn 'mdbx' CMakeLists.txt src/CMakeLists.txt contrib/CMakeLists.txt contrib/db/CMakeLists.txt; then
+  echo "Retired storage dependency restored" >&2
+  exit 1
+fi
+grep -Fq 'm_db.reset_backend(std::make_shared<tools::db::lmdb_db_backend>())' src/currency_core/blockchain_storage.cpp
+grep -Fq 'm_db.reset_backend(std::make_shared<tools::db::lmdb_db_backend>())' src/currency_core/tx_pool.cpp
 echo "Native production boundary OK"

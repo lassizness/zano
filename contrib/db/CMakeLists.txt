@@ -15,9 +15,4 @@ else()
    target_compile_options(lmdb PRIVATE -Wall -Wno-unused-parameter -Wbad-function-cast -Wuninitialized)
 endif()
 
-if(NOT DISABLE_MDBX)
-   message("DB ENGINE: mdbx")  
-   add_subdirectory(libmdbx)
-   # remove mdbx tools from the default MSVC build
-   set_target_properties(mdbx_chk mdbx_copy mdbx_dump mdbx_load mdbx_stat PROPERTIES EXCLUDE_FROM_ALL 1 EXCLUDE_FROM_DEFAULT_BUILD 1)
-endif()
+

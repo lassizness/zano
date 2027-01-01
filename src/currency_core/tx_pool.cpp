@@ -9,7 +9,7 @@
 #include <unordered_set>
 #include <vector>
 
-#include "common/db_backend_selector.h"
+#include "common/db_backend_lmdb.h"
 #include "tx_pool.h"
 #include "currency_boost_serialization.h"
 #include "currency_core/currency_config.h"
@@ -20,7 +20,6 @@
 #include "warnings.h"
 #include "crypto/hash.h"
 #include "profile_tools.h"
-#include "common/db_backend_selector.h"
 #include "tx_semantic_validation.h"
 
 DISABLE_VS_WARNINGS(4244 4345 4503) //'boost::foreach_detail_::or_' : decorated name length exceeded, name was truncated
@@ -1197,17 +1196,9 @@ namespace currency
     db_tx_ptr->commit_transaction();
   }
   //---------------------------------------------------------------------------------
-  bool tx_memory_pool::init(const std::string& config_folder, const boost::program_options::variables_map& vm)
+  bool tx_memory_pool::init(const std::string& config_folder)
   {
-    tools::db::db_backend_selector dbbs;
-    dbbs.init(vm);
-    auto p_backend = dbbs.create_backend();
-    if (!p_backend)
-    {
-      LOG_PRINT_RED_L0("Failed to create db engine");
-      return false;
-    }
-    m_db.reset_backend(p_backend);
+    m_db.reset_backend(std::make_shared<tools::db::lmdb_db_backend>());
     LOG_PRINT_L0("DB ENGINE USED BY POOL: " << m_db.get_backend()->name());
 
     m_config_folder = config_folder;
@@ -1215,7 +1206,7 @@ namespace currency
     uint64_t cache_size_l1 = CACHE_SIZE;
     LOG_PRINT_GREEN("Using pool db file cache size(L1): " << cache_size_l1, LOG_LEVEL_0);
 
-    const std::string db_folder_path = dbbs.get_pool_db_folder_path();
+    const std::string db_folder_path = config_folder + "/" CURRENCY_POOLDATA_FOLDERNAME;
     
     LOG_PRINT_L0("Loading blockchain from " << db_folder_path << "...");
 

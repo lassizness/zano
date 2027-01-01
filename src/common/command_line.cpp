@@ -31,7 +31,6 @@ namespace command_line
   const arg_descriptor<bool>        arg_disable_stop_if_time_out_of_sync  ( "disable-stop-if-time-out-of-sync", "Do not stop the daemon if serious time synchronization problem is detected");
   const arg_descriptor<bool>        arg_disable_stop_on_low_free_space    ( "disable-stop-on-low-free-space", "Do not stop the daemon if free space at data dir is critically low");
   const arg_descriptor<bool>        arg_enable_offers_service  ( "enable-offers-service", "Enables marketplace feature", false);
-  const arg_descriptor<std::string> arg_db_engine              ( "db-engine", "Specify database engine for storage. May be \"lmdb\"(default) or \"mdbx\"", ARG_DB_ENGINE_LMDB );
 
 
   const arg_descriptor<std::string>   arg_enable_tx_socks5_relay_proxy("enable-tx-socks5-relay-proxy", "Enable SOCKS5 relay proxy for Transactions", "");

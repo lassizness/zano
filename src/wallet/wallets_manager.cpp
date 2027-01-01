@@ -15,7 +15,6 @@
 #include "string_coding.h"
 #include "wallet_helpers.h"
 #include "core_default_rpc_proxy.h"
-#include "common/db_backend_selector.h"
 #include "wallet_rpc_server_error_codes.h"
 
 #define GET_WALLET_OPT_BY_ID(wallet_id, name) \
@@ -204,7 +203,6 @@ bool wallets_manager::init_command_line(int argc, char* argv[], std::string& fai
   currency::miner::init_options(desc_cmd_sett);
 #endif
   bc_services::bc_offers_service::init_options(desc_cmd_sett);
-  tools::db::db_backend_selector::init_options(desc_cmd_sett);
 #endif
 
   po::options_description desc_options("Allowed options");

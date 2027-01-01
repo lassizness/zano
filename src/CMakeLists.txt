@@ -164,9 +164,7 @@ ENABLE_SHARED_PCH(stratum STRATUM)
 
 
 target_link_libraries(currency_core lmdb)
-if(NOT DISABLE_MDBX)
-  target_link_libraries(currency_core mdbx)
-endif()
+
 
 add_executable(daemon ${DAEMON} ${P2P} ${CURRENCY_PROTOCOL})
 add_dependencies(daemon version)

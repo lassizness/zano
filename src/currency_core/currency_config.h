@@ -202,10 +202,8 @@
 
 
 
-#define CURRENCY_POOLDATA_FOLDERNAME_PREFIX             "forknative-poolstate_"
-#define CURRENCY_POOLDATA_FOLDERNAME_SUFFIX             "_v1"
-#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_PREFIX       "forknative-blockchain_" 
-#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_SUFFIX       "_v4"
+#define CURRENCY_POOLDATA_FOLDERNAME                    "forknative-poolstate_lmdb_v1"
+#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME              "forknative-blockchain_lmdb_v4"
 
 
 

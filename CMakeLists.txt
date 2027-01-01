@@ -329,10 +329,7 @@ endif()
 
 
 option(BUILD_NATIVE_TESTS "Build CryptoPlatform native regression tests" OFF)
-set(DISABLE_MDBX FALSE CACHE BOOL "Exclude mdbx from build(need for a first time)") 
-if(NOT DISABLE_MDBX)
-   add_definitions(-DENABLED_ENGINE_MDBX)
-endif()
+
 
 
   

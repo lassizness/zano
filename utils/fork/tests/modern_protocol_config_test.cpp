@@ -1,5 +1,6 @@
 // Standalone check of the actual fork configuration. No core dependencies.
 #include <cstdint>
+#include <string_view>
 #include "../../../src/currency_core/currency_config.h"
 
 #ifndef FORK_DEVNET
@@ -20,6 +21,8 @@ static_assert(CURRENCY_FORMATION_VERSION == 114);
 static_assert(BLOCKCHAIN_STORAGE_MAJOR_COMPATIBILITY_VERSION == 129);
 static_assert(BLOCKCHAIN_STORAGE_MINOR_COMPATIBILITY_VERSION == 3);
 static_assert(CURRENT_MEMPOOL_ARCHIVE_VER == 148);
+static_assert(std::string_view(CURRENCY_BLOCKCHAINDATA_FOLDERNAME) == "forknative-blockchain_lmdb_v4");
+static_assert(std::string_view(CURRENCY_POOLDATA_FOLDERNAME) == "forknative-poolstate_lmdb_v1");
 
 static_assert(WALLET_FILE_SERIALIZATION_VERSION == 180);
 
