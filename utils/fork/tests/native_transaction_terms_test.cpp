@@ -425,14 +425,14 @@ int main()
   // This is a wire-format test, not a balance-proof test.
   blobdata encoded;
   if (!tx_to_blob(tx, encoded) || encoded.empty() || static_cast<unsigned char>(encoded.front()) != 1) return 8;
-  transaction decoded{};
-  if (!parse_and_validate_tx_from_blob(encoded, decoded) ||
-      decoded.version != 1 || tx_to_blob(decoded) != encoded) return 9;
+  transaction decoded_tx{};
+  if (!parse_and_validate_tx_from_blob(encoded, decoded_tx) ||
+      decoded_tx.version != 1 || tx_to_blob(decoded_tx) != encoded) return 9;
   for (unsigned char version : {0, 2, 3, 4, 7})
   {
     auto wrong = encoded;
     wrong.front() = static_cast<char>(version);
-    if (parse_and_validate_tx_from_blob(wrong, decoded)) return 10;
+    if (parse_and_validate_tx_from_blob(wrong, decoded_tx)) return 10;
   }
   block blk{};
   blk.miner_tx = tx;
@@ -460,8 +460,8 @@ int main()
   if (native_proof_anchor::read(anchored, decoded_root) != native_proof_anchor::status::present ||
       proof_anchor_codec::to_hex(decoded_root) != root_hex) return 19;
   auto anchored_blob = tx_to_blob(anchored);
-  if (!parse_and_validate_tx_from_blob(anchored_blob, decoded) ||
-      native_proof_anchor::read(decoded, decoded_root) != native_proof_anchor::status::present ||
+  if (!parse_and_validate_tx_from_blob(anchored_blob, decoded_tx) ||
+      native_proof_anchor::read(decoded_tx, decoded_root) != native_proof_anchor::status::present ||
       proof_anchor_codec::to_hex(decoded_root) != root_hex) return 20;
   transaction altered = anchored;
   boost::get<extra_user_data>(altered.extra[1]).buff.back() ^= 1;
