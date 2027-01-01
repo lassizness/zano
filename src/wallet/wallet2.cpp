@@ -1083,8 +1083,15 @@ uint64_t wallet2::get_wallet_minimum_height()
 void wallet2::pull_blocks(size_t& blocks_added, std::atomic<bool>& stop, bool& full_reset_needed)
 {
   THROW_IF_TRUE_WALLET_EX(!FORK_DEVNET_HAS_GENESIS, error::wallet_internal_error, "Devnet genesis report required");
-  THROW_IF_TRUE_WALLET_EX(m_chain.get_genesis() != gdefault_genesis &&
-    (m_chain.get_genesis() != null_hash || get_blockchain_current_size() > 1),
+  // Preparation wallets have no genesis yet. Bind only an empty wallet
+  // to the locally compiled genesis and scan from height zero.
+  if (m_chain.get_genesis() == null_hash && get_blockchain_current_size() == 1 &&
+      m_transfers.empty() && m_key_images.empty())
+  {
+    m_chain.set_genesis(gdefault_genesis);
+    m_minimum_height = 0;
+  }
+  THROW_IF_TRUE_WALLET_EX(m_chain.get_genesis() != gdefault_genesis,
     error::wallet_internal_error, "Wallet belongs to another devnet genesis");
   blocks_added = 0;
   currency::COMMAND_RPC_GET_BLOCKS_DIRECT::request req = AUTO_VAL_INIT(req);
@@ -1105,38 +1112,16 @@ void wallet2::pull_blocks(size_t& blocks_added, std::atomic<bool>& stop, bool& f
   if(res.protocol_version != CURRENT_TRANSACTION_VERSION)
   {
     LOG_ERROR("Daemon protocol version (" << res.protocol_version
-                                                   << ") at heigh (" << res.current_height << "), while wallet requires protocol version (" << CURRENT_TRANSACTION_VERSION << ") at a given height");
+                                                   << ") at height (" << res.current_height << "), while wallet requires protocol version (" << CURRENT_TRANSACTION_VERSION << ") at a given height");
     m_debug_events_dispatcher.RAISE_DEBUG_EVENT(wde_protocol_version_mismatch);
     m_core_proxy->set_incompatible_server_flag(true);
     THROW_IF_TRUE_WALLET_EX(true, error::wallet_internal_error, "Daemon and wallet protocol versions do not match");
   }
 
 
-  if (res.status == API_RETURN_CODE_GENESIS_MISMATCH)
-  {
-    WLT_LOG_MAGENTA("Reseting genesis block...", LOG_LEVEL_0);
-    COMMAND_RPC_GET_BLOCKS_DETAILS::request gbd_req = AUTO_VAL_INIT(gbd_req);
-    COMMAND_RPC_GET_BLOCKS_DETAILS::response gbd_res = AUTO_VAL_INIT(gbd_res);
-    gbd_req.height_start = 0;
-    gbd_req.count = 1;
-    gbd_req.ignore_transactions = true;
-    r = m_core_proxy->call_COMMAND_RPC_GET_BLOCKS_DETAILS(gbd_req, gbd_res);
-    THROW_IF_TRUE_WALLET_EX(!r, error::no_connection_to_daemon, "get_blocks_details");
-    THROW_IF_TRUE_WALLET_EX(gbd_res.status != API_RETURN_CODE_OK, error::get_blocks_error, gbd_res.status);
-    THROW_IF_TRUE_WALLET_EX(gbd_res.blocks.size() == 0, error::get_blocks_error, gbd_res.status);
-    crypto::hash new_genesis_id = null_hash;
-    r = string_tools::parse_tpod_from_hex_string(gbd_res.blocks.back().id, new_genesis_id);
-    THROW_IF_TRUE_WALLET_EX(!r, error::no_connection_to_daemon, "get_blocks_details");
-    THROW_IF_TRUE_WALLET_EX(new_genesis_id != gdefault_genesis, error::wallet_internal_error, "Wrong devnet genesis");
-    reset_all();
-    m_minimum_height = req.minimum_height;
-    m_chain.set_genesis(new_genesis_id);
-    WLT_LOG_MAGENTA("New genesis set for wallet: " << new_genesis_id, LOG_LEVEL_0);
-    m_chain.get_short_chain_history(req.block_ids);
-    //req.block_ids.push_back(new_genesis_id);
-    bool r = m_core_proxy->call_COMMAND_RPC_GET_BLOCKS_DIRECT(req, res);
-    THROW_IF_TRUE_WALLET_EX(!r, error::no_connection_to_daemon, "getblocks.bin");
-  }
+  // The genesis is pinned locally; never reset to a daemon-supplied genesis.
+  THROW_IF_TRUE_WALLET_EX(res.status == API_RETURN_CODE_GENESIS_MISMATCH,
+    error::wallet_internal_error, "Daemon belongs to another devnet genesis");
   if (res.status == API_RETURN_CODE_BUSY)
   {
     WLT_LOG_L1("Core is busy, pull cancelled");
@@ -1149,20 +1134,6 @@ void wallet2::pull_blocks(size_t& blocks_added, std::atomic<bool>& stop, bool& f
   THROW_IF_TRUE_WALLET_EX(get_blockchain_current_size() && get_blockchain_current_size() <= res.start_height && res.start_height != m_minimum_height, error::wallet_internal_error,
     "wrong daemon response: m_start_height=" + std::to_string(res.start_height) +
     " not less than local blockchain size=" + std::to_string(get_blockchain_current_size()));
-
-  // Verify the native protocol version after any genesis reset.
-  //we have two entries of the same code for now, after all daemons would be updated to lates version we can get rid of this
-  //one, as older version doesn't fill protocol_version if genesis mismatch
-  if (res.protocol_version != CURRENT_TRANSACTION_VERSION)
-  {    
-    LOG_ERROR("Daemon protocol version (" << res.protocol_version 
-      << ") at heigh (" << res.current_height << "), while wallet requires protocol version (" << CURRENT_TRANSACTION_VERSION  << ") at a given height");
-    m_debug_events_dispatcher.RAISE_DEBUG_EVENT(wde_protocol_version_mismatch);
-    m_core_proxy->set_incompatible_server_flag(true);
-    THROW_IF_TRUE_WALLET_EX(true, error::wallet_internal_error, "Daemon and wallet protocol versions do not match");
-  }
-  
-
 
   try
   {

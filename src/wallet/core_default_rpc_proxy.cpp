@@ -6,6 +6,7 @@
 
 
 #include "core_default_rpc_proxy.h"
+#include "rpc/native_block_sync_rpc.h"
 using namespace epee;
 #include "storages/http_abstract_invoke.h"
 #include "currency_core/currency_format_utils.h"
@@ -47,16 +48,12 @@ namespace tools
     req.protocol_version = rqt.protocol_version;
     req.include_proofs = rqt.include_proofs;
     currency::COMMAND_RPC_GET_BLOCKS_FAST::response res = AUTO_VAL_INIT(res);
-    bool r = call_COMMAND_RPC_GET_BLOCKS_FAST(req, res);
-    rsp.status = res.status;
+    if (!call_COMMAND_RPC_GET_BLOCKS_FAST(req, res))
+      return false;
+    currency::copy_block_sync_response_header(res, rsp);
     if (rsp.status == API_RETURN_CODE_OK)
-    {
-      rsp.current_height = res.current_height;
-      rsp.start_height = res.start_height;
-      rsp.protocol_version = res.protocol_version;
-      r = unserialize_block_complete_entry(res, rsp);
-    }
-    return r;
+      return unserialize_block_complete_entry(res, rsp);
+    return true;
   }
   //------------------------------------------------------------------------------------------------------------------------------
   bool default_http_core_proxy::call_COMMAND_RPC_INVOKE(const std::string& uri, const std::string& body, int& response_code, std::string& response_body) 

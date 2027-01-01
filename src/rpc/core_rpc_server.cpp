@@ -8,6 +8,7 @@
 using namespace epee;
 
 #include "core_rpc_server.h"
+#include "native_block_sync_rpc.h"
 #include "common/command_line.h"
 #include "currency_core/currency_format_utils.h"
 #include "currency_core/account.h"
@@ -316,13 +317,14 @@ namespace currency
   //------------------------------------------------------------------------------------------------------------------------------
   bool core_rpc_server::on_get_blocks_direct(const COMMAND_RPC_GET_BLOCKS_DIRECT::request& req, COMMAND_RPC_GET_BLOCKS_DIRECT::response& res, connection_context& cntx)
   {
+    initialize_block_sync_response(res, m_core.get_blockchain_storage().get_current_blockchain_size(), CURRENT_TRANSACTION_VERSION);
     CHECK_CORE_READY();
     CHECK_RPC_LIMITS(req.block_ids.size(), RPC_LIMIT_COMMAND_RPC_GET_BLOCKS_DIRECT_BLOCK_IDS);
 
     if (req.protocol_version != CURRENT_TRANSACTION_VERSION)
     {
-      // Only the native protocol is accepted
-      res.status = API_RETURN_CODE_GENESIS_MISMATCH;
+      // A wrong protocol is not a genesis mismatch.
+      res.status = API_RETURN_CODE_BAD_ARG;
       return true;
     }
 
@@ -352,7 +354,6 @@ namespace currency
       res.status = API_RETURN_CODE_FAIL;
       return false;
     }
-    res.protocol_version = CURRENT_TRANSACTION_VERSION;
 
     for(auto& b: bs)
     {
@@ -368,19 +369,18 @@ namespace currency
   //------------------------------------------------------------------------------------------------------------------------------
   bool core_rpc_server::on_get_blocks(const COMMAND_RPC_GET_BLOCKS_FAST::request& req, COMMAND_RPC_GET_BLOCKS_FAST::response& res, connection_context& cntx)
   {
+    initialize_block_sync_response(res, m_core.get_blockchain_storage().get_current_blockchain_size(), CURRENT_TRANSACTION_VERSION);
     CHECK_CORE_READY();
     CHECK_RPC_LIMITS(req.block_ids.size(), RPC_LIMIT_COMMAND_RPC_GET_BLOCKS_DIRECT_BLOCK_IDS);
     if (req.protocol_version != CURRENT_TRANSACTION_VERSION)
     {
-      // Only the native protocol is accepted
-      res.status = API_RETURN_CODE_GENESIS_MISMATCH;
+      // A wrong protocol is not a genesis mismatch.
+      res.status = API_RETURN_CODE_BAD_ARG;
       return true;
     }
 
     LOG_PRINT_L2("[on_get_blocks]: Prevalidating....");
 
-    res.current_height   = m_core.get_blockchain_storage().get_current_blockchain_size();
-    res.protocol_version = CURRENT_TRANSACTION_VERSION;
 
     if (req.block_ids.empty())
     {
