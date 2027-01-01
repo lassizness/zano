@@ -448,7 +448,7 @@ namespace tools
       BOOST_SERIALIZE(m_amount)
       BOOST_SERIALIZE(m_block_height)
       BOOST_SERIALIZE(subtransfers)
-    END_BOOST_SERIALIZATION_TOTAL_FIELDS(5)
+    END_BOOST_SERIALIZATION_TOTAL_FIELDS(4)
   };
 
 

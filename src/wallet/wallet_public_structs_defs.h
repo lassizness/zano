@@ -173,7 +173,7 @@ namespace tools::wallet_public
       BOOST_SERIALIZE(marketplace_entries)
       BOOST_SERIALIZE(service_entries)
       BOOST_SERIALIZE(subtransfers_by_pid)
-    END_BOOST_SERIALIZATION_TOTAL_FIELDS(22)
+    END_BOOST_SERIALIZATION_TOTAL_FIELDS(21)
 
     wallet_sub_transfers_by_pid_info& get_or_add_subtransfers_by_pid(const currency::payment_id_t& pid)
     {
