@@ -3877,8 +3877,14 @@ bool wallet2::prepare_pos_zc_input_and_ring(const transfer_details& td, const cu
 
     WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(decoy_storage.size() == required_decoys_count, "for PoS stake got less decoys than required: picked=" << decoy_storage.size() << " < " << required_decoys_count << " (coinbase_candidates=" << coinbase_candidates.size() << ", noncb_pool=" << noncb_candidates.size() << ")");
 
-    // add real
-    decoy_storage.emplace_back(td.m_global_output_index, stake_out.stealth_address, stake_out.amount_commitment, stake_out.concealing_point, stake_out.blinded_asset_id);
+    // Add the real stake output without altering the packed RPC record layout.
+    confidential_decoy_data::out_entry real_out{};
+    real_out.global_amount_index = td.m_global_output_index;
+    real_out.stealth_address = stake_out.stealth_address;
+    real_out.concealing_point = stake_out.concealing_point;
+    real_out.amount_commitment = stake_out.amount_commitment;
+    real_out.blinded_asset_id = stake_out.blinded_asset_id;
+    decoy_storage.push_back(real_out);
 
     std::sort(decoy_storage.begin(), decoy_storage.end(), // sort them now (note absolute_sorted_output_offsets_to_relative_in_place() below)
       [](const auto& l, const auto& r){ return l.global_amount_index < r.global_amount_index; });
@@ -6768,7 +6774,7 @@ void wallet2::sweep_below(const crypto::public_key& asset_id, size_t fake_outs_c
   auto get_result_t_str = [](try_construct_result_t t) -> const char*
     { return t == rc_ok ? "rc_ok" : t == rc_too_few_outputs ? "rc_too_few_outputs" : t == rc_too_many_outputs ? "rc_too_many_outputs" : t == rc_create_tx_failed ? "rc_create_tx_failed" : "unknown"; };
 
-  auto try_construct_tx = [this, &prepared_sources, &fee, &destination_addr, &asset_id, sweeping_asset, outputs_min]
+  auto try_construct_tx = [this, &prepared_sources, &fee, &destination_addr, &asset_id, sweeping_asset, outputs_min, intrinsic_payment_id]
   (size_t st_index_upper_boundary, currency::finalize_tx_param& ftp, uint64_t& amount_swept) -> try_construct_result_t
     {
       uint64_t native_coin_amount = 0;
