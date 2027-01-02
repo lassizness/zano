@@ -113,7 +113,7 @@ namespace nodetool
     template <class Archive, class t_version_type>
     void serialize(Archive &ar,  const t_version_type ver)
     {
-      if(ver < CURRENT_PEERLIST_STORAGE_ARCHIVE_VER)
+      if(ver != CURRENT_PEERLIST_STORAGE_ARCHIVE_VER)
         throw std::runtime_error("not supported storage format");
       CHECK_PROJECT_NAME();
       CRITICAL_REGION_LOCAL(m_peerlist_lock);

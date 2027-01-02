@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include "common/native_rpc_fields.h"
 #include <type_traits>
 #include <boost/variant.hpp>
 #include <boost/functional/hash/hash.hpp>
@@ -63,11 +64,7 @@ namespace currency
   const static crypto::eth_signature null_eth_signature = AUTO_VAL_INIT(null_eth_signature);
   
 
-#ifdef FORK_DEVNET
   const static crypto::hash gdefault_genesis = epee::string_tools::hex_to_pod<crypto::hash>(FORK_DEVNET_GENESIS_HASH);
-#else
-  const static crypto::hash gdefault_genesis = epee::string_tools::hex_to_pod<crypto::hash>("CC608F59F8080E2FBFE3C8C80EB6E6A953D47CF2D6AEBD345BADA3A1CAB99852");
-#endif
 
   // Using C++17 extended aggregate initialization (P0017R1). C++17, finally! -- sowle
   const static crypto::public_key native_coin_asset_id       = {{'\xd6', '\x32', '\x9b', '\x5b', '\x1f', '\x7c', '\x08', '\x05', '\xb5', '\xc3', '\x45', '\xf4', '\x95', '\x75', '\x54', '\x00', '\x2a', '\x2f', '\x55', '\x78', '\x45', '\xf6', '\x4d', '\x76', '\x45', '\xda', '\xe0', '\xe0', '\x51', '\xa6', '\x49', '\x8a'}}; // == crypto::c_point_H, checked in crypto_constants
@@ -86,11 +83,10 @@ namespace currency
   /*                                                                      */
   /************************************************************************/
 
-  struct asset_descriptor_operation_v1;
 
 //since structure used in blockchain as a key accessor, then be sure that there is no padding inside
 #pragma pack(push, 1)
-  struct account_public_address_old
+  struct compact_account_public_address
   {
     crypto::public_key spend_public_key;
     crypto::public_key view_public_key;
@@ -138,7 +134,7 @@ namespace currency
       return (flags & ACCOUNT_PUBLIC_ADDRESS_FLAG_AUDITABLE) != 0;
     }
 
-    static account_public_address from_old(const account_public_address_old& rhs)
+    static account_public_address from_compact(const compact_account_public_address& rhs)
     {
       account_public_address result = AUTO_VAL_INIT(result);
       result.spend_public_key = rhs.spend_public_key;
@@ -146,9 +142,9 @@ namespace currency
       return result;
     }
 
-    account_public_address_old to_old() const
+    compact_account_public_address to_compact() const
     {
-      account_public_address_old result = AUTO_VAL_INIT(result);
+      compact_account_public_address result = AUTO_VAL_INIT(result);
       result.spend_public_key = spend_public_key;
       result.view_public_key = view_public_key;
       return result;
@@ -157,39 +153,13 @@ namespace currency
 #pragma pack(pop)
 
 
-  /************************************************************************/
-  /* gateway address                                                      */
-  /************************************************************************/
-  
-  typedef crypto::public_key gateway_address_id_type;
-  typedef boost::variant<crypto::public_key, crypto::eth_public_key, crypto::eddsa_public_key> gateway_owner_key_v;
-  typedef boost::variant<crypto::generic_schnorr_sig_s, crypto::eth_signature, crypto::eddsa_signature> gateway_owner_signature_v;
-  typedef boost::variant<account_public_address, gateway_address_id_type> address_v;
+  // Native destinations use account addresses only. Keep the existing wire tag.
+  typedef boost::variant<account_public_address> address_v;
   const static account_public_address null_pub_addr = {};
 
-  struct gateway_address_serialized_to_str
-  {
-    uint8_t version;
-    gateway_address_id_type gateway_addr;
-    boost::optional<uint64_t> o_payment_id;
-
-    BEGIN_VERSIONED_SERIALIZE(0, version)
-      FIELD(gateway_addr)
-      FIELD(o_payment_id)
-    END_SERIALIZE()
-  };
 
 
 
-  struct gateway_address_ownership_proof
-  {
-    uint8_t version = 0;
-    gateway_owner_signature_v sign;
-
-    BEGIN_VERSIONED_SERIALIZE(0, version)
-      FIELD(sign)
-    END_SERIALIZE()
-  };
   
   
   typedef std::vector<crypto::signature> ring_signature;
@@ -217,17 +187,6 @@ namespace currency
 #define CURRENCY_TO_KEY_OUT_FORCED_NO_MIX             1 // the output can't be mixed, only direct spend allowed
 #define CURRENCY_TO_KEY_OUT_FORCED_MIX_LOWER_BOUND    2 // this and greather values means minimum number of total outputs (fakes + 1) must be mixed together for using that one
 
-  #pragma pack(push, 1)
-  struct txout_to_key
-  {
-    txout_to_key() : key(null_pkey), mix_attr(0) { }
-    txout_to_key(const crypto::public_key &_key) : key(_key), mix_attr(0) { }
-
-    crypto::public_key key;
-    uint8_t mix_attr;
-  };
-  #pragma pack(pop)
-
   /* inputs */
 
   struct txin_gen
@@ -239,21 +198,9 @@ namespace currency
     END_SERIALIZE()
   };
 
-  // ref_by_id is used by txin_to_key to reference an output by source transaction hash and output's internal index,
-  // rather than amount and global output index (by default). Useful when output global index is unknown or may change.
-  struct ref_by_id
-  {
-    crypto::hash tx_id; // source transaction hash
-    uint32_t n;         // output index in source transaction
-
-    BEGIN_SERIALIZE_OBJECT()
-      FIELD(tx_id)
-      VARINT_FIELD(n)
-    END_SERIALIZE()
-  };
-
-  typedef boost::variant<uint64_t, ref_by_id> txout_ref_v;
-  
+  // Keep the numeric variant tag in the v1 binary encoding.
+  // Its only alternative is the global output index (tag 26).
+  typedef boost::variant<uint64_t> txout_ref_v;
 
   struct signed_parts
   {
@@ -275,108 +222,6 @@ namespace currency
     std::vector<txout_ref_v> key_offsets;
   };
 
-  struct txin_to_key : public referring_input
-  {
-    uint64_t amount;
-    crypto::key_image k_image;                    // double spending protection
-    std::vector<txin_etc_details_v> etc_details;  // see also TX_FLAG_SIGNATURE_MODE_SEPARATE
-
-    BEGIN_SERIALIZE_OBJECT()
-      VARINT_FIELD(amount)
-      FIELD(key_offsets) // from referring_input
-      FIELD(k_image)
-      FIELD(etc_details)
-    END_SERIALIZE()
-  };
-
-  struct txin_dummy // TODO: CZ, please replace it with gateway -- sowle
-  {
-    BEGIN_SERIALIZE()
-    END_SERIALIZE()
-  };
-
-  struct txin_multisig
-  {
-    uint64_t amount;
-    crypto::hash multisig_out_id;
-    uint32_t sigs_count; // actual number of signatures that are used to sign this input; needed to calculate tx blob size; must be equal to minimum_sigs of corresponding ms output
-    std::vector<txin_etc_details_v> etc_details; 
-
-    BEGIN_SERIALIZE_OBJECT()
-      VARINT_FIELD(amount)
-      FIELD(multisig_out_id)
-      VARINT_FIELD(sigs_count)
-      FIELD(etc_details)
-    END_SERIALIZE()
-  };
-
-
-  struct txout_multisig
-  {
-    uint32_t minimum_sigs;
-    std::vector<crypto::public_key> keys;
-    
-    BEGIN_SERIALIZE_OBJECT()
-      VARINT_FIELD(minimum_sigs)
-      FIELD(keys)
-    END_SERIALIZE()
-  };
-
-  typedef boost::variant<txout_to_key, txout_multisig> txout_target_v;
-
-  //typedef std::pair<uint64_t, txout> out_t;
-  struct tx_out_bare
-  {
-    uint64_t amount;
-    txout_target_v target;
-
-    BEGIN_SERIALIZE_OBJECT()
-      VARINT_FIELD(amount)
-      FIELD(target)
-    END_SERIALIZE()
-  };
-
-
-
-  /////////////////////////////////////////////////////////////////////////////
-  // Gateway structures
-
-  struct txin_gateway
-  {
-    uint8_t version = 0;
-    gateway_address_id_type gateway_addr = null_pkey;
-    crypto::public_key asset_id = null_pkey;                     // premultiplied by 1/8
-    uint64_t amount = 0;
-
-    BEGIN_VERSIONED_SERIALIZE(0, version)
-      FIELD(gateway_addr)
-      FIELD(asset_id)
-      VARINT_FIELD(amount)
-#if defined(TESTNET) && defined(CURRENCY_FORMATION_VERSION) && (CURRENCY_FORMATION_VERSION == 103)
-      VARINT_FIELD(version)  // remove this when testnet restarted with new formation version
-#endif
-    END_SERIALIZE()
-
-  };
-
-  struct tx_out_gateway
-  {
-    uint8_t version = 0;
-    gateway_address_id_type gateway_addr = null_pkey;
-    crypto::public_key asset_id = null_pkey;                     // premultiplied by 1/8
-    uint64_t amount = 0;    
-    uint64_t payment_id = 0; 
-
-    BEGIN_VERSIONED_SERIALIZE(0, version)
-      FIELD(gateway_addr)
-      FIELD(asset_id)
-      VARINT_FIELD(amount)
-      FIELD(payment_id)
-    END_SERIALIZE()
-  };
-
-
-
   /////////////////////////////////////////////////////////////////////////////
   // Zarcanum structures
   //
@@ -388,7 +233,7 @@ namespace currency
     txin_zc_input(const txin_zc_input&)           = default;
     txin_zc_input& operator=(const txin_zc_input&)= default;
 
-    crypto::key_image               k_image;
+    crypto::key_image               k_image{};
     std::vector<txin_etc_details_v> etc_details;
 
 
@@ -406,7 +251,7 @@ namespace currency
   };
 
 
-#define TX_OUT_ZARCANUM_CURRENT_VERSION    0
+#define TX_OUT_ZARCANUM_CURRENT_VERSION    1
 
   struct tx_out_zarcanum
   {
@@ -420,6 +265,7 @@ namespace currency
     uint8_t             version = TX_OUT_ZARCANUM_CURRENT_VERSION;
 
     BEGIN_VERSIONED_SERIALIZE(TX_OUT_ZARCANUM_CURRENT_VERSION, version)
+      if (version != TX_OUT_ZARCANUM_CURRENT_VERSION) return false;
       FIELD(stealth_address)
       FIELD(concealing_point)
       FIELD(amount_commitment)
@@ -437,7 +283,6 @@ namespace currency
 //       BOOST_SERIALIZE(blinded_asset_id)
 //       BOOST_SERIALIZE(encrypted_amount)
 //       BOOST_SERIALIZE(mix_attr)
-//       BOOST_END_VERSION_UNDER(1)
 //       BOOST_SERIALIZE(encrypted_payment_id)
 //       BOOST_SERIALIZE(version)
 //     END_BOOST_SERIALIZATION_TOTAL_FIELDS(8)
@@ -525,20 +370,6 @@ namespace currency
 //     END_BOOST_SERIALIZATION_TOTAL_FIELDS(1)
   };
 
-  // First part of a linear composition proof:
-  //   for txs without a ZC input AND with assets in OUTs: proves that balance point = lin(G, X)
-  // Second part:
-  //   proof of knowing transaction secret key (with respect to G)
-  struct zc_gw_balance_proof
-  {
-    crypto::generic_linear_composition_and_schnorr_sig_s lcss;
-
-    BEGIN_SERIALIZE_OBJECT()
-      FIELD(lcss)
-    END_SERIALIZE()
-  };
-
-
   struct zarcanum_sig : public crypto::zarcanum_proof
   {
     BEGIN_SERIALIZE_OBJECT()
@@ -576,9 +407,9 @@ namespace currency
 
 //#pragma pack(pop)
 
-  typedef boost::variant<txin_gen, txin_to_key, txin_multisig, txin_gateway, txin_zc_input> txin_v;
+  typedef boost::variant<txin_gen, txin_zc_input> txin_v;
 
-  typedef boost::variant<tx_out_bare, tx_out_zarcanum, tx_out_gateway> tx_out_v;
+  typedef boost::variant<tx_out_zarcanum> tx_out_v;
 
 
   struct tx_comment
@@ -590,53 +421,11 @@ namespace currency
     END_SERIALIZE()
   };
 
-  struct tx_payer_old
-  {
-    account_public_address_old acc_addr;
-
-    BEGIN_SERIALIZE()
-      FIELD(acc_addr)
-    END_SERIALIZE()
-  };
-
-  struct tx_payer
-  {
-    tx_payer() = default;
-    tx_payer(const tx_payer_old& old) : acc_addr(account_public_address::from_old(old.acc_addr)) {}
-
-    account_public_address acc_addr{};
-
-    BEGIN_SERIALIZE()
-      FIELD(acc_addr)
-    END_SERIALIZE()
-  };
-
-  struct tx_receiver_old
-  {
-    account_public_address_old acc_addr;
-
-    BEGIN_SERIALIZE()
-      FIELD(acc_addr)
-    END_SERIALIZE()
-  };
-
-  struct tx_receiver
-  {
-    tx_receiver() = default;
-    tx_receiver(const tx_receiver_old& old) : acc_addr(account_public_address::from_old(old.acc_addr)) {}
-
-    account_public_address acc_addr{};
-
-    BEGIN_SERIALIZE()
-      FIELD(acc_addr)
-    END_SERIALIZE()
-  };
-
   struct tx_crypto_checksum
   {
     //we put tx encrypted key_derivation into tx attachment/extra, to let sender decrypt attachments that had been encrypted. 
     // key_derivation encrypted on sender private send address
-    crypto::key_derivation encrypted_key_derivation;
+    std::string encrypted_key_derivation; // native authenticated key frame
     uint32_t derivation_hash;
 
     BEGIN_SERIALIZE()
@@ -675,7 +464,7 @@ namespace currency
       KV_SERIALIZE(instruction)                    DOC_DSCR("Instruction that make sence for this particular service") DOC_EXMP("K")              DOC_END
       KV_SERIALIZE_BLOB_AS_HEX_STRING(body)        DOC_DSCR("Hex-encoded body of the attachment") DOC_EXMP("dcfd7e055a6a3043ea3541a571a57a63e25dcc64e4a270f14fa9a58ac5dbec85dcfd7e055a6a3043ea3541a571a57a63e25dcc64e4a270f14fa9a58ac5dbec85")              DOC_END
       KV_SERIALIZE_CONTAINER_POD_AS_HEX(security)  DOC_DSCR("Hex-encoded public key of the owner, optional") DOC_EXMP("d8f6e37f28a632c06b0b3466db1b9d2d1b36a580ee35edfd971dc1423bc412a5")              DOC_END
-      KV_SERIALIZE(flags)                          DOC_DSCR("Flags that help wallet to automatically process some properties of the attachment(combination of TX_SERVICE_ATTACHMENT_ENCRYPT_BODY=1, TX_SERVICE_ATTACHMENT_DEFLATE_BODY=2, TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE=4,TX_SERVICE_ATTACHMENT_ENCRYPT_ADD_PROOF=8 )")  DOC_END
+      KV_SERIALIZE(flags)                          DOC_DSCR("Flags that help wallet to automatically process some properties of the attachment(combination of TX_SERVICE_ATTACHMENT_ENCRYPT_BODY=1, TX_SERVICE_ATTACHMENT_DEFLATE_BODY=2, TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE=4 )")  DOC_END
     END_KV_SERIALIZE_MAP()
   };
 
@@ -685,8 +474,6 @@ namespace currency
 
 // with this flag enabled body encrypted/decrypted with the key created as a derivation of tx public key and receiver's _spend_ secret key
 #define TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE  static_cast<uint8_t>(1 << 2)  
-// add proof of content, without revealing secrete
-#define TX_SERVICE_ATTACHMENT_ENCRYPT_ADD_PROOF               static_cast<uint8_t>(1 << 3)  
 
   //,
 
@@ -701,42 +488,9 @@ namespace currency
   };
 
 
-  struct extra_alias_entry_base_old
-  {
-    account_public_address_old m_address;
-    std::string m_text_comment;
-    std::vector<crypto::secret_key> m_view_key; // only one or zero elments expected (std::vector is using as memory efficient container for such a case)
-    std::vector<crypto::signature> m_sign;      // only one or zero elments expected (std::vector is using as memory efficient container for such a case)
-
-    BEGIN_SERIALIZE()
-      FIELD(m_address)
-      FIELD(m_text_comment)
-      FIELD(m_view_key)
-      FIELD(m_sign)
-    END_SERIALIZE()
-  };
-
-  struct extra_alias_entry_old : public extra_alias_entry_base_old
-  {
-    std::string m_alias;
-
-    BEGIN_SERIALIZE()
-      FIELD(m_alias)
-      CHAIN_BASE(extra_alias_entry_base_old)
-   END_SERIALIZE()
-  };
-
   struct extra_alias_entry_base
   {
     extra_alias_entry_base() = default;
-    extra_alias_entry_base(const extra_alias_entry_base_old& old)
-      : m_address(account_public_address::from_old(old.m_address))
-      , m_text_comment(old.m_text_comment)
-      , m_view_key(old.m_view_key)
-      , m_sign(old.m_sign)
-    {
-    }
-
     account_public_address m_address;
     std::string m_text_comment;
     std::vector<crypto::secret_key> m_view_key; // only one or zero elments expected (std::vector is using as memory efficient container for such a case)
@@ -765,11 +519,6 @@ namespace currency
   struct extra_alias_entry : public extra_alias_entry_base
   {
     extra_alias_entry() = default;
-    extra_alias_entry(const extra_alias_entry_old& old)
-      : extra_alias_entry_base(old)
-      , m_alias(old.m_alias)
-    {}
-    
     std::string m_alias;
 
     BEGIN_SERIALIZE()
@@ -777,21 +526,9 @@ namespace currency
       CHAIN_BASE(extra_alias_entry_base)
     END_SERIALIZE()
 
-    extra_alias_entry_old to_old() const
-    {
-      extra_alias_entry_old result = AUTO_VAL_INIT(result);
-      result.m_address = m_address.to_old();
-      result.m_text_comment = m_text_comment;
-      result.m_view_key = m_view_key;
-      result.m_sign = m_sign;
-      result.m_alias = m_alias;
-      return result;
-    }
   };
 
-#define ASSET_DESCRIPTOR_BASE_HF4_VER    0
-#define ASSET_DESCRIPTOR_BASE_HF5_VER    2
-#define ASSET_DESCRIPTOR_BASE_LAST_VER   2
+#define ASSET_DESCRIPTOR_BASE_CURRENT_VERSION  1
 
   struct dummy
   {
@@ -815,14 +552,13 @@ namespace currency
     std::string         meta_info;
     crypto::public_key  owner = currency::null_pkey; // consider premultipling by 1/8
     bool                hidden_supply = false;
-    uint8_t             version = ASSET_DESCRIPTOR_BASE_HF4_VER;
-    //version 1 members
+    uint8_t             version = ASSET_DESCRIPTOR_BASE_CURRENT_VERSION;
     boost::optional<crypto::eth_public_key> owner_eth_pub_key; // note: the size is 33 bytes (if present) // NOTE: using boost::optional instead of std::optional because of the Boost compilation issue: https://github.com/boostorg/serialization/issues/319 -- sowle
-    //version 2 members
     std::vector<asset_descriptor_base_etc_fields> etc;  //container for future use if we would be adding some optional parameters that is not known yet, but without mess related to format version
 
 
-    BEGIN_VERSIONED_SERIALIZE(ASSET_DESCRIPTOR_BASE_LAST_VER, version)
+    BEGIN_VERSIONED_SERIALIZE(ASSET_DESCRIPTOR_BASE_CURRENT_VERSION, version)
+      if (version != ASSET_DESCRIPTOR_BASE_CURRENT_VERSION) return false;
       FIELD(total_max_supply)
       FIELD(current_supply)
       FIELD(decimal_point)
@@ -831,14 +567,14 @@ namespace currency
       FIELD(meta_info)
       FIELD(owner)
       FIELD(hidden_supply)
-      END_VERSION_UNDER(1)
       FIELD(owner_eth_pub_key)
-      END_VERSION_UNDER(2)
       FIELD(etc)
     END_SERIALIZE()
 
      BOOST_SERIALIZATION_CURRENT_ARCHIVE_VER(3)
      BEGIN_BOOST_SERIALIZATION()
+      if (ver != current_boost_version_serialization_version)
+        throw std::runtime_error("Unsupported asset archive");
       BOOST_CHAIN_TO_CRYPTO_SERIALIZATION()
      END_BOOST_SERIALIZATION_TOTAL_FIELDS(11)
 
@@ -847,7 +583,7 @@ namespace currency
       KV_SERIALIZE(current_supply)    DOC_DSCR("Currently emitted supply for the given asset (ignored for REGISTER operation).") DOC_EXMP(500000000000000000)    DOC_END
       KV_SERIALIZE(decimal_point)     DOC_DSCR("Decimal point.")                      DOC_EXMP(12)                        DOC_END
       KV_SERIALIZE(ticker)            DOC_DSCR("Ticker associated with the asset.")   DOC_EXMP("ZABC")                    DOC_END
-      KV_SERIALIZE(full_name)         DOC_DSCR("Full name of the asset.")             DOC_EXMP("Zano wrapped ABC")        DOC_END
+      KV_SERIALIZE(full_name)         DOC_DSCR("Full name of the asset.")             DOC_EXMP("Example asset ABC")        DOC_END
       KV_SERIALIZE(meta_info)         DOC_DSCR("Any other information associated with the asset, by default in a json format.")           DOC_EXMP("{ \"some_arbitrary_field_name\": \"some arbitrary value\"}")      DOC_END
       KV_SERIALIZE_POD_AS_HEX_STRING(owner) DOC_DSCR("Owner's key, used only for EMIT and UPDATE validation, can be changed by transferring asset ownership.")   DOC_EXMP("f74bb56a5b4fa562e679ccaadd697463498a66de4f1760b2cd40f11c3a00a7a8")        DOC_END
       KV_SERIALIZE(hidden_supply)     DOC_DSCR("This field is reserved for future use and will be documented later.") DOC_END
@@ -882,16 +618,14 @@ namespace currency
 #define ASSET_DESCRIPTOR_OPERATION_UPDATE        3
 #define ASSET_DESCRIPTOR_OPERATION_PUBLIC_BURN   4
 
-#define ASSET_DESCRIPTOR_OPERATION_HF4_VER       1
-#define ASSET_DESCRIPTOR_OPERATION_HF5_VER       2
-#define ASSET_DESCRIPTOR_OPERATION_LAST_VER      2
+#define ASSET_DESCRIPTOR_OPERATION_CURRENT_VERSION 1
 
   typedef boost::variant<dummy> asset_descriptor_operation_etc_fields;
 
   struct asset_descriptor_operation
   {
     uint8_t                                     operation_type = ASSET_DESCRIPTOR_OPERATION_UNDEFINED;
-    uint8_t                                     version = ASSET_DESCRIPTOR_OPERATION_HF4_VER;
+    uint8_t                                     version = ASSET_DESCRIPTOR_OPERATION_CURRENT_VERSION;
                                                                        // register  emit  burn  update
     boost::optional<crypto::public_key>         opt_amount_commitment; //    +       +     +      -      (premultiplied by 1/8)
     boost::optional<crypto::public_key>         opt_asset_id;          //    -       +     +      +
@@ -901,9 +635,8 @@ namespace currency
     std::vector<asset_descriptor_operation_etc_fields> etc;            //                                (reserved for future use)
 
 
-    BEGIN_VERSIONED_SERIALIZE(ASSET_DESCRIPTOR_OPERATION_LAST_VER, version)
-      CHAIN_TRANSITION_VER(0, asset_descriptor_operation_v1)
-      CHAIN_TRANSITION_VER(1, asset_descriptor_operation_v1)
+    BEGIN_VERSIONED_SERIALIZE(ASSET_DESCRIPTOR_OPERATION_CURRENT_VERSION, version)
+      if (version != ASSET_DESCRIPTOR_OPERATION_CURRENT_VERSION) return false;
       FIELD(operation_type)
       FIELD(opt_amount_commitment)
       FIELD(opt_asset_id)
@@ -913,19 +646,6 @@ namespace currency
       FIELD(etc)
     END_SERIALIZE()
 
-//     BOOST_SERIALIZATION_CURRENT_ARCHIVE_VER(2)
-//     BEGIN_BOOST_SERIALIZATION()
-//       BOOST_CHAIN_TRANSITION_VER(1, asset_descriptor_operation_v1)
-//       BOOST_CHAIN_TRANSITION_VER(0, asset_descriptor_operation_v1)
-//       BOOST_SERIALIZE(version)
-//       BOOST_SERIALIZE(operation_type)
-//       BOOST_SERIALIZE(opt_amount_commitment)
-//       BOOST_SERIALIZE(opt_asset_id)
-//       BOOST_SERIALIZE(opt_descriptor)
-//       BOOST_SERIALIZE(opt_amount)
-//       BOOST_SERIALIZE(opt_asset_id_salt)
-//       BOOST_SERIALIZE(etc)
-//     END_BOOST_SERIALIZATION_TOTAL_FIELDS(8)
 
     BEGIN_KV_SERIALIZE_MAP()
       KV_SERIALIZE(version)                                     DOC_DSCR("Asset operation type struct version") DOC_EXMP(2) DOC_END
@@ -956,7 +676,6 @@ namespace currency
     //BEGIN_BOOST_SERIALIZATION()
     //  BOOST_SERIALIZE(opt_amount_commitment_composition_proof)
     //  BOOST_SERIALIZE(opt_amount_commitment_g_proof)
-    //  BOOST_END_VERSION_UNDER(1)
     //  BOOST_SERIALIZE(version)
     //END_BOOST_SERIALIZATION_TOTAL_FIELDS(3)
   };
@@ -975,7 +694,6 @@ namespace currency
     
     //BEGIN_BOOST_SERIALIZATION()
     //  BOOST_SERIALIZE(gss)
-    //  BOOST_END_VERSION_UNDER(1)
     //  BOOST_SERIALIZE(version)
     //END_BOOST_SERIALIZATION_TOTAL_FIELDS(2)
   };
@@ -1011,25 +729,6 @@ namespace currency
   };
 
 
-  //number of block (or timestamp if v bigger then CURRENCY_MAX_BLOCK_NUMBER), used as a limitation: spend this tx not early then block/time
-  struct etc_tx_details_unlock_time
-  {
-    uint64_t v;
-    BEGIN_SERIALIZE()
-      VARINT_FIELD(v)
-    END_SERIALIZE()
-  };
-
-  //number of block (or timestamp if unlock_time_array[i] bigger then CURRENCY_MAX_BLOCK_NUMBER), used as a limitation: spend this tx not early then block/time
-  //unlock_time_array[i], i - index of output, unlock_time_array.size() == vout.size()
-  struct etc_tx_details_unlock_time2
-  {
-    std::vector<uint64_t> unlock_time_array;
-    BEGIN_SERIALIZE()
-      FIELD(unlock_time_array)
-    END_SERIALIZE()
-  };
-
   struct etc_tx_details_expiration_time
   {
     uint64_t v;
@@ -1038,16 +737,6 @@ namespace currency
     END_SERIALIZE()
   };
 
-  /*
-  this structure used to put real time into PoS block(or could be other meaning), to have more suitable dates in transactions
-  */
-  struct etc_tx_time
-  {
-    uint64_t v;
-    BEGIN_SERIALIZE()
-      VARINT_FIELD(v)
-    END_SERIALIZE()
-  };
 
   struct etc_tx_details_flags
   {
@@ -1075,73 +764,15 @@ namespace currency
   };
 
 
-  ///////////////////////////////////////////////////////////////////////////////////
-// Gateway addresses structures
-
-  typedef boost::variant<dummy> gateway_base_etc_fields;
-
-  struct gateway_address_descriptor_base
-  {
-    uint8_t                 version = 0;
-    gateway_owner_key_v     owner_key;
-    std::vector<gateway_base_etc_fields> etc;  //container for future use if we would be adding some optional parameters that is not known yet, but without mess related to format version
-    std::string             meta_info;  
-
-
-    BEGIN_VERSIONED_SERIALIZE(0, version)
-      FIELD(owner_key)
-      FIELD(etc)
-      FIELD(meta_info)
-    END_SERIALIZE()
-  };
-
-  struct gateway_address_descriptor_operation_register
-  {
-    uint8_t                         version = 0;
-    crypto::public_key              view_pub_key = null_pkey; // NOT premultiplied by 1/8, checked for the main subgroup
-    gateway_address_descriptor_base descriptor;
-
-    BEGIN_VERSIONED_SERIALIZE(0, version)
-      FIELD(view_pub_key)
-      FIELD(descriptor)
-      END_SERIALIZE()
-  };
-
-  struct gateway_address_descriptor_operation_update
-  {
-    uint8_t                         version = 0;
-    gateway_address_id_type         address_id = null_pkey;
-    gateway_address_descriptor_base descriptor;
-
-    BEGIN_VERSIONED_SERIALIZE(0, version)
-      FIELD(address_id)
-      FIELD(descriptor)
-      END_SERIALIZE()
-  };
-
-  typedef boost::variant<gateway_address_descriptor_operation_register, gateway_address_descriptor_operation_update> gateway_address_descriptor_operation_v;
-
-  struct gateway_address_descriptor_operation
-  {
-    uint8_t     version = 0;
-    gateway_address_descriptor_operation_v operation;
-
-    BEGIN_VERSIONED_SERIALIZE(0, version)
-      FIELD(operation)
-    END_SERIALIZE()
-  };
 
 
 
 
 
-
-  typedef boost::mpl::vector25<
-    tx_service_attachment, tx_comment, tx_payer_old, tx_receiver_old, tx_derivation_hint, std::string, tx_crypto_checksum, etc_tx_time, etc_tx_details_unlock_time, etc_tx_details_expiration_time,
-    etc_tx_details_flags, crypto::public_key, extra_attachment_info, extra_alias_entry_old, extra_user_data, extra_padding, etc_tx_flags16_t, etc_tx_details_unlock_time2,
-    tx_payer, tx_receiver, extra_alias_entry, zarcanum_tx_data_v1, asset_descriptor_operation, 
-    //hf6
-    gateway_address_descriptor_operation, 
+  typedef boost::mpl::vector16<
+    tx_service_attachment, tx_comment, tx_derivation_hint, std::string, tx_crypto_checksum, etc_tx_details_expiration_time,
+    etc_tx_details_flags, crypto::public_key, extra_attachment_info, extra_user_data, extra_padding, etc_tx_flags16_t,
+    extra_alias_entry, zarcanum_tx_data_v1, asset_descriptor_operation, 
     etc_coinbase_block_cumulative_size
   > all_payload_types;
   
@@ -1154,84 +785,75 @@ namespace currency
 
 
 
-  ///////////////////////////////////////////////////////////////////////////////////
-  // Legacy structures
+  typedef boost::variant<ZC_sig, zarcanum_sig> signature_v;
 
-  //classic CryptoNote signature by Nicolas Van Saberhagen
-  struct NLSAG_sig
-  {
-    std::vector<crypto::signature> s;
-
-    BEGIN_SERIALIZE_OBJECT()
-      FIELD(s)
-    END_SERIALIZE()
-
-    //BEGIN_BOOST_SERIALIZATION()
-    //  BOOST_SERIALIZE(s)
-    //END_BOOST_SERIALIZATION_TOTAL_FIELDS(1)
-  };
-
-  struct void_sig
-  {
-    //TODO:
-    BEGIN_SERIALIZE_OBJECT()
-    END_SERIALIZE()
-
-    //BEGIN_BOOST_SERIALIZATION()
-    //END_BOOST_SERIALIZATION_TOTAL_FIELDS(0)
-  };
-
-  typedef boost::variant<crypto::generic_schnorr_sig_s, crypto::eth_signature, crypto::eddsa_signature> gateway_signature_v;
-
-  struct gateway_sig
-  {
-    uint8_t version = 0;
-    gateway_signature_v s;
-
-    BEGIN_VERSIONED_SERIALIZE(0, version)
-      FIELD(s)
-    END_SERIALIZE()
-
-      //BEGIN_BOOST_SERIALIZATION()
-      //  BOOST_SERIALIZE(s)
-      //END_BOOST_SERIALIZATION_TOTAL_FIELDS(1)
-  };
+  typedef boost::variant<zc_asset_surjection_proof, zc_outs_range_proof, zc_balance_proof, asset_operation_proof, asset_operation_ownership_proof, asset_operation_ownership_proof_eth> proof_v;
 
 
-  typedef boost::variant<NLSAG_sig, void_sig, ZC_sig, zarcanum_sig, gateway_sig> signature_v;
 
-  typedef boost::variant<zc_asset_surjection_proof, zc_outs_range_proof, zc_balance_proof, asset_operation_proof, asset_operation_ownership_proof, asset_operation_ownership_proof_eth, gateway_address_ownership_proof, zc_gw_balance_proof> proof_v;
+} // namespace currency
 
+// Native protocol v1: explicit wire allowlists. The remaining old alternatives
+// are internal types only; their tags cannot be read or written by the codec.
+// Tags of all allowed alternatives remain unchanged.
+template<class T, class... Allowed>
+using native_wire_one_of = std::bool_constant<(std::is_same_v<T, Allowed> || ...)>;
 
-  //include backward compatibility defintions
-  #include "currency_basic_backward_comp.inl"
+template<class T>
+struct variant_wire_allowed<currency::txin_v, T> :
+  native_wire_one_of<T, currency::txin_gen, currency::txin_zc_input> {};
 
+template<class T>
+struct variant_wire_allowed<currency::tx_out_v, T> :
+  native_wire_one_of<T, currency::tx_out_zarcanum> {};
+
+template<class T>
+struct variant_wire_allowed<currency::txout_ref_v, T> :
+  native_wire_one_of<T, uint64_t> {};
+
+template<class T>
+struct variant_wire_allowed<currency::signature_v, T> :
+  native_wire_one_of<T, currency::ZC_sig, currency::zarcanum_sig> {};
+
+template<class T>
+struct variant_wire_allowed<currency::proof_v, T> :
+  native_wire_one_of<T, currency::zc_asset_surjection_proof, currency::zc_outs_range_proof,
+    currency::zc_balance_proof, currency::asset_operation_proof,
+    currency::asset_operation_ownership_proof, currency::asset_operation_ownership_proof_eth> {};
+
+template<class T>
+struct variant_wire_allowed<currency::payload_items_v, T> :
+  native_wire_one_of<T, currency::tx_service_attachment, currency::tx_comment,
+    currency::tx_derivation_hint, std::string, currency::tx_crypto_checksum,
+    currency::etc_tx_details_expiration_time,
+    currency::etc_tx_details_flags, crypto::public_key, currency::extra_attachment_info,
+    currency::extra_user_data, currency::extra_padding, currency::etc_tx_flags16_t,
+    currency::extra_alias_entry, currency::zarcanum_tx_data_v1,
+    currency::asset_descriptor_operation, currency::etc_coinbase_block_cumulative_size> {};
+
+namespace currency
+{
   class transaction_prefix
   {
   public:
-    uint64_t version = 0;
-    uint8_t hardfork_id = 0;
+    uint64_t version = CURRENT_TRANSACTION_VERSION;
     std::vector<txin_v> vin;
     std::vector<extra_v> extra;
     std::vector<tx_out_v> vout;
 
     BEGIN_SERIALIZE()
       VARINT_FIELD(version)
-      CHAIN_TRANSITION_VER(TRANSACTION_VERSION_INITAL, transaction_prefix_v1)
-      CHAIN_TRANSITION_VER(TRANSACTION_VERSION_PRE_HF4, transaction_prefix_v1)
-      if(CURRENT_TRANSACTION_VERSION < version) return false;
+      if (version != CURRENT_TRANSACTION_VERSION) return false;
       FIELD(vin)
       FIELD(extra)
-      FIELD_TRANSITION_VER(TRANSACTION_VERSION_POST_HF6, vout, std::vector<tx_out_v_v1>) //FIELD(vout)
-      if(version < TRANSACTION_VERSION_POST_HF5) return true;
-      FIELD(hardfork_id)
+      FIELD(vout)
     END_SERIALIZE()
   };
 
 /*
   TX_FLAG_SIGNATURE_MODE_SEPARATE - flag that set different signature validation mode.
   With this mode each signature sign prefix with it's own txin entry only, that allow 
-  construct transaction partially, supposed to be in use to construct multisig-based escrow transaction. 
+  construct transaction partially, supposed to be in use to construct a separately signed transaction.
 */
 #define TX_FLAG_SIGNATURE_MODE_SEPARATE  0x01
 
@@ -1247,16 +869,15 @@ namespace currency
 
     BEGIN_SERIALIZE_OBJECT()
       CHAIN_BASE(transaction_prefix)
-      CHAIN_TRANSITION_VER(TRANSACTION_VERSION_INITAL, transaction_v1)
-      CHAIN_TRANSITION_VER(TRANSACTION_VERSION_PRE_HF4, transaction_v1)
       FIELD(attachment)
       FIELD(signatures)
       FIELD(proofs)
     END_SERIALIZE()
 
 
-    BOOST_SERIALIZATION_CURRENT_ARCHIVE_VER(1)
     BEGIN_BOOST_SERIALIZATION()
+      if (ver != 0)
+        throw std::runtime_error("Unsupported transaction archive");
       BOOST_CHAIN_TO_CRYPTO_SERIALIZATION()
     END_BOOST_SERIALIZATION()
   };
@@ -1270,8 +891,8 @@ namespace currency
   /************************************************************************/
   struct block_header
   {
-    uint8_t major_version;
-    uint8_t minor_version;
+    uint8_t major_version = CURRENT_BLOCK_MAJOR_VERSION;
+    uint8_t minor_version = CURRENT_BLOCK_MINOR_VERSION;
     uint64_t timestamp;
     crypto::hash  prev_id;
     uint64_t nonce;
@@ -1279,10 +900,11 @@ namespace currency
 
     BEGIN_SERIALIZE()
       FIELD(major_version)
-      if(major_version > CURRENT_BLOCK_MAJOR_VERSION) return false;
+      if (major_version != CURRENT_BLOCK_MAJOR_VERSION) return false;
       FIELD(nonce)
       FIELD(prev_id)
       VARINT_FIELD(minor_version)
+      if (minor_version != CURRENT_BLOCK_MINOR_VERSION) return false;
       VARINT_FIELD(timestamp)
       FIELD(flags)
     END_SERIALIZE()
@@ -1346,7 +968,6 @@ namespace currency
     uint64_t g_index;              // global output index. (could be WALLET_GLOBAL_OUTPUT_INDEX_UNDEFINED)
     crypto::key_image keyimage;
     uint64_t block_timestamp;
-    uint64_t stake_unlock_time;
 
     crypto::hash tx_id;          // stake output source tx id
     uint64_t tx_out_index;       // stake output local index in its tx
@@ -1356,9 +977,9 @@ namespace currency
     uint64_t wallet_index;       // transfer id index
 
     BEGIN_KV_SERIALIZE_MAP()
+      if constexpr (!is_store) native_rpc::require_fields(stg, hparent_section, {"amount", "g_index", "block_timestamp", "keyimage", "tx_id", "tx_out_index"});
       KV_SERIALIZE(amount)
       KV_SERIALIZE(g_index)
-      KV_SERIALIZE(stake_unlock_time)
       KV_SERIALIZE(block_timestamp)
       KV_SERIALIZE_VAL_POD_AS_BLOB_FORCE(keyimage)
       KV_SERIALIZE(tx_id)
@@ -1369,27 +990,18 @@ namespace currency
   bool operator ==(const currency::transaction& a, const currency::transaction& b);
   bool operator ==(const currency::block& a, const currency::block& b);
   bool operator ==(const currency::extra_attachment_info& a, const currency::extra_attachment_info& b);
-  bool operator ==(const currency::NLSAG_sig& a, const currency::NLSAG_sig& b);
-  bool operator ==(const currency::void_sig& a, const currency::void_sig& b);
   bool operator ==(const currency::ZC_sig& a, const currency::ZC_sig& b);
   bool operator ==(const currency::zarcanum_sig& a, const currency::zarcanum_sig& b);
-  bool operator ==(const currency::ref_by_id& a, const currency::ref_by_id& b);
-  bool operator ==(const currency::gateway_sig& a, const currency::gateway_sig& b);
 
   // TODO: REPLACE all of the following operators to "bool operator==(..) const = default" once we moved to C++20 -- sowle
   bool operator ==(const currency::signed_parts& a, const currency::signed_parts& b);
   bool operator ==(const currency::txin_gen& a, const currency::txin_gen& b);
-  bool operator ==(const currency::txin_to_key& a, const currency::txin_to_key& b);
-  bool operator ==(const currency::txin_multisig& a, const currency::txin_multisig& b);
-  bool operator ==(const currency::txin_dummy&, const currency::txin_dummy&);
   bool operator ==(const currency::txin_zc_input& a, const currency::txin_zc_input& b);
-  bool operator ==(const currency::txin_gateway& a, const currency::txin_gateway& b);
 } // namespace currency
 
 POD_MAKE_HASHABLE(currency, account_public_address);
-POD_MAKE_HASHABLE(currency, account_public_address_old);
+POD_MAKE_HASHABLE(currency, compact_account_public_address);
 
-BLOB_SERIALIZER(currency::txout_to_key);
 
 #define SET_VARIANT_TAGS(type_name, id, json_tag)  \
   VARIANT_TAG(binary_archive, type_name, id); \
@@ -1397,32 +1009,20 @@ BLOB_SERIALIZER(currency::txout_to_key);
 
 
 
-//LOOP_BACK_BOOST_SERIALIZATION_VERSION(currency::asset_descriptor_operation);
 LOOP_BACK_BOOST_SERIALIZATION_VERSION(currency::asset_descriptor_base);
-//LOOP_BACK_BOOST_SERIALIZATION_VERSION(currency::asset_operation_proof);
-//LOOP_BACK_BOOST_SERIALIZATION_VERSION(currency::asset_operation_ownership_proof);
-//LOOP_BACK_BOOST_SERIALIZATION_VERSION(currency::transaction);
-//LOOP_BACK_BOOST_SERIALIZATION_VERSION(currency::tx_out_zarcanum);
 
 
 // txin_v variant currency
 SET_VARIANT_TAGS(currency::txin_gen, 0, "gen");
-SET_VARIANT_TAGS(currency::txin_to_key, 1, "key");
-SET_VARIANT_TAGS(currency::txin_multisig, 2, "multisig");
-// txout_target_v variant definitions
-SET_VARIANT_TAGS(currency::txout_to_key, 3, "key");
-SET_VARIANT_TAGS(currency::txout_multisig, 4, "multisig");
 SET_VARIANT_TAGS(currency::transaction, 5, "tx");
 SET_VARIANT_TAGS(currency::block, 6, "block");
 //attachment_v definitions 
 SET_VARIANT_TAGS(currency::tx_comment, 7, "comment");
-SET_VARIANT_TAGS(currency::tx_payer_old, 8, "payer");
 SET_VARIANT_TAGS(std::string, 9, "string");
 SET_VARIANT_TAGS(currency::tx_crypto_checksum, 10, "checksum");
 SET_VARIANT_TAGS(currency::tx_derivation_hint, 11, "derivation_hint");
 SET_VARIANT_TAGS(currency::tx_service_attachment, 12, "attachment");
 //SET_VARIANT_TAGS(currency::tx_onetime_secret_key, 13, "sec_key");
-SET_VARIANT_TAGS(currency::etc_tx_details_unlock_time, 14, "unlock_time");
 SET_VARIANT_TAGS(currency::etc_tx_details_expiration_time, 15, "expiration_time");
 SET_VARIANT_TAGS(currency::etc_tx_details_flags, 16, "flags");
 //txin_etc_details_v definitions 
@@ -1430,42 +1030,27 @@ SET_VARIANT_TAGS(currency::signed_parts, 17, "signed_outs");
 //extra_v definitions
 SET_VARIANT_TAGS(currency::extra_attachment_info, 18, "extra_attach_info");
 SET_VARIANT_TAGS(currency::extra_user_data, 19, "user_data");
-SET_VARIANT_TAGS(currency::extra_alias_entry_old, 20, "alias_entry");
 SET_VARIANT_TAGS(currency::extra_padding, 21, "extra_padding");
 SET_VARIANT_TAGS(crypto::public_key, 22, "pub_key");
 SET_VARIANT_TAGS(currency::etc_tx_flags16_t, 23, "etc_tx_flags16");
 SET_VARIANT_TAGS(uint16_t, 24, "derive_xor");
 //txout_v 
-SET_VARIANT_TAGS(currency::ref_by_id, 25, "ref_by_id");
 SET_VARIANT_TAGS(uint64_t, 26, "uint64_t");
 //etc
-SET_VARIANT_TAGS(currency::etc_tx_time, 27, "etc_tx_time");
 SET_VARIANT_TAGS(uint32_t, 28, "uint32_t");
-SET_VARIANT_TAGS(currency::tx_receiver_old, 29, "payer"); // -- original
-//SET_VARIANT_TAGS(currency::tx_receiver_old, 29, "receiver");
-SET_VARIANT_TAGS(currency::etc_tx_details_unlock_time2, 30, "unlock_time2");
 
-SET_VARIANT_TAGS(currency::tx_payer, 31, "payer2");
-SET_VARIANT_TAGS(currency::tx_receiver, 32, "receiver2");
 
 // @#@ TODO @#@
 SET_VARIANT_TAGS(currency::extra_alias_entry, 33, "alias_entry2");
 
-//htlc
-SET_VARIANT_TAGS(currency::txin_dummy, 34, "none"); // <- CZ, can be reused for gateway -- sowle
-//SET_VARIANT_TAGS(currency::txout_htlc, 35, "txout_htlc");
 
-SET_VARIANT_TAGS(currency::tx_out_bare, 36, "tx_out_bare");
 
 // Zarcanum
 SET_VARIANT_TAGS(currency::txin_zc_input, 37, "txin_zc_input");
-SET_VARIANT_TAGS(currency::tx_out_zarcanum_v1, 38, "tx_out_zarcanum_v1");
 SET_VARIANT_TAGS(currency::zarcanum_tx_data_v1, 39, "zarcanum_tx_data_v1");
 SET_VARIANT_TAGS(crypto::bpp_signature_serialized, 40, "bpp_signature_serialized");
 SET_VARIANT_TAGS(crypto::bppe_signature_serialized, 41, "bppe_signature_serialized");
-SET_VARIANT_TAGS(currency::NLSAG_sig, 42, "NLSAG_sig");
 SET_VARIANT_TAGS(currency::ZC_sig, 43, "ZC_sig");
-SET_VARIANT_TAGS(currency::void_sig, 44, "void_sig");
 SET_VARIANT_TAGS(currency::zarcanum_sig, 45, "zarcanum_sig");
 SET_VARIANT_TAGS(currency::zc_asset_surjection_proof, 46, "zc_asset_surjection_proof");
 SET_VARIANT_TAGS(currency::zc_outs_range_proof, 47, "zc_outs_range_proof");
@@ -1482,23 +1067,15 @@ SET_VARIANT_TAGS(currency::dummy, 62, "dummy");
 SET_VARIANT_TAGS(currency::tx_out_zarcanum, 63, "tx_out_zarcanum");
 
 //Gateway addresses
-SET_VARIANT_TAGS(currency::txin_gateway, 65, "txin_gateway");
-SET_VARIANT_TAGS(currency::tx_out_gateway, 66, "tx_out_gateway");
-SET_VARIANT_TAGS(currency::gateway_sig, 67, "gateway_signature");
 SET_VARIANT_TAGS(crypto::eddsa_signature, 68, "eddsa_signature");
 SET_VARIANT_TAGS(crypto::eddsa_public_key, 69, "eddsa_public_key");
 SET_VARIANT_TAGS(crypto::signature, 70, "schnorr_signature");
 SET_VARIANT_TAGS(crypto::eth_signature, 71, "eth_signature");
 
 SET_VARIANT_TAGS(currency::account_public_address, 72, "account_public_address");
-SET_VARIANT_TAGS(currency::gateway_address_descriptor_operation, 73, "gateway_address_descriptor_operation");
 
-SET_VARIANT_TAGS(currency::gateway_address_descriptor_operation_register, 74, "gateway_address_descriptor_operation_register");
-SET_VARIANT_TAGS(currency::gateway_address_descriptor_operation_update, 75, "gateway_address_descriptor_operation_update"); 
 
-SET_VARIANT_TAGS(currency::gateway_address_ownership_proof, 76, "gateway_address_ownership_proof");
 SET_VARIANT_TAGS(crypto::generic_schnorr_sig_s, 70, "generic_schnorr_sig_s");
-SET_VARIANT_TAGS(currency::zc_gw_balance_proof, 77, "zc_gw_balance_proof");
 
 SET_VARIANT_TAGS(currency::etc_coinbase_block_cumulative_size, 78, "etc_coinbase_block_cumulative_size");
 

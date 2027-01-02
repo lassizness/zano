@@ -48,9 +48,8 @@ namespace currency
     block   bl;
     uint64_t height;
     uint64_t block_cumulative_size;
-    wide_difficulty_type cumulative_diff_adjusted; // used only before hardfork 1
     wide_difficulty_type cumulative_diff_precise;
-    wide_difficulty_type cumulative_diff_precise_adjusted; //used after hardfork 1 (cumulative difficulty adjusted only by sequence factor)
+    wide_difficulty_type cumulative_diff_precise_adjusted; // per block type, adjusted only by sequence factor
     wide_difficulty_type difficulty;
     boost::multiprecision::uint128_t already_generated_coins;
     crypto::hash stake_hash;                  //TODO: unused field for PoW blocks, subject for refactoring
@@ -58,13 +57,13 @@ namespace currency
     uint64_t this_block_tx_fee_median;        //tx fee median for current block transactions 
     uint64_t effective_tx_fee_median;         //current fee median which applied for current block's alias registrations 
 
-    DEFINE_SERIALIZATION_VERSION(1);
+    DEFINE_SERIALIZATION_VERSION(2);
     BEGIN_SERIALIZE_OBJECT()
       VERSION_ENTRY(version)
+      if (version != get_serialization_version()) return false;
       FIELDS(bl)
       FIELD(height)
       FIELD(block_cumulative_size)
-      FIELD(cumulative_diff_adjusted)
       FIELD(cumulative_diff_precise)
       FIELD(cumulative_diff_precise_adjusted)
       FIELD(difficulty)
@@ -80,33 +79,15 @@ namespace currency
     mutable epee::misc_utils::void_copy<std::atomic<uint8_t>> m_cache_coinbase_state;
   };
 
-  struct gindex_increment
-  {
-    uint64_t amount;    // the amount in global outputs table
-    uint32_t increment; // how many outputs of such amount a block adds to global outputs container
-
-    static gindex_increment construct(uint64_t amount, uint32_t increment)
-    {
-      gindex_increment r = { amount, increment };
-      return r;
-    }
-
-    BEGIN_SERIALIZE()
-      VARINT_FIELD(amount)
-      VARINT_FIELD(increment)
-    END_SERIALIZE()
-  };
-
   struct block_gindex_increments
   {
-    std::vector<gindex_increment> increments;
-
+    uint64_t count = 0;
     BEGIN_SERIALIZE()
-      FIELD(increments)
+      VARINT_FIELD(count)
     END_SERIALIZE()
   };
 
-  // element of txout_to_key global outputs container
+  // element of confidential global outputs container
   struct global_output_entry
   {
     crypto::hash tx_id;       // corresponding tx
@@ -119,21 +100,7 @@ namespace currency
     }
   };
 
-  // element of multisig DB container
-  struct ms_output_entry
-  {
-    crypto::hash tx_id;         // source tx id
-    uint32_t     out_no;        // output index in source tx
-    uint32_t     spent_height;  // height at which this output was spent (0 - not spent yet)
 
-    static ms_output_entry construct(crypto::hash tx_id, uint32_t out_no, uint32_t spent_height = 0)
-    {
-      ms_output_entry v = { tx_id, out_no, spent_height };
-      return v;
-    }
-  };
-
-  typedef bool fill_block_template_func_t(block &bl, bool pos, size_t median_size, const boost::multiprecision::uint128_t& already_generated_coins, size_t &total_size, uint64_t &fee, uint64_t height);
 
   struct create_block_template_params
   {
@@ -141,10 +108,8 @@ namespace currency
     account_public_address stakeholder_address;
     blobdata ex_nonce;
     bool pos = false;
-    bool ignore_pow_ts_check = false;
     pos_entry pe;
     std::list<transaction> explicit_txs;
-    fill_block_template_func_t *pcustom_fill_block_template_func;
   };
 
   struct create_block_template_response
@@ -188,32 +153,6 @@ namespace currency
       KV_SERIALIZE(total_pos_blocks)             DOC_DSCR("Number of blocks in a given range.") DOC_EXMP(87482) DOC_END
       KV_SERIALIZE(votes)                        DOC_DSCR("Result of votes in a given range.") DOC_EXMP_AUTO(2) DOC_END
     END_KV_SERIALIZE_MAP()
-  };
-
-  //////////////////////////////////////////////////////////////////////////
-  // Gateway address container
-
-  struct gateway_address_balance
-  {
-    uint8_t version = 0;
-    uint64_t amount = 0;
-    //TODO: add hidden amounts machinery support here
-
-    BEGIN_VERSIONED_SERIALIZE(0, version)
-      FIELD(amount)
-    END_SERIALIZE()
-  };
-
-  struct gateway_address_data
-  {
-    uint8_t version = 0;
-    std::vector<gateway_address_descriptor_base>  info_history;
-    std::unordered_map<crypto::public_key, gateway_address_balance> balances; // asset_id -> balance 
-
-    BEGIN_VERSIONED_SERIALIZE(0, version)
-      FIELD(info_history)
-      FIELD(balances)
-    END_SERIALIZE()
   };
 
 

@@ -24,7 +24,6 @@ using namespace epee;
 #include "crypto/crypto.h"
 #include "storages/http_abstract_invoke.h"
 #include "net/http_client.h"
-#include "currency_core/genesis_acc.h"
 #include "common/db_backend_lmdb.h"
 #include <cstdlib>
 #include <filesystem>
@@ -47,231 +46,23 @@ namespace
   const command_line::arg_descriptor<size_t>      arg_port                ("port", "set port");
   const command_line::arg_descriptor<size_t>      arg_rpc_port            ("rpc-port", "set rpc port", RPC_DEFAULT_PORT);
   const command_line::arg_descriptor<uint32_t>    arg_timeout             ("timeout", "set timeout", 5000);
-  const command_line::arg_descriptor<std::string> arg_priv_key            ("private-key", "private key to subscribe debug command");
-  const command_line::arg_descriptor<uint64_t>    arg_peer_id             ("peer-id", "peerid if known(if not - will be requested)", 0);
   const command_line::arg_descriptor<bool>        arg_generate_keys       ("generate-keys-pair", "generate private and public keys pair");
-  const command_line::arg_descriptor<bool>        arg_request_stat_info   ("request-stat-info", "request statistics information");
-  const command_line::arg_descriptor<uint64_t>    arg_log_journal_len     ( "log-journal-len", "Specify length of list of last error messages in log");
-  const command_line::arg_descriptor<bool>        arg_request_net_state   ("request-net-state", "request network state information (peer list, connections count)");
   const command_line::arg_descriptor<bool>        arg_get_daemon_info     ("rpc-get-daemon-info", "request daemon state info vie rpc (--rpc-port option should be set ).");
   const command_line::arg_descriptor<bool>        arg_get_aliases         ("rpc-get-aliases", "request daemon aliases all list");
   const command_line::arg_descriptor<std::string> arg_increment_build_no  ( "increment-build-no", "Increment build nimber");
-  const command_line::arg_descriptor<std::string> arg_upate_maintainers_info  ("update-maintainers-info", "Push maintainers info into the network, update-maintainers-info=file-with-info.json");
   const command_line::arg_descriptor<std::string> arg_update_build_no     ("update-build-no", "Updated version number in version template file");
-  const command_line::arg_descriptor<std::string> arg_generate_genesis    ("generate-genesis", "Generate genesis coinbase based on config file");
+
   const command_line::arg_descriptor<std::string> arg_generate_fork_genesis("generate-fork-genesis", "Generate an offline experimental genesis candidate from an atomic TSV manifest");
   const command_line::arg_descriptor<std::string> arg_fork_genesis_total("fork-genesis-total", "Expected genesis allocation sum in atomic units (decimal string)", "");
   const command_line::arg_descriptor<uint64_t>    arg_genesis_split_amount  ( "genesis-split-amount", "Set split amount for generating genesis block");
   const command_line::arg_descriptor<std::string> arg_get_info_flags      ( "getinfo-flags-hex", "Set of bits for rpc-get-daemon-info", "");
-  const command_line::arg_descriptor<bool>        arg_get_anonymized_peers( "get-anonymized-peers", "Retrieves anonymized peers connected to the specified peer.");
   const command_line::arg_descriptor<bool>        arg_do_consloe_log     ( "do-console-log", "Tool generates debug console output(debug purposes)");
-  const command_line::arg_descriptor<std::string> arg_generate_integrated_address  ( "generate-integrated-address", "Tool create integrated address from simple address and payment_id");
-  const command_line::arg_descriptor<bool>        arg_allow_legacy_payment_id_size ( "allow-legacy-payment-id-size", "Temporary (till HF6) removes requirement for payment id to be 8 bytes long");
+  const command_line::arg_descriptor<std::string> arg_generate_integrated_address  ( "generate-integrated-address", "Create integrated address from address and 16-hex-digit payment ID");
   const command_line::arg_descriptor<std::string> arg_pack_file           ("pack-file", "perform gzip-packing and calculate hash for a given file");
   const command_line::arg_descriptor<std::string> arg_unpack_file         ("unpack-file", "Perform gzip-unpacking and calculate hash for a given file");
   const command_line::arg_descriptor<std::string> arg_target_file         ("target-file", "Specify target file for pack-file and unpack-file commands");
   const command_line::arg_descriptor<std::string> arg_lmdb_page_4to16          ("convert-lmdb-4to16", "Perform LMDB conversion from 4k page size to 16k page size");
   //const command_line::arg_descriptor<std::string> arg_send_ipc            ("send-ipc", "Send IPC request to UI");
-}
-
-typedef COMMAND_REQUEST_STAT_INFO_T<t_currency_protocol_handler<core>::stat_info> COMMAND_REQUEST_STAT_INFO;
-
-struct response_schema
-{
-  std::string status;
-  std::string COMMAND_REQUEST_STAT_INFO_status;
-  std::string COMMAND_REQUEST_NETWORK_STATE_status;
-  enableable<COMMAND_REQUEST_STAT_INFO::response> si_rsp;
-  enableable<COMMAND_REQUEST_NETWORK_STATE::response> ns_rsp;
-
-  BEGIN_KV_SERIALIZE_MAP()
-    KV_SERIALIZE(status)
-    KV_SERIALIZE(COMMAND_REQUEST_STAT_INFO_status)
-    KV_SERIALIZE(COMMAND_REQUEST_NETWORK_STATE_status)
-    KV_SERIALIZE(si_rsp)
-    KV_SERIALIZE(ns_rsp)
-  END_KV_SERIALIZE_MAP() 
-};
-
-  std::string get_response_schema_as_json(response_schema& rs)
-  {
-    std::stringstream ss;
-    ss << "{" << ENDL 
-       << "  \"status\": \"" << rs.status << "\"," << ENDL
-       << "  \"COMMAND_REQUEST_NETWORK_STATE_status\": \"" << rs.COMMAND_REQUEST_NETWORK_STATE_status << "\"," << ENDL
-       << "  \"COMMAND_REQUEST_STAT_INFO_status\": \"" << rs.COMMAND_REQUEST_STAT_INFO_status <<  "\"";
-    if(rs.si_rsp.enabled)
-    {
-      ss << "," << ENDL << "  \"si_rsp\": " <<  epee::serialization::store_t_to_json(rs.si_rsp.v, 1);
-    }
-    if(rs.ns_rsp.enabled)
-    {
-      ss << "," << ENDL << "  \"ns_rsp\": {" << ENDL 
-        << "    \"local_time\": " <<  rs.ns_rsp.v.local_time << "," << ENDL 
-        << "    \"my_id\": \"" <<  rs.ns_rsp.v.my_id << "\"," << ENDL
-        << "    \"up_time\": \"" << rs.ns_rsp.v.up_time << "\"," << ENDL
-        << "    \"connections_list\": [" << ENDL;
-
-      size_t i = 0;
-      for(const connection_entry& ce : rs.ns_rsp.v.connections_list)
-      {
-        ss << "      {"
-          "\"peer_id\": \""     << ce.id << "\", "
-          "\"ip\": \""          << string_tools::get_ip_string_from_int32(ce.adr.ip) << "\", "
-          "\"port\": "          << ce.adr.port << ", "
-          "\"time_started\": "  << ce.time_started << ", "
-          "\"last_recv\": "     << ce.last_recv << ", "
-          "\"last_send\": "     << ce.last_send << ", "
-          "\"version\": \""       << ce.version << "\", "
-          "\"is_income\": "     << ce.is_income << "}";
-        if(rs.ns_rsp.v.connections_list.size()-1 != i)
-          ss << ",";
-        ss << ENDL; 
-        i++;
-      }
-      ss << "    ]," << ENDL;
-      ss << "    \"local_peerlist_white\": [" << ENDL;      
-      i = 0;
-      for(const peerlist_entry& pe : rs.ns_rsp.v.local_peerlist_white)
-      {
-        ss <<  "      {\"peer_id\": \"" << pe.id << "\", \"ip\": \"" << string_tools::get_ip_string_from_int32(pe.adr.ip) << "\", \"port\": " << pe.adr.port << ", \"last_seen\": "<< rs.ns_rsp.v.local_time - pe.last_seen << "}";
-        if(rs.ns_rsp.v.local_peerlist_white.size()-1 != i)
-          ss << ",";
-        ss << ENDL; 
-        i++;
-      }
-      ss << "    ]," << ENDL;
-
-      ss << "    \"local_peerlist_gray\": [" << ENDL;      
-      i = 0;
-      for(const peerlist_entry& pe : rs.ns_rsp.v.local_peerlist_gray)
-      {
-        ss <<  "      {\"peer_id\": \"" << pe.id << "\", \"ip\": \"" << string_tools::get_ip_string_from_int32(pe.adr.ip) << "\", \"port\": " << pe.adr.port << ", \"last_seen\": "<< rs.ns_rsp.v.local_time - pe.last_seen << "}";
-        if(rs.ns_rsp.v.local_peerlist_gray.size()-1 != i)
-          ss << ",";
-        ss << ENDL; 
-        i++;
-      }
-      ss << "    ]" << ENDL << "  }" << ENDL;
-    }
-    ss << "}" << ENDL;
-    return ss.str();
-  }
-//---------------------------------------------------------------------------------------------------------------
-bool print_COMMAND_REQUEST_STAT_INFO(const COMMAND_REQUEST_STAT_INFO::response& si)
-{
-  std::cout << " ------ COMMAND_REQUEST_STAT_INFO ------ " << ENDL;
-  std::cout << "Version:             " << si.version << ENDL;
-  std::cout << "Connections:          " << si.connections_count << ENDL;
-  std::cout << "INC Connections:     " << si.incoming_connections_count << ENDL;
-
-
-  std::cout << "Tx pool size:        " << si.payload_info.tx_pool_size << ENDL;
-  std::cout << "BC height:           " << si.payload_info.blockchain_height << ENDL;
-  std::cout << "Mining speed:          " << si.payload_info.mining_speed << ENDL;
-  std::cout << "Alternative blocks:  " << si.payload_info.alternative_blocks << ENDL;
-  std::cout << "Top block id:        " << si.payload_info.top_block_id_str << ENDL;
-  return true;
-}
-//---------------------------------------------------------------------------------------------------------------
-bool print_COMMAND_REQUEST_NETWORK_STATE(const COMMAND_REQUEST_NETWORK_STATE::response& ns)
-{
-  std::cout << " ------ COMMAND_REQUEST_NETWORK_STATE ------ " << ENDL;
-  std::cout << "Peer id: " << ns.my_id << ENDL;
-  std::cout << "Active connections:"  << ENDL;
-  BOOST_FOREACH(const connection_entry& ce, ns.connections_list)
-  {
-    std::cout <<  ce.id << "\t" << string_tools::get_ip_string_from_int32(ce.adr.ip) << ":" << ce.adr.port << (ce.is_income ? "(INC)":"(OUT)") << ENDL; 
-  }
-  
-  std::cout << "Peer list white:" << ns.my_id << ENDL;
-  BOOST_FOREACH(const peerlist_entry& pe, ns.local_peerlist_white)
-  {
-    std::cout <<  pe.id << "\t" << string_tools::get_ip_string_from_int32(pe.adr.ip) << ":" << pe.adr.port <<  "\t" << misc_utils::get_time_interval_string(ns.local_time - pe.last_seen) << ENDL; 
-  }
-
-  std::cout << "Peer list gray:" << ns.my_id << ENDL;
-  BOOST_FOREACH(const peerlist_entry& pe, ns.local_peerlist_gray)
-  {
-    std::cout <<  pe.id << "\t" << string_tools::get_ip_string_from_int32(pe.adr.ip) << ":" << pe.adr.port <<  "\t" << misc_utils::get_time_interval_string(ns.local_time - pe.last_seen) << ENDL; 
-  }
-
-
-  return true;
-}
-
-
-
-std::string split_to_c_literal_lines(const std::string& str, size_t line_len)
-{
-  std::stringstream res;
-  size_t current_offset = 0;
-  while (current_offset < str.size())
-  {
-    if (current_offset + line_len > str.size())
-      line_len = str.size() - current_offset;
-
-    res << "\"" << str.substr(current_offset, line_len) << "\"" << ENDL ;
-    current_offset += line_len;
-  }
-  return res.str();
-}
-
-template<class t_pod>
-std::string pod_to_uint8_array(const t_pod& v)
-{
-  using namespace std;
-  uint8_t* parray = (uint8_t*)&v;
-  size_t count = sizeof(t_pod);
-  std::stringstream ss;
-  for (size_t i = 0; i != count; i++)
-  {
-    ss << (i == 0 ? "0x" : ",0x") << hex << setw(2) << setfill('0') << +parray[i];
-  }
-  return ss.str();
-}
-
-
-template<class CharT>
-std::basic_string<CharT> buff_to_uint64_array(const std::basic_string<CharT>& s)
-{
-  using namespace std;
-
-
-  uint64_t* parray = (uint64_t*)s.data();
-  size_t count = s.size() / sizeof(uint64_t);
-  size_t rest_bytes = s.size() - count * sizeof(uint64_t);
-
-
-  basic_stringstream<CharT> hexStream;
-  hexStream << "--------- genesis.h---------" << ENDL
-    << "#pragma pack(push, 1)" << ENDL
-    << "struct genesis_tx_raw_data" << ENDL
-    << "{" << ENDL
-    << "  uint64_t const v[" << count << "];" << ENDL
-    << "  uint8_t const r[" << rest_bytes << "];" << ENDL
-    << "};" << ENDL
-    << "#pragma pack(pop)" << ENDL
-    << "extern const genesis_tx_raw_data ggenesis_tx_raw;" << ENDL
-    << ENDL
-    << "--------- genesis.cpp---------" << ENDL
-    << "const genesis_tx_raw_data ggenesis_tx_raw = {{" << ENDL;
-    ;
-
-  //hexStream << hex << ; //<< noshowbase;
-
-  for (size_t i = 0; i != count; i++)
-  {
-    hexStream << (i == 0 ? "0x":",0x")<< hex << setw(16) << setfill('0') << parray[i];
-  }
-  hexStream << "}," << ENDL << "{";
-  uint8_t* ptail_array = (uint8_t*)&parray[count];
-  for (size_t i = 0; i != rest_bytes; i++)
-  {
-    hexStream << (i == 0 ? "0x":",0x") << hex << setw(2) << setfill('0') << +ptail_array[i];
-  }
-  hexStream << "}};" << ENDL;
-  return hexStream.str();
 }
 
 struct payment_method_summary
@@ -303,179 +94,7 @@ uint64_t get_total_from_payments_stat(const std::map<std::string, payment_method
   return total_this;
 }
 
-bool generate_genesis(const std::string& path_config, uint64_t premine_split_amount)
-{
-  TIME_MEASURE_START_MS(load_json_time);
-  currency::genesis_config_json_struct gcp = AUTO_VAL_INIT(gcp);
-  if (!epee::serialization::load_t_from_json_file(gcp, path_config))
-  {
-    LOG_ERROR("Failed to open JSON file from " << path_config);
-    return false;
-  }
-  TIME_MEASURE_FINISH_MS(load_json_time);
 
-  TIME_MEASURE_START_MS(loading_to_map);
-  std::map<std::string, uint64_t> amounts_map;
-  for (auto& p : gcp.payments)
-  {
-    p.amount_this_coin_int = std::round(p.amount_this_coin_fl * COIN);
-    amounts_map[p.address_this] = p.amount_this_coin_int;
-  }
-  TIME_MEASURE_FINISH_MS(loading_to_map);
-  TIME_MEASURE_START_MS(loading_to_map2);
-  std::map<std::string, uint64_t> amounts_map2;
-  auto hint_it = amounts_map2.insert(*amounts_map.begin()).first;
-  for (auto it = ++amounts_map.begin(); it != amounts_map.end(); it++)
-  {
-    hint_it = amounts_map2.insert(hint_it, *it);
-  }
-  TIME_MEASURE_FINISH_MS(loading_to_map2);
-
-  std::cout << "path: " << path_config << ENDL <<  "items " << amounts_map.size()
-    << ", load_json_time:" << load_json_time 
-    << ", loading_to_map: " << loading_to_map 
-    << ", loading_to_map2: " << loading_to_map2 << ENDL;
-
-
-  currency::block bl = boost::value_initialized<block>();
-
-  std::vector<tx_destination_entry> destinations;
-  tx_destination_entry de = AUTO_VAL_INIT(de);
-  de.addr.resize(1);
-
-
-  std::map<std::string, payment_method_summary> payments_stat;
-  
-  //make sure it initialized with zeros 
-  payments_stat["qtum"] = payments_stat["bch"]
-    = payments_stat["rep"] = payments_stat["dash"]
-    = payments_stat["ltc"] = payments_stat["eos"]
-    = payments_stat["eth"] = payments_stat["btc"]
-    = payments_stat["prm"]
-    = AUTO_VAL_INIT_T(payment_method_summary);
-
-  uint64_t summary_premine_coins = 0;
-  for (auto& p: gcp.payments)
-  {
-
-    account_public_address addr{};
-    bool r = get_account_address_from_str(addr, p.address_this);
-    CHECK_AND_ASSERT_MES(r, false, "wrong address string: " << p.address_this);
-    de.addr.push_back(addr);
-
-    de.amount = p.amount_this_coin_int; //std::cout << de.amount << ENDL;
-    summary_premine_coins += de.amount;
-    destinations.push_back(de);
-
-
-#define PROCESS_XXX_COIN_ENTRIE(ticker)  else if (!p.paid_ ## ticker.empty()) \
-    { \
-      process_payment_entrie(payments_stat[#ticker], p.paid_ ## ticker, p.amount_this_coin_int, p. ticker ## _usd_price); \
-    }
-
-    if (false) {}
-    PROCESS_XXX_COIN_ENTRIE(qtum)
-    PROCESS_XXX_COIN_ENTRIE(bch)
-    PROCESS_XXX_COIN_ENTRIE(rep)
-    PROCESS_XXX_COIN_ENTRIE(dash)
-    PROCESS_XXX_COIN_ENTRIE(ltc)
-    PROCESS_XXX_COIN_ENTRIE(eos)
-    PROCESS_XXX_COIN_ENTRIE(eth)
-    PROCESS_XXX_COIN_ENTRIE(btc)    
-    PROCESS_XXX_COIN_ENTRIE(prm)
-    PROCESS_XXX_COIN_ENTRIE(xmr)
-
-    // self check
-      if (summary_premine_coins != get_total_from_payments_stat(payments_stat))
-      {
-        LOG_ERROR("Internal error: missmatch of balances");
-      }
-  }
-
-  uint64_t total_this = 0;
-  double total_usd_eq = 0;
-#define COLUMN_INTERVAL_LAYOUT 30
-  std::stringstream ss;
-  ss.precision(10);
-  ss << std::setw(COLUMN_INTERVAL_LAYOUT) << std::left << "NAME" << std::setw(COLUMN_INTERVAL_LAYOUT) << std::left << "AMOUNT" << std::setw(COLUMN_INTERVAL_LAYOUT) << std::left << "AMOUNT THIS" << std::setw(COLUMN_INTERVAL_LAYOUT) << std::left << "USD EQ" << ENDL;
-  for (auto& se : payments_stat)
-  {
-    ss << std::setw(COLUMN_INTERVAL_LAYOUT) << std::left  << se.first << std::setw(COLUMN_INTERVAL_LAYOUT) << std::fixed << std::left << se.second.amount_total << std::setw(COLUMN_INTERVAL_LAYOUT) << std::fixed << std::left << print_money(se.second.amount_paid_this)  << std::setw(COLUMN_INTERVAL_LAYOUT) << std::fixed << std::left << se.second.amount_usd_eq << ENDL;
-    total_this += se.second.amount_paid_this;
-    total_usd_eq += se.second.amount_usd_eq;
-  }
-  ss << ENDL << std::setw(COLUMN_INTERVAL_LAYOUT) << std::left << "TOTAL" << std::setw(COLUMN_INTERVAL_LAYOUT) << std::fixed << std::left << " " << std::setw(COLUMN_INTERVAL_LAYOUT) << std::fixed << std::left << print_money(total_this) << std::setw(COLUMN_INTERVAL_LAYOUT) << std::fixed << std::left << total_usd_eq << ENDL;
-  
-  ss << ENDL << std::setw(COLUMN_INTERVAL_LAYOUT) << std::left << "PREMINE_AMOUNT" << std::setw(COLUMN_INTERVAL_LAYOUT) << std::fixed << std::left << " " << std::setw(COLUMN_INTERVAL_LAYOUT) << std::fixed << std::left << total_this << "(" << print_money(total_this) <<"THIS)" << ENDL;
-
-  epee::log_space::set_console_color(epee::log_space::console_colors::console_color_magenta, true);
-  std::cout << "GENESIS STAT: " << ENDL << ss.str();
-  epee::log_space::set_console_color(epee::log_space::console_colors::console_color_default, false);
-
-  bool r = file_io_utils::save_string_to_file(path_config + ".premine_stat.txt", ss.str());
-
-
-  ss.str("");
-  ss.clear();
-  const account_public_address dummy_address = AUTO_VAL_INIT(dummy_address);
-
-  std::cout << ENDL << "PROOF PHRASE: " << gcp.proof_string << ENDL;
-  uint64_t block_reward_without_fee = 0;
-  uint64_t block_reward = 0;
-  construct_miner_tx(0, 0, 0, 0, 0, dummy_address, dummy_address, bl.miner_tx, block_reward_without_fee, block_reward, TRANSACTION_VERSION_PRE_HF4, 0, gcp.proof_string, CURRENCY_MINER_TX_MAX_OUTS, false, pos_entry(), nullptr, nullptr, destinations);
-  currency::blobdata txb = tx_to_blob(bl.miner_tx);
-
-  //self validate block
-
-  if (currency::get_outs_money_amount(bl.miner_tx) != total_this || summary_premine_coins != total_this)
-  {
-    LOG_ERROR("Internal error: total_this = " << total_this << " didn't match with miner_tx total = " << currency::get_outs_money_amount(bl.miner_tx));
-  }
-
-
-
-  std::string hex_tx_represent = string_tools::buff_to_hex_nodelimer(txb);
-  std::string uint64_t_array_represent = /*string_tools::*/buff_to_uint64_array(txb);
-  
-  r = file_io_utils::save_string_to_file(path_config + ".genesis.txt", hex_tx_represent);
-  CHECK_AND_ASSERT_MES_NO_RET(r, "failed to create " << path_config << ".genesis.txt");
-  r = file_io_utils::save_string_to_file(path_config + ".genesis.uint64.array.txt", uint64_t_array_represent);
-  CHECK_AND_ASSERT_MES_NO_RET(r, "failed to create " << path_config << ".genesis.uint64.array.txt");
-
-  //generate address dictionary
-  std::map<uint64_t, uint64_t> ordered_keys;
-  uint64_t i = 0;
-  for (auto& p : gcp.payments)
-  {
-    uint64_t key = currency::get_string_uint64_hash(p.address_this);
-    auto it = ordered_keys.find(key);
-    if (it != ordered_keys.end())
-    {
-      LOG_ERROR("Collision found on address " << p.address_this << " key: " << key << " offset_associated: " << it->second);
-      return false;
-    }
-    ordered_keys[key] = i;
-    i++;
-  }
-  //dump it to file
-  
-  ss << "-------------genesis_acc.cpp-------------" << ENDL
-    << "const std::string ggenesis_tx_pub_key_str = \"" << string_tools::pod_to_hex(get_tx_pub_key_from_extra(bl.miner_tx)) << "\";" << ENDL;
-  ss << "const crypto::public_key ggenesis_tx_pub_key = epee::string_tools::parse_tpod_from_hex_string<crypto::public_key>(ggenesis_tx_pub_key_str);" << ENDL
-    << "extern const genesis_tx_dictionary_entry ggenesis_dict[" << ordered_keys.size() <<  "];" << ENDL
-    << "const genesis_tx_dictionary_entry ggenesis_dict[" << ordered_keys.size() << "] = {";
-
-  for (auto it = ordered_keys.begin(); it != ordered_keys.end(); it++)
-  {
-    ss << (it == ordered_keys.begin() ? "":",") << ENDL << "{" << it->first << "ULL," << it->second << "}";
-  }
-  ss << ENDL << "};" << ENDL;
-
-  r = file_io_utils::save_string_to_file(path_config + ".genesis.dictionary.txt", ss.str());
-  CHECK_AND_ASSERT_MES_NO_RET(r, "failed to create " << path_config << ".genesis.dictionary.txt");
-
-  return true;
-}
 #undef COLUMN_INTERVAL_LAYOUT
 
 // Experimental fork genesis generator. It emits a candidate report only and
@@ -498,8 +117,8 @@ bool generate_fork_genesis(const std::string& path, const std::string& total_tex
   std::vector<fork_genesis::allocation> allocations;
   std::string error;
   const bool valid = fork_genesis::read_manifest(input, expected_total,
-    CURRENCY_TX_MAX_ALLOWED_OUTS_PRE_HF4, allocations, error);
-  CHECK_AND_ASSERT_MES(valid, false, "Invalid genesis manifest: " << error);
+    CURRENCY_TX_MAX_ALLOWED_OUTS, allocations, error);
+  CHECK_AND_ASSERT_MES(valid && allocations.size() >= CURRENCY_TX_MIN_ALLOWED_OUTS, false, "Invalid genesis manifest or too few outputs: " << error);
 
   std::vector<tx_destination_entry> destinations;
   std::vector<account_public_address> addresses;
@@ -522,17 +141,21 @@ bool generate_fork_genesis(const std::string& path, const std::string& total_tex
     tx_destination_entry destination = AUTO_VAL_INIT(destination);
     destination.addr.push_back(addr);
     destination.amount = allocation.amount;
+    destination.flags |= tx_destination_entry_flags::tdef_explicit_native_asset_id;
     destinations.push_back(destination);
     addresses.push_back(addr);
   }
 
   transaction tx{};
+  etc_coinbase_block_cumulative_size cumulative{};
+  cumulative.v = 0;
+  tx.extra.emplace_back(cumulative);
   const account_public_address dummy_address{};
   uint64_t compiled_base_reward = 0, compiled_reward = 0;
   const keypair tx_key = keypair::generate();
   const bool constructed = construct_miner_tx(0, 0, 0, 0, 0, dummy_address,
     dummy_address, tx, compiled_base_reward, compiled_reward,
-    TRANSACTION_VERSION_PRE_HF4, 0, "fork-genesis-candidate-v1",
+    CURRENT_TRANSACTION_VERSION, "fork-genesis-candidate-v1",
     CURRENCY_MINER_TX_MAX_OUTS, false, pos_entry(), nullptr, &tx_key, destinations);
   CHECK_AND_ASSERT_MES(constructed, false, "Genesis coinbase construction failed");
 
@@ -548,21 +171,27 @@ bool generate_fork_genesis(const std::string& path, const std::string& total_tex
   uint64_t actual_total = 0;
   for (size_t i = 0; i < allocations.size(); ++i)
   {
-    const auto* output = boost::get<tx_out_bare>(&parsed.vout[i]);
-    CHECK_AND_ASSERT_MES(output && output->amount == allocations[i].amount,
-      false, "Genesis output amount/type mismatch at " << i);
-    const auto* key = boost::get<txout_to_key>(&output->target);
-    crypto::public_key derived{};
-    CHECK_AND_ASSERT_MES(key && derive_public_key_from_target_address(
-      addresses[i], tx_key.sec, i, derived) && key->key == derived,
-      false, "Genesis output recipient mismatch at " << i);
-    CHECK_AND_ASSERT_MES(output->amount <= expected_total - actual_total,
-      false, "Genesis output sum overflow");
-    actual_total += output->amount;
+    const auto* output = boost::get<tx_out_zarcanum>(&parsed.vout[i]);
+    crypto::key_derivation derivation{};
+    uint64_t amount = 0, payment_id = 0;
+    crypto::public_key asset_id{};
+    crypto::scalar_t amount_mask{}, asset_mask{};
+    CHECK_AND_ASSERT_MES(output && crypto::generate_key_derivation(addresses[i].view_public_key, tx_key.sec, derivation) &&
+      is_out_to_acc(addresses[i], *output, derivation, i, amount, asset_id, amount_mask, asset_mask, payment_id) &&
+      amount == allocations[i].amount && asset_id == native_coin_asset_id,
+      false, "Genesis output amount, asset or recipient mismatch at " << i);
+    CHECK_AND_ASSERT_MES(amount <= expected_total - actual_total, false, "Genesis output sum overflow");
+    actual_total += amount;
   }
-  CHECK_AND_ASSERT_MES(actual_total == expected_total, false, "Genesis total mismatch");
+  CHECK_AND_ASSERT_MES(actual_total == expected_total && compiled_base_reward == expected_total && compiled_reward == expected_total,
+    false, "Genesis total mismatch");
+  const auto tx_id = get_transaction_hash(parsed);
+  std::vector<zc_outs_range_proofs_with_commitments> range_proofs;
+  CHECK_AND_ASSERT_MES(check_tx_balance(parsed, tx_id, expected_total) &&
+    verify_asset_surjection_proof(parsed, tx_id) &&
+    collect_rangeproofs_data_from_tx(parsed, tx_id, range_proofs) &&
+    verify_multiple_zc_outs_range_proofs(range_proofs), false, "Genesis proof verification failed");
 
-#ifdef FORK_DEVNET
   CHECK_AND_ASSERT_MES(actual_total == PREMINE_AMOUNT, false, "Devnet allocation must equal compiled premine");
   block genesis = AUTO_VAL_INIT(genesis);
   genesis.miner_tx = parsed;
@@ -570,13 +199,10 @@ bool generate_fork_genesis(const std::string& path, const std::string& total_tex
   genesis.minor_version = BLOCK_MINOR_VERSION_GENESIS;
   genesis.timestamp = 0;
   genesis.nonce = CURRENCY_GENESIS_NONCE;
-#endif
   std::ostringstream report;
   report << "CANDIDATE ONLY - NOT A VALIDATED MAINNET GENESIS\n"
-#ifdef FORK_DEVNET
     << "network=" FORK_DEVNET_NETWORK_NAME "\n"
     << "genesis_hash=" << string_tools::pod_to_hex(get_block_hash(genesis)) << "\n"
-#endif
     << "atomic_total=" << actual_total << "\n"
     << "atomic_units_per_coin=" << COIN << "\n"
     << "compiled_premine=" << PREMINE_AMOUNT << "\n"
@@ -652,8 +278,8 @@ bool handle_get_daemon_info(po::variables_map& vm)
   epee::net_utils::http::http_simple_client http_client;
 
   std::string daemon_addr = command_line::get_arg(vm, arg_ip) + ":" + std::to_string(command_line::get_arg(vm, arg_rpc_port));
-  std::string url = daemon_addr + "/getinfo";
-  bool r = net_utils::invoke_http_json_remote_command2(url, req, res, http_client, command_line::get_arg(vm, arg_timeout));
+  std::string url = daemon_addr + "/json_rpc";
+  bool r = net_utils::invoke_http_json_rpc(url, "getinfo", req, res, http_client, command_line::get_arg(vm, arg_timeout));
   if(!r)
   {
     std::cout << "ERROR: failed to invoke request to " << url << ENDL;
@@ -679,7 +305,6 @@ bool handle_get_daemon_info(po::variables_map& vm)
     << "seconds_between_30_blocks: " << res.seconds_for_30_blocks << ENDL
     << "alias_count: " << res.alias_count << ENDL
     << "transactions_cnt_per_day: " << res.transactions_cnt_per_day << ENDL
-    << "transactions_volume_per_day: " << res.transactions_volume_per_day << ENDL
     << "pos_sequence_factor: " << res.pos_sequence_factor << ENDL
     << "pow_sequence_factor: " << res.pow_sequence_factor << ENDL
     << "last_pos_timestamp: " << res.last_pos_timestamp << ENDL
@@ -688,16 +313,7 @@ bool handle_get_daemon_info(po::variables_map& vm)
     << "pos_difficulty_in_coins: " << currency::wide_difficulty_type(res.pos_difficulty) / COIN << ENDL
     << "block_reward: " << res.block_reward << ENDL
     << "last_block_total_reward: " << res.last_block_total_reward << ENDL
-    << "outs_stat_amount1_0_001: " << res.outs_stat.amount_0_001 << ENDL
-    << "outs_stat_amount2_0_01: " << res.outs_stat.amount_0_01 << ENDL
-    << "outs_stat_amount3_0_1: " << res.outs_stat.amount_0_1 << ENDL
-    << "outs_stat_amount4_1: " << res.outs_stat.amount_10 << ENDL
-    << "outs_stat_amount5_10: " << res.outs_stat.amount_10 << ENDL
-    << "outs_stat_amount6_100: " << res.outs_stat.amount_100 << ENDL
-    << "outs_stat_amount7_1000: " << res.outs_stat.amount_1000 << ENDL
-    << "outs_stat_amount8_10000: " << res.outs_stat.amount_10000 << ENDL
-    << "outs_stat_amount9_100000: " << res.outs_stat.amount_100000 << ENDL
-    << "outs_stat_amount10_1000000: " << res.outs_stat.amount_1000000 << ENDL
+    << "confidential_outputs_count: " << res.confidential_outputs_count << ENDL
     << "current_max_allowed_block_size: " << res.current_max_allowed_block_size << ENDL
     << "last_block_size: " << res.last_block_size << ENDL
     << "tx_count_in_last_block: " << res.tx_count_in_last_block << ENDL
@@ -757,146 +373,6 @@ bool handle_get_daemon_info(po::variables_map& vm)
   return true;
 }
 //---------------------------------------------------------------------------------------------------------------
-bool handle_request_stat(po::variables_map& vm, peerid_type peer_id)
-{
-
-  if(!command_line::has_arg(vm, arg_priv_key))
-  {
-    std::cout << "{" << ENDL << "  \"status\": \"ERROR: " << "secret key not set \"" << ENDL << "}" << ENDL;
-    return false;
-  }
-  crypto::secret_key prvk = AUTO_VAL_INIT(prvk);
-  if(!string_tools::hex_to_pod(command_line::get_arg(vm, arg_priv_key) , prvk))
-  {
-    std::cout << "{" << ENDL << "  \"status\": \"ERROR: " << "wrong secret key set \"" << ENDL << "}" << ENDL;
-    return false;
-  }
-
-
-  response_schema rs = AUTO_VAL_INIT(rs);
-
-  net_utils::levin_client2 transport;
-  if(!transport.connect(command_line::get_arg(vm, arg_ip), static_cast<int>(command_line::get_arg(vm, arg_port)), static_cast<int>(command_line::get_arg(vm, arg_timeout))))
-  {
-    std::cout << "{" << ENDL << "  \"status\": \"ERROR: " << "Failed to connect to " << command_line::get_arg(vm, arg_ip) << ":" << command_line::get_arg(vm, arg_port) << "\"" << ENDL << "}" << ENDL;
-    return false;
-  }else
-    rs.status = "OK";
-
-  if(!peer_id)
-  {
-    COMMAND_REQUEST_PEER_ID::request req = AUTO_VAL_INIT(req);
-    COMMAND_REQUEST_PEER_ID::response rsp = AUTO_VAL_INIT(rsp);
-    if(!net_utils::invoke_remote_command2(COMMAND_REQUEST_PEER_ID::ID, req, rsp, transport))
-    {
-      std::cout << "{" << ENDL << "  \"status\": \"ERROR: " << "Failed to connect to " << command_line::get_arg(vm, arg_ip) << ":" << command_line::get_arg(vm, arg_port) << "\"" << ENDL << "}" << ENDL;
-      return false;
-    }else
-    {
-      peer_id = rsp.my_id;
-    }
-  }
-
-
-  nodetool::proof_of_trust pot = AUTO_VAL_INIT(pot);
-  pot.peer_id = peer_id;
-  pot.time = time(NULL);
-  crypto::public_key pubk = AUTO_VAL_INIT(pubk);
-  string_tools::hex_to_pod(P2P_MAINTAINERS_PUB_KEY, pubk);
-  crypto::hash h = tools::get_proof_of_trust_hash(pot);
-  crypto::generate_signature(h, pubk, prvk, pot.sign);
-
-  if(command_line::get_arg(vm, arg_request_stat_info))
-  {
-    uint64_t log_journal_len = 10;
-    if (command_line::has_arg(vm, arg_log_journal_len))
-      log_journal_len = command_line::get_arg(vm, arg_log_journal_len);
-
-    COMMAND_REQUEST_STAT_INFO::request req = AUTO_VAL_INIT(req);
-    req.pr.chain_len = 3;
-    req.pr.logs_journal_len = log_journal_len;
-    req.tr = pot;
-    if(!net_utils::invoke_remote_command2(COMMAND_REQUEST_STAT_INFO::ID, req, rs.si_rsp.v, transport))
-    {
-      std::stringstream ss;
-      ss << "ERROR: " << "Failed to invoke remote command COMMAND_REQUEST_STAT_INFO to " << command_line::get_arg(vm, arg_ip) << ":" << command_line::get_arg(vm, arg_port);
-      rs.COMMAND_REQUEST_STAT_INFO_status = ss.str();
-    }else
-    {
-      rs.si_rsp.enabled = true;
-      rs.COMMAND_REQUEST_STAT_INFO_status = "OK";
-    }
-  }
-
-
-  if(command_line::get_arg(vm, arg_request_net_state))
-  {
-    ++pot.time;
-    h = tools::get_proof_of_trust_hash(pot);
-    crypto::generate_signature(h, pubk, prvk, pot.sign);
-    COMMAND_REQUEST_NETWORK_STATE::request req = AUTO_VAL_INIT(req);    
-    req.tr = pot;
-    if(!net_utils::invoke_remote_command2(COMMAND_REQUEST_NETWORK_STATE::ID, req, rs.ns_rsp.v, transport))
-    {
-      std::stringstream ss;
-      ss << "ERROR: " << "Failed to invoke remote command COMMAND_REQUEST_NETWORK_STATE to " << command_line::get_arg(vm, arg_ip) << ":" << command_line::get_arg(vm, arg_port);
-      rs.COMMAND_REQUEST_NETWORK_STATE_status = ss.str();
-    }else
-    {
-      rs.ns_rsp.enabled = true;
-      rs.COMMAND_REQUEST_NETWORK_STATE_status = "OK";
-    }
-  }
-  std::cout << get_response_schema_as_json(rs);
-  return true;
-  }
-//---------------------------------------------------------------------------------------------------------------
-std::string get_password(const std::string& promt)
-{
-  std::string res;
-#ifndef WIN32
-  const char* ppass = getpass(promt.c_str());
-  if (ppass)
-    res = ppass;
-#else
-  std::cout << promt;
-  std::getline(std::cin, res);
-#endif
-  return res;
-}
-//---------------------------------------------------------------------------------------------------------------
-bool get_private_key(crypto::secret_key& pk, po::variables_map& vm)
-{
-  std::string key_str;
-
-  if(command_line::has_arg(vm, arg_priv_key))
-  {
-    key_str = command_line::get_arg(vm, arg_priv_key);
-  }
-  else
-  {
-    key_str = get_password("Enter maintenance private key:");
-  }
-  
-  if(!string_tools::hex_to_pod(key_str, pk))
-  {
-    std::cout << "ERROR: incorrect private key entered" << ENDL;
-    return false;
-  }
-  crypto::public_key pubkey = AUTO_VAL_INIT(pubkey);
-  if(!crypto::secret_key_to_public_key(pk, pubkey))
-  {
-    std::cout << "ERROR: wrong private key (secret_key_to_public_key failed)" << ENDL;
-    return false;
-  }
-  if( pubkey != tools::get_public_key_from_string(P2P_MAINTAINERS_PUB_KEY))
-  {
-    std::cout << "ERROR: wrong pritvate key (public key missmatch)" << ENDL;
-    return false;
-  }
-  return true;
-}
-//---------------------------------------------------------------------------------------------------------------
 bool handle_increment_build_no(po::variables_map& vm)
 {
   std::string path = command_line::get_arg(vm, arg_increment_build_no);
@@ -953,55 +429,6 @@ bool handle_increment_build_no(po::variables_map& vm)
   return true;
 }
 //---------------------------------------------------------------------------------------------------------------
-bool handle_update_maintainers_info(po::variables_map& vm)
-{
-  log_space::log_singletone::add_logger(LOGGER_CONSOLE, NULL, NULL);
-  [[maybe_unused]] size_t rpc_port = RPC_DEFAULT_PORT;
-  if(!command_line::has_arg(vm, arg_rpc_port))
-  {
-    std::cout << "ERROR: rpc port not set" << ENDL;
-    return false;
-  }
-
-   crypto::secret_key prvk = AUTO_VAL_INIT(prvk);
-  if(!get_private_key(prvk, vm))
-  {
-    std::cout << "ERROR: secret key error" << ENDL;
-    return false;
-  }
-
-  std::string path = command_line::get_arg(vm, arg_upate_maintainers_info);
-
-  epee::net_utils::http::http_simple_client http_client;
-
-  currency::COMMAND_RPC_SET_MAINTAINERS_INFO::request req = AUTO_VAL_INIT(req);
-  currency::COMMAND_RPC_SET_MAINTAINERS_INFO::response res = AUTO_VAL_INIT(res);
-
-  maintainers_info mi = AUTO_VAL_INIT(mi);
-  bool r = epee::serialization::load_t_from_json_file(mi, path);
-  CHECK_AND_ASSERT_MES(r, false, "Failed to load maintainers_info from json file: " << path);
-  mi.timestamp = time(NULL);  
-  std::cout << "timestamp: " << mi.timestamp << ENDL;
-  epee::serialization::store_t_to_binary(mi, req.maintainers_info_buff);
-  crypto::generate_signature(currency::get_blob_hash(req.maintainers_info_buff), tools::get_public_key_from_string(P2P_MAINTAINERS_PUB_KEY), prvk, req.sign);
-
-  std::string daemon_addr = command_line::get_arg(vm, arg_ip) + ":" + std::to_string(command_line::get_arg(vm, arg_rpc_port));
-  r = net_utils::invoke_http_bin_remote_command2(daemon_addr + "/set_maintainers_info.bin", req, res, http_client, command_line::get_arg(vm, arg_timeout));
-  if(!r)
-  {
-    std::cout << "ERROR: failed to invoke request" << ENDL;
-    return false;
-  }
-  if(res.status != API_RETURN_CODE_OK)
-  {
-    std::cout << "ERROR: failed to update maintainers info: " << res.status << ENDL;
-    return false;
-  }
-
-  std::cout << "OK" << ENDL;
-  return true;
-}
-//---------------------------------------------------------------------------------------------------------------
 bool generate_and_print_keys()
 {
   crypto::public_key pk = AUTO_VAL_INIT(pk);
@@ -1009,72 +436,6 @@ bool generate_and_print_keys()
   generate_keys(pk, sk);
   std::cout << "PUBLIC KEY: " << epee::string_tools::pod_to_hex(pk) << ENDL 
     << "PRIVATE KEY: " << epee::string_tools::pod_to_hex(sk);
-  return true;
-}
-//---------------------------------------------------------------------------------------------------------------
-template<class command_t>
-bool invoke_debug_command(po::variables_map& vm, const crypto::secret_key& sk, net_utils::levin_client2& transport, peerid_type& peer_id, typename command_t::request& req, typename command_t::response& rsp)
-{
-  if (!transport.is_connected())
-  {
-    if (!transport.connect(command_line::get_arg(vm, arg_ip), static_cast<int>(command_line::get_arg(vm, arg_port)), static_cast<int>(command_line::get_arg(vm, arg_timeout))))
-    {
-      std::cout << "{" << ENDL << "  \"status\": \"ERROR: " << "Failed to connect to " << command_line::get_arg(vm, arg_ip) << ":" << command_line::get_arg(vm, arg_port) << "\"" << ENDL << "}" << ENDL;
-      return false;
-    }
-  }
-
-  if (!peer_id)
-  {
-    COMMAND_REQUEST_PEER_ID::request id_req = AUTO_VAL_INIT(id_req);
-    COMMAND_REQUEST_PEER_ID::response id_rsp = AUTO_VAL_INIT(id_rsp);
-    if (!net_utils::invoke_remote_command2(COMMAND_REQUEST_PEER_ID::ID, id_req, id_rsp, transport))
-    {
-      std::cout << "{" << ENDL << "  \"status\": \"ERROR: " << "Failed to connect to " << command_line::get_arg(vm, arg_ip) << ":" << command_line::get_arg(vm, arg_port) << "\"" << ENDL << "}" << ENDL;
-      return false;
-    }
-    else
-    {
-      peer_id = id_rsp.my_id;
-    }
-  }
-
-  nodetool::proof_of_trust pot = AUTO_VAL_INIT(pot);
-  pot.peer_id = peer_id;
-  pot.time = time(NULL);
-  crypto::public_key pubk = AUTO_VAL_INIT(pubk);
-  string_tools::hex_to_pod(P2P_MAINTAINERS_PUB_KEY, pubk);
-  crypto::hash h = tools::get_proof_of_trust_hash(pot);
-  crypto::generate_signature(h, pubk, sk, pot.sign);
-
-  req.tr = pot;
-
-  return net_utils::invoke_remote_command2(command_t::ID, req, rsp, transport);
-}
-//---------------------------------------------------------------------------------------------------------------
-bool handle_get_anonymized_peers(po::variables_map& vm)
-{
-  net_utils::levin_client2 transport;
-  peerid_type peer_id = 0;
-
-  if (!transport.connect(command_line::get_arg(vm, arg_ip), static_cast<int>(command_line::get_arg(vm, arg_port)), static_cast<int>(command_line::get_arg(vm, arg_timeout))))
-  {
-    std::cout << "{" << ENDL << "  \"status\": \"ERROR: " << "Failed to connect to " << command_line::get_arg(vm, arg_ip) << ":" << command_line::get_arg(vm, arg_port) << "\"" << ENDL << "}" << ENDL;
-    return false;
-  }
-
-  COMMAND_REQUEST_ANONYMIZED_PEERS::request req{};
-  COMMAND_REQUEST_ANONYMIZED_PEERS::response rsp{};
-  if (!net_utils::invoke_remote_command2(COMMAND_REQUEST_ANONYMIZED_PEERS::ID, req, rsp, transport))
-  {
-    std::cout << "ERROR: invoking COMMAND_REQUEST_ANONYMIZED_PEERS failed" << ENDL;
-    return false;
-  }
-
-  std::cout << "Success." << ENDL << ENDL;
-
-  std::cout << epee::serialization::store_t_to_json(rsp);
-
   return true;
 }
 //---------------------------------------------------------------------------------------------------------------
@@ -1094,12 +455,13 @@ bool handle_generate_integrated_address(po::variables_map& vm)
   std::string payment_id_bin;
   if (!epee::string_tools::parse_hexstr_to_binbuff(payment_id, payment_id_bin))
   {
-    payment_id_bin = payment_id;
+    std::cout << "ERROR: expected 16 hex digits for the payment ID" << ENDL;
+    return false;
   }
 
-  if (payment_id_bin.size() != CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE && !command_line::has_arg(vm, arg_allow_legacy_payment_id_size))
+  if (payment_id_bin.empty() || !currency::is_native_payment_id(payment_id_bin))
   {
-    std::cout << "ERROR: invalid payment id size: " << payment_id_bin.size() << " bytes. Expected: " << CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE << " bytes." << ENDL;
+    std::cout << "ERROR: invalid payment id size: " << payment_id_bin.size() << " bytes. Expected: " << CURRENCY_INTRINSIC_PAYMENT_ID_SIZE << " bytes." << ENDL;
     return false;
   }
 
@@ -1189,33 +551,7 @@ bool process_archive(archive_processor_t& arch_processor, bool is_packing, const
   return true;
 }
 
-/*
-bool handle_send_ipc(const std::string& parms)
-{
-  try{
-    boost::interprocess::message_queue mq
-    (boost::interprocess::open_only   //only open
-      , GUI_IPC_MESSAGE_CHANNEL_NAME  //name
-    );
-    
-    mq.send(parms.data(), parms.size(), 0);
-    
-    return true;
-  }
-  catch (const std::exception& ex)
-  {
-    boost::interprocess::message_queue::remove(GUI_IPC_MESSAGE_CHANNEL_NAME);
-    LOG_ERROR("Failed to receive IPC que: " << ex.what());
-  }
 
-  catch (...)
-  {
-    boost::interprocess::message_queue::remove(GUI_IPC_MESSAGE_CHANNEL_NAME);
-    LOG_ERROR("Failed to receive IPC que: unknown exception");
-  }
-  return false;
-}
-*/
 
 bool handle_pack_file(po::variables_map& vm)
 {
@@ -1325,26 +661,18 @@ int main(int argc, char* argv[])
   command_line::add_arg(desc_params, arg_port);
   command_line::add_arg(desc_params, arg_rpc_port);
   command_line::add_arg(desc_params, arg_timeout);
-  command_line::add_arg(desc_params, arg_request_stat_info);
-  command_line::add_arg(desc_params, arg_request_net_state);
   command_line::add_arg(desc_params, arg_generate_keys);
-  command_line::add_arg(desc_params, arg_peer_id);
-  command_line::add_arg(desc_params, arg_priv_key);
   command_line::add_arg(desc_params, arg_get_daemon_info);
   command_line::add_arg(desc_params, arg_get_aliases);
-  command_line::add_arg(desc_params, arg_upate_maintainers_info);
   command_line::add_arg(desc_params, arg_increment_build_no);
   command_line::add_arg(desc_params, command_line::arg_version);
-  command_line::add_arg(desc_params, arg_generate_genesis);
+
   command_line::add_arg(desc_params, arg_generate_fork_genesis);
   command_line::add_arg(desc_params, arg_fork_genesis_total);
   command_line::add_arg(desc_params, arg_genesis_split_amount);
   command_line::add_arg(desc_params, arg_get_info_flags);
-  command_line::add_arg(desc_params, arg_log_journal_len);
-  command_line::add_arg(desc_params, arg_get_anonymized_peers);
   command_line::add_arg(desc_params, arg_do_consloe_log);
   command_line::add_arg(desc_params, arg_generate_integrated_address);
-  command_line::add_arg(desc_params, arg_allow_legacy_payment_id_size);
   command_line::add_arg(desc_params, arg_pack_file);
   command_line::add_arg(desc_params, arg_unpack_file);
   command_line::add_arg(desc_params, arg_target_file);
@@ -1382,10 +710,6 @@ int main(int argc, char* argv[])
     std::cout << CURRENCY_NAME << " v" << PROJECT_VERSION_LONG << ENDL;
     return EXIT_SUCCESS;
   }
-  if(command_line::has_arg(vm, arg_request_stat_info) || command_line::has_arg(vm, arg_request_net_state))
-  {
-    return handle_request_stat(vm, command_line::get_arg(vm, arg_peer_id)) ? EXIT_SUCCESS : EXIT_FAILURE;
-  }
   if(command_line::has_arg(vm, arg_get_daemon_info))
   {
     return handle_get_daemon_info(vm) ? EXIT_SUCCESS : EXIT_FAILURE;
@@ -1398,10 +722,6 @@ int main(int argc, char* argv[])
   {
     return handle_get_aliases(vm) ? EXIT_SUCCESS : EXIT_FAILURE;
   }
-  else if(command_line::has_arg(vm, arg_upate_maintainers_info))
-  {
-    return handle_update_maintainers_info(vm) ? EXIT_SUCCESS : EXIT_FAILURE;
-  }
   else if (command_line::has_arg(vm, arg_increment_build_no))
   {
     return handle_increment_build_no(vm) ? EXIT_SUCCESS : EXIT_FAILURE;
@@ -1410,14 +730,6 @@ int main(int argc, char* argv[])
   {
     return generate_fork_genesis(command_line::get_arg(vm, arg_generate_fork_genesis),
       command_line::get_arg(vm, arg_fork_genesis_total)) ? EXIT_SUCCESS : EXIT_FAILURE;
-  }
-  else if (command_line::has_arg(vm, arg_generate_genesis))
-  {
-    return generate_genesis(command_line::get_arg(vm, arg_generate_genesis), 10000000000000000) ? EXIT_SUCCESS : EXIT_FAILURE;
-  }
-  else if (command_line::has_arg(vm, arg_get_anonymized_peers) && command_line::get_arg(vm, arg_get_anonymized_peers))
-  {
-    return handle_get_anonymized_peers(vm) ? EXIT_SUCCESS : EXIT_FAILURE;
   }
   else if (command_line::has_arg(vm, arg_generate_integrated_address))
   {
@@ -1431,10 +743,7 @@ int main(int argc, char* argv[])
   {
     return handle_lmdb_page_4to16(vm) ? EXIT_SUCCESS : EXIT_FAILURE;
   }
-  /*else if (command_line::has_arg(vm, arg_send_ipc))
-  {
-    handle_send_ipc(command_line::get_arg(vm, arg_send_ipc)) ? EXIT_SUCCESS : EXIT_FAILURE;
-  }*/
+
   else
   {
     std::cerr << "Not enough arguments." << ENDL;

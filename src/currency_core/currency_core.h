@@ -66,7 +66,6 @@ namespace currency
      bool deinit();
      uint64_t get_current_blockchain_size() const;
      uint64_t get_current_tx_version() const;
-     size_t get_current_hardfork_id() const;
      uint64_t get_top_block_height() const;
      std::string get_config_folder();
      bool get_blockchain_top(uint64_t& height, crypto::hash& top_id) const;
@@ -89,12 +88,10 @@ namespace currency
      void set_currency_protocol(i_currency_protocol* pprotocol);
      void set_critical_error_handler(i_critical_error_handler *handler);
      i_critical_error_handler* get_critical_error_handler() const { return m_critical_error_handler; }
-     bool set_checkpoints(checkpoints&& chk_pts);
 
      bool get_pool_transactions(std::list<transaction>& txs);
      size_t get_pool_transactions_count();
      size_t get_blockchain_total_transactions();
-     bool get_outs(uint64_t amount, std::list<crypto::public_key>& pkeys);
      bool have_block(const crypto::hash& id);
      bool get_short_chain_history(std::list<crypto::hash>& ids);
      bool find_blockchain_supplement(const std::list<crypto::hash>& qblock_ids, NOTIFY_RESPONSE_CHAIN_ENTRY::request& resp) const ;
@@ -103,7 +100,6 @@ namespace currency
      bool get_backward_blocks_sizes(uint64_t from_height, std::vector<size_t>& sizes, size_t count);
      bool get_tx_outputs_gindexs(const crypto::hash& tx_id, std::vector<uint64_t>& indexs);
      crypto::hash get_tail_id();
-     bool get_random_outs_for_amounts(const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::request& req, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::response& res);
      void pause_mine();
      void resume_mine();
      blockchain_storage& get_blockchain_storage() { return m_blockchain_storage; }
@@ -113,7 +109,6 @@ namespace currency
      void print_blockchain(uint64_t start_index, uint64_t end_index);
      void print_blockchain_index();
      std::string print_pool(bool short_format);
-     void print_blockchain_outs(const std::string& file);
      void on_synchronized();
 
      void add_blockchain_update_listener(i_blockchain_update_listener *l);
@@ -128,8 +123,6 @@ namespace currency
 
      bool is_key_image_spent(const crypto::key_image& key_im);
 
-     bool check_tx_ring_signature(const txin_to_key& tx, const crypto::hash& tx_prefix_hash, const std::vector<crypto::signature>& sig);
-     bool is_tx_spendtime_unlocked(uint64_t unlock_time);
      bool update_miner_block_template();
      bool handle_command_line(const boost::program_options::variables_map& vm);
      bool on_update_blocktemplate_interval();

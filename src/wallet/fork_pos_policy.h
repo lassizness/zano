@@ -4,16 +4,6 @@
 
 namespace fork_pos_policy
 {
-// Local wallet policy only. The existing consensus rule is
-// candidate_height - max_related_block_height - 1 >= min_age.
-constexpr bool legacy_age_ready(std::uint64_t candidate_height,
-                                std::uint64_t related_height,
-                                std::uint64_t min_age) noexcept
-{
-  return related_height < candidate_height &&
-         candidate_height - related_height - 1 >= min_age;
-}
-
 struct scan_range
 {
   std::uint64_t first = 0;

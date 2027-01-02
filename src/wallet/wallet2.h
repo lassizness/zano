@@ -31,7 +31,6 @@
 #include "common/unordered_containers_boost_serialization.h"
 #include "common/atomics_boost_serialization.h"
 #include "storages/portable_storage_template_helper.h"
-#include "crypto/chacha.h"
 #include "crypto/hash.h"
 #include "i_core_rpc_proxy.h"
 #include "core_default_rpc_proxy.h"
@@ -39,20 +38,16 @@
 #include "eos/portable_archive.hpp"
 #include "currency_core/core_runtime_config.h"
 #include "currency_core/bc_offers_serialization.h"
-#include "currency_core/bc_escrow_service.h"
 #include "common/pod_array_file_container.h"
 #include "currency_core/block_chain_shortener.h"
 #include "currency_core/pos_mining.h"
 #include "view_iface.h"
 #include "wallet2_base.h"
 #include "decoy_selection.h"
-#include "bare_outputs_snapshot.h"
 #include "net/socks5_proxy_transport.h"
-#ifdef FORK_DEVNET
 #include "fork_pos_policy.h"
-#endif
 
-#define WALLET_DEFAULT_TX_SPENDABLE_AGE                               CURRENCY_HF4_MANDATORY_MIN_COINAGE
+#define WALLET_DEFAULT_TX_SPENDABLE_AGE                               CURRENCY_NATIVE_MIN_COINAGE
 #define WALLET_POS_MINT_CHECK_HEIGHT_INTERVAL                         1
 #define WALLET_CONCISE_MODE_MAX_REORG_BLOCKS                          CURRENCY_BLOCKS_PER_DAY * 7 //week
 #define WALLET_CONCISE_MODE_MOBILE_MAX_HISTORY_SIZE                   500
@@ -84,9 +79,6 @@ const uint64_t WALLET_MINIMUM_HEIGHT_UNSET_CONST = std::numeric_limits<uint64_t>
 #define WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(cond, msg) THROW_IF_FALSE_WALLET_INT_ERR_EX(cond, "[W:" << m_log_prefix << "] " << msg)
 #define WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(cond, msg) THROW_IF_FALSE_WALLET_CMN_ERR_EX(cond, "[W:" << m_log_prefix << "] " << msg)
 #define WLT_THROW_IF_FALSE_WALLET_EX_MES(cond, exception_t, msg, ...) THROW_IF_FALSE_WALLET_EX_MES(cond, exception_t, "[W:" << m_log_prefix << "] " << msg, ## __VA_ARGS__)
-
-class test_generator;
-
 namespace tools
 {
 #pragma pack(push, 1)
@@ -121,12 +113,6 @@ namespace tools
     virtual void on_mw_get_wallets(std::vector<wallet_public::wallet_entry_info>& wallets) {}
     virtual bool on_mw_select_wallet(uint64_t wallet_id) { return true; }
   };
-
-
-
-  class test_generator;
-
-
   /*
   This structure aggregates all variables that hold current wallet synchronization state and could be reset 
   */
@@ -134,25 +120,16 @@ namespace tools
   {
     block_chain_shortener m_chain;
     uint64_t m_minimum_height = WALLET_MINIMUM_HEIGHT_UNSET_CONST;
-    amount_gindex_to_transfer_id_container m_amount_gindex_to_transfer_id;
+    gindex_to_transfer_id_container m_gindex_to_transfer_id;
     transfer_container m_transfers;
-    multisig_transfer_container m_multisig_transfers;
     payment_container m_payments;
     std::unordered_map<crypto::key_image, size_t> m_key_images;
     std::vector<wallet_public::wallet_transfer_info> m_transfer_history;
     std::unordered_map<crypto::hash, currency::transaction> m_unconfirmed_in_transfers;
     unconfirmed_txs_container m_unconfirmed_txs;
-    std::unordered_set<crypto::hash> m_unconfirmed_multisig_transfers;
     tx_secrete_keys_container m_tx_keys;
     std::unordered_map<crypto::public_key, wallet_own_asset_context> m_own_asset_descriptors;
     std::unordered_map<crypto::public_key, currency::asset_descriptor_base> m_custom_assets; //assets that manually added by user
-    mutable std::unordered_map<crypto::public_key, currency::asset_descriptor_base> m_whitelisted_assets; //assets that whitelisted
-    escrow_contracts_container m_contracts;
-    // 3 lines below -- HTLCTODO: wallet serialization -- sowle
-    std::multimap<uint64_t, htlc_expiration_trigger> m_htlcs; //map [expired_if_more_then] -> height of expiration
-    amount_gindex_to_transfer_id_container m_active_htlcs; // map [amount; gindex] -> transfer index
-    std::unordered_map<crypto::hash, uint64_t> m_active_htlcs_txid; // map [txid] -> transfer index, limitation: 1 transactiom -> 1 htlc
-    std::list<expiration_entry_info> m_money_expirations;
     std::unordered_map<crypto::public_key, crypto::key_image> m_pending_key_images; // (out_pk -> ki) pairs of change outputs to be added in watch-only wallet without spend sec key
     uint64_t m_last_pow_block_h = 0;
     std::list<std::pair<uint64_t, wallet_event_t>> m_rollback_events;
@@ -163,13 +140,9 @@ namespace tools
     uint64_t m_height_of_start_sync = 0;
     std::atomic<uint64_t> m_last_sync_percent = 0;
     mutable uint64_t m_current_wallet_file_size = 0;
-    bool m_use_assets_whitelisting = true;    
-    mutable std::optional<bool> m_has_bare_unspent_outputs; // recalculated each time the balance() is called
 
     // variables that should be part of state data object but should not be stored during serialization
-    mutable std::atomic<bool> m_whitelist_updated = false;
     //===============================================================
-    void migrate_unconfirmed_payments_171();
 
     template <class t_archive>
     inline void serialize(t_archive &a, const unsigned int ver)
@@ -179,17 +152,8 @@ namespace tools
         LOG_PRINT_MAGENTA("Serializing file with ver: " << ver, LOG_LEVEL_0);
       }
 
-      // do not load wallet if data version is greather than the code version 
-      if (ver > WALLET_FILE_SERIALIZATION_VERSION)
-      {
-        LOG_PRINT_MAGENTA("Wallet file truncated due to WALLET_FILE_SERIALIZATION_VERSION is more then curren build", LOG_LEVEL_0);
-        return;
-      }
-      if (ver < WALLET_FILE_LAST_SUPPORTED_VERSION)
-      {
-        LOG_PRINT_MAGENTA("Wallet file truncated due to ver(" << ver << ") is less then WALLET_FILE_LAST_SUPPORTED_VERSION", LOG_LEVEL_0);
-        return;
-      }
+      if (ver != WALLET_FILE_SERIALIZATION_VERSION)
+        throw std::runtime_error("Unsupported wallet archive version");
 
       if (t_archive::is_saving::value)
       {
@@ -202,42 +166,27 @@ namespace tools
         a & formation_ver;
         if (formation_ver != CURRENCY_FORMATION_VERSION)
         {
-          LOG_PRINT_MAGENTA("Wallet file truncated due to mismatch CURRENCY_FORMATION_VERSION", LOG_LEVEL_0);
-          return;
+          throw std::runtime_error("Unsupported wallet network formation");
         }
       }
 
-      //convert from old version
       a & m_chain;
       a & m_minimum_height;
-      a & m_amount_gindex_to_transfer_id;
+      a & m_gindex_to_transfer_id;
       a & m_transfers;      
-      a & m_multisig_transfers;
       a & m_key_images;
       a & m_unconfirmed_txs;
-      a & m_unconfirmed_multisig_transfers;
       a & m_payments;
       a & m_transfer_history;
       a & m_unconfirmed_in_transfers;
-      a & m_contracts;
-      a & m_money_expirations;
       a & m_pending_key_images;
       a & m_tx_keys;
       a & m_last_pow_block_h;
-      a & m_htlcs;
-      a & m_active_htlcs;
-      a & m_active_htlcs_txid;
       a & m_own_asset_descriptors;
       a & m_custom_assets;
       a & m_rollback_events;
-      a & m_whitelisted_assets;
-      a & m_use_assets_whitelisting;
       a & m_last_zc_global_indexs;
 
-      // v171 is wallet version that doesn't store mempool payments in m_payments
-      // and we remove legacy height-0 entries when loading an older wallet
-      if (t_archive::is_loading::value && ver < 171)
-        migrate_unconfirmed_payments_171();
     }
   };
   
@@ -261,7 +210,6 @@ namespace tools
       bool          is_pos_sequence_factor_good = false;
 
       uint64_t      index = 0; // index in m_transfers 
-      uint64_t      stake_unlock_time = 0;
       uint64_t      height = 0;
       uint64_t      starter_timestamp = 0;
       crypto::hash  last_block_hash = currency::null_hash;
@@ -288,52 +236,22 @@ namespace tools
     };
     
 
-    struct keys_file_data_old
-    {
-      crypto::chacha_iv iv;
-      std::string account_data;
-
-      BEGIN_SERIALIZE_OBJECT()
-        FIELD(iv)
-        FIELD(account_data)
-      END_SERIALIZE()
-    };
 
     struct keys_file_data
     {
-      uint8_t             version;
-      crypto::chacha_iv   iv;
-      std::string         account_data;
+      uint8_t version = 1;
+      std::string kdf_salt;
+      std::string account_data;
 
-      uint8_t             kdf_algo{0};
-      uint8_t             kdf_N_log2{0};
-      std::string         kdf_salt;
-      uint8_t             kdf_phase2_log2_reduction{0};
-
-      static keys_file_data from_old(const keys_file_data_old& v)
-      {
-        keys_file_data result = AUTO_VAL_INIT(result);
-        result.iv = v.iv;
-        result.account_data = v.account_data;
-        return result;
-      }
-
-      DEFINE_SERIALIZATION_VERSION(4)
+      DEFINE_SERIALIZATION_VERSION(1)
       BEGIN_SERIALIZE_OBJECT()
         VERSION_ENTRY(version)
-        FIELD(iv)
+        if (version != 1) return false;
+        FIELD(kdf_salt)
         FIELD(account_data)
-        if (version >= 3)
-        {
-          FIELD(kdf_algo)
-          FIELD(kdf_N_log2)
-          FIELD(kdf_salt)
-          FIELD(kdf_phase2_log2_reduction)
-        }
       END_SERIALIZE()
     };
 
-    typedef std::unordered_map<crypto::hash, std::pair<currency::transaction, wallet_public::employed_tx_entries>> multisig_entries_map;
 
     struct process_transaction_context
     {
@@ -354,11 +272,8 @@ namespace tools
       std::unordered_map<uint64_t, std::unordered_map<crypto::public_key, boost::multiprecision::int128_t>> total_balance_change_per_payment_id; // { intrinsic_payment_id -> { asset_id -> balance_change } }
       std::vector<std::string> recipients;
       std::vector<std::string> remote_aliases;
-      multisig_entries_map* pmultisig_entries = nullptr;
       crypto::public_key tx_pub_key = currency::null_pkey;
       uint64_t tx_expiration_ts_median = 0;
-      uint64_t max_out_unlock_time = 0;
-      //currency::payment_id_t tx_wide_payment_id;
 
       void handle_incoming_tx_input(size_t transfer_index, const transfer_details& td, size_t input_index);
       void handle_incoming_tx_output(const currency::wallet_out_info& woi, size_t transfer_index = SIZE_MAX);
@@ -375,14 +290,6 @@ namespace tools
       mutable crypto::hash tx_hash_ = currency::null_hash;
     };
 
-    struct batch_of_bare_unspent_outs
-    {
-      std::vector<uint64_t> tids;
-      uint64_t total_amount = 0;
-      bool additional_tid = false; // additional zc transfer if total_amount < min fee
-      uint64_t additional_tid_amount = 0;
-    };
-
     private:
       struct mix_input_plan
       {
@@ -391,9 +298,7 @@ namespace tools
         const transfer_details* td;
         size_t            target_decoy_count;          // how many decoys we want
         bool              needs_decoys;                // (!auditable && target_decoy_count > 0)
-        bool              is_real_output_post_hf4;     // zone HF real output
         size_t            batch_idx;                   // batch index in req4/resp4 (SIZE_MAX if not needed)
-        bool              use_bare_candidates;         // daemon resolves and fills the amount pool
       };
 
     public:
@@ -434,12 +339,6 @@ namespace tools
     void set_do_rise_transfer(bool do_rise) { m_do_rise_transfer = do_rise; }
 
     bool has_related_alias_entry_unconfirmed(const currency::transaction& tx);
-    bool has_bare_unspent_outputs() const;
-    bool get_bare_unspent_outputs_stats(std::vector<batch_of_bare_unspent_outs>& buo_txs) const;
-    bool sweep_bare_unspent_outputs(const currency::account_public_address& target_address, const std::vector<batch_of_bare_unspent_outs>& tids_grouped_by_txs,
-      std::function<void(size_t batch_index, const currency::transaction& tx, uint64_t amount, uint64_t fee, bool sent_ok, const std::string& err)> on_tx_sent);
-    bool sweep_bare_unspent_outputs(const currency::account_public_address& target_address, const std::vector<batch_of_bare_unspent_outs>& tids_grouped_by_txs,
-      size_t& total_txs_sent, uint64_t& total_amount_sent, uint64_t& total_fee, uint64_t& total_bare_outs_sent);
     void handle_unconfirmed_tx(process_transaction_context& ptc);
     void scan_tx_pool(bool& has_related_alias_in_unconfirmed);
     void refresh();
@@ -468,7 +367,6 @@ namespace tools
     void burn_asset(const crypto::public_key& asset_id, uint64_t amount_to_burn, currency::finalized_tx& ft, const std::vector<currency::tx_service_attachment>& service_entries = std::vector<currency::tx_service_attachment>(), const std::string& address_to_point = std::string(), uint64_t native_amount_to_point = 0);
     void transfer_asset_ownership(const crypto::public_key& asset_id, const currency::asset_owner_pub_key_v& new_owner_v, currency::finalized_tx& ft);
     
-    void register_gateway_address(const wallet_public::COMMAND_GATEWAY_REGISTER_ADDRESS::request& req, wallet_public::COMMAND_GATEWAY_REGISTER_ADDRESS::response& res, currency::finalized_tx& ft);
 
     bool daemon_get_asset_info(const crypto::public_key& asset_id, currency::asset_descriptor_base& adb) const;
     bool set_core_proxy(const std::shared_ptr<i_core_proxy>& proxy);
@@ -487,7 +385,7 @@ namespace tools
 
     uint64_t unlocked_balance() const;
     
-    enum asset_info_flags_t : uint32_t { aif_none = 0, aif_native_coin = 1 << 0, aif_whitelisted = 1 << 1, aif_own = 1 << 2, aif_custom = 1 << 3, aif_unknown = 1 << 4 };
+    enum asset_info_flags_t : uint32_t { aif_none = 0, aif_native_coin = 1 << 0, aif_own = 1 << 2, aif_custom = 1 << 3, aif_unknown = 1 << 4 };
     bool get_asset_info(const crypto::public_key& asset_id, currency::asset_descriptor_base& asset_info, uint32_t& asset_flags, bool ask_daemon_for_unknown = false) const;
     size_t get_asset_decimal_point(const crypto::public_key& asset_id, size_t result_if_not_found = 0) const;
     bool get_asset_decimal_point(const crypto::public_key& asset_id, size_t* p_decimal_point_result) const;
@@ -499,7 +397,6 @@ namespace tools
 
     void transfer(const std::vector<currency::tx_destination_entry>& dsts,
                   size_t fake_outputs_count, 
-                  uint64_t unlock_time, 
                   uint64_t fee, 
                   const std::vector<currency::extra_v>& extra, 
                   const std::vector<currency::attachment_v>& attachments, 
@@ -508,7 +405,6 @@ namespace tools
 
     void transfer(const std::vector<currency::tx_destination_entry>& dsts,
       size_t fake_outputs_count,
-      uint64_t unlock_time,
       uint64_t fee,
       const std::vector<currency::extra_v>& extra,
       const std::vector<currency::attachment_v>& attachments,
@@ -523,14 +419,12 @@ namespace tools
 
     void transfer(const std::vector<currency::tx_destination_entry>& dsts, 
                   size_t fake_outputs_count, 
-                  uint64_t unlock_time, 
                   uint64_t fee, 
                   const std::vector<currency::extra_v>& extra, 
                   const std::vector<currency::attachment_v>& attachments);
     
     void transfer(const std::vector<currency::tx_destination_entry>& dsts, 
                   size_t fake_outputs_count, 
-                  uint64_t unlock_time, 
                   uint64_t fee, 
                   const std::vector<currency::extra_v>& extra, 
                   const std::vector<currency::attachment_v>& attachments, 
@@ -547,62 +441,6 @@ namespace tools
                   std::string* p_unsigned_filename_or_tx_blob_str = nullptr);
 
 
-    template<typename destination_split_strategy_t>
-    void transfer_from_contract(
-      const std::list<currency::account_keys>& owner_keys,
-      crypto::hash multisig_id,
-      const std::vector<currency::tx_destination_entry>& dsts,
-      size_t fake_outputs_count,
-      uint64_t unlock_time,
-      uint64_t fee,
-      const std::vector<currency::extra_v>& extra,
-      const std::vector<currency::attachment_v>& attachments,
-      destination_split_strategy_t destination_split_strategy,
-      const tx_dust_policy& dust_policy,
-      currency::transaction &tx,
-      uint8_t tx_outs_attr,
-      bool shuffle,
-      uint8_t flags,
-      bool send_to_network);
-
-
-    void build_escrow_release_templates(crypto::hash multisig_id,
-      uint64_t fee,
-      currency::transaction& tx_release_template,
-      currency::transaction& tx_burn_template,
-      const bc_services::contract_private_details& ecrow_details);
-
-    void build_escrow_cancel_template(crypto::hash multisig_id,
-      uint64_t expiration_period,
-      currency::transaction& tx_cancel_template,
-      const bc_services::contract_private_details& ecrow_details);
-
-
-
-    void build_escrow_template(const bc_services::contract_private_details& ecrow_detaild,
-      size_t fake_outputs_count,
-      uint64_t unlock_time,
-      uint64_t expiration_time,
-      uint64_t b_release_fee,
-      const std::string& payment_id,
-      currency::transaction& tx, 
-      std::vector<uint64_t>& selected_transfers, 
-      crypto::secret_key& one_time_key);
-
-
-    void send_escrow_proposal(const wallet_public::create_proposal_param& wp,
-      currency::transaction &proposal_tx,
-      currency::transaction &escrow_template_tx);
-
-    void send_escrow_proposal(const bc_services::contract_private_details& ecrow_detaild,
-      size_t fake_outputs_count,
-      uint64_t unlock_time,
-      uint64_t expiration_period,
-      uint64_t fee,
-      uint64_t b_release_fee,
-      const std::string& payment_id,
-      currency::transaction &proposal_tx,
-      currency::transaction &escrow_template_tx);
 
     bool check_connection();
     bool truncate_transfers_and_history(const std::list<size_t>& items_to_remove);
@@ -693,25 +531,21 @@ namespace tools
     bool try_mint_pos(const currency::account_public_address& miner_address); // block reward will be sent to miner_address, stake will be returned back to the wallet
     bool do_one_pos_mining_cycle(std::atomic<bool>& stop, std::function<bool()> idle_condition_cb, const currency::core_runtime_config& runtime_config);
     bool do_one_pos_mining_cycle(std::atomic<bool>& stop, std::function<bool()> idle_condition_cb, const currency::core_runtime_config& runtime_config, const currency::account_public_address& miner_address);
-    //for unit tests
-    friend class ::test_generator;
-    
-    //next functions in public area only becausce of test_generator
-    //TODO: Need refactoring - remove it back to private zone 
-    void set_genesis(const crypto::hash& genesis_hash);
+  private:
     bool prepare_and_sign_pos_block(const mining_context& cxt, uint64_t full_block_reward, const currency::pos_entry& pe, currency::tx_generation_context& miner_tx_tgc, currency::block& b) const;
     bool prepare_pos_zc_input_and_ring(const transfer_details& td, const currency::tx_out_zarcanum& stake_out, currency::txin_zc_input& stake_input,
-      std::vector<currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry>& decoy_storage, std::vector<crypto::CLSAG_GGXXG_input_ref_t>& ring, uint64_t& secret_index) const;
-    void distribute_decoys_and_build_sources(const currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request& req4,
-      const currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::response& resp4, const std::vector<mix_input_plan>& plans,
-      bool use_all_decoys_if_found_less_than_required, std::vector<currency::tx_source_entry>& sources) const;
-    void plan_decoy_batches_for_sources( size_t fake_outputs_count_, const std::vector<uint64_t>& selected_indices, uint64_t hf4_height,
-      bool bare_candidates_enabled, currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request& req4, std::vector<mix_input_plan>& plans);
+      std::vector<currency::confidential_decoy_data::out_entry>& decoy_storage, std::vector<crypto::CLSAG_GGXXG_input_ref_t>& ring, uint64_t& secret_index) const;
+    void distribute_decoys_and_build_sources(
+      const currency::COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::response& resp4, const std::vector<mix_input_plan>& plans,
+      std::vector<currency::tx_source_entry>& sources) const;
+    void plan_decoy_batches_for_sources(const std::vector<uint64_t>& selected_indices,
+      currency::COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::request& req4, std::vector<mix_input_plan>& plans);
     void process_new_blockchain_entry(const currency::block& b, 
       const currency::block_direct_data_entry& bche, 
       const crypto::hash& bl_id,
       uint64_t height);
     
+  public:
     bool get_pos_entries(std::vector<currency::pos_entry>& entries); // TODO: make it const
     size_t get_pos_entries_count();
 
@@ -721,7 +555,6 @@ namespace tools
     bool reset_history();
     bool reset_pending_keyimages();
     bool is_transfer_unlocked(const transfer_details& td) const;
-    bool is_transfer_unlocked(const transfer_details& td, bool for_pos_mining, uint64_t& stake_lock_time) const;
     void get_mining_history(wallet_public::mining_history& hist, uint64_t timestamp_from = 0);
     void set_core_runtime_config(const currency::core_runtime_config& pc);  
     currency::core_runtime_config& get_core_runtime_config();
@@ -729,20 +562,10 @@ namespace tools
     bool reset_password(const std::string& pass);
     bool is_password_valid(const std::string& pass);
     bool get_actual_offers(std::list<bc_services::offer_details_ex>& offers);
-    bool process_contract_info(wallet_public::wallet_transfer_info& wti, const std::vector<currency::payload_items_v>& decrypted_attach);
-    bool handle_proposal(wallet_public::wallet_transfer_info& wti, const bc_services::proposal_body& prop);
-    void accept_proposal(const crypto::hash& contract_id, uint64_t b_acceptance_fee, currency::transaction* p_acceptance_tx = nullptr);
-    void finish_contract(const crypto::hash& contract_id, const std::string& release_type, currency::transaction* p_release_tx = nullptr);
-    void request_cancel_contract(const crypto::hash& contract_id, uint64_t fee, uint64_t expiration_period, currency::transaction* p_cancellation_proposal_tx = nullptr);
-    void accept_cancel_contract(const crypto::hash& contract_id, currency::transaction* p_cancellation_acceptance_tx = nullptr);
-
-    void scan_tx_to_key_inputs(std::vector<uint64_t>& found_transfers, const currency::transaction& tx);
     // asset_id = null_pkey means no filtering by asset id
     void dump_transfers(std::stringstream& ss, bool verbose = true, const crypto::public_key& asset_id = currency::null_pkey) const;
     std::string dump_transfers(bool verbose = false, const crypto::public_key& asset_id = currency::null_pkey) const;
     void dump_key_images(std::stringstream& ss);
-    void get_multisig_transfers(multisig_transfer_container& ms_transfers);
-    const multisig_transfer_container& get_multisig_transfers() const { return m_multisig_transfers; }
     void set_miner_text_info(const std::string& mti) { m_miner_text_info = mti; }
     
     bool get_transfer_info_by_key_image(const crypto::key_image& ki, transfer_details& td, size_t& i);
@@ -752,8 +575,6 @@ namespace tools
     size_t scan_for_transaction_entries(const crypto::hash& tx_id, const crypto::key_image& ki, std::list<transfer_details>& details);
     bool attach_asset_descriptor(const wallet_public::COMMAND_ATTACH_ASSET_DESCRIPTOR::request& req, wallet_public::COMMAND_ATTACH_ASSET_DESCRIPTOR::response& resp);
 
-    bool get_contracts(escrow_contracts_container& contracts);
-    const std::list<expiration_entry_info>& get_expiration_entries() const { return m_money_expirations; };
     bool get_tx_key(const crypto::hash &txid, crypto::secret_key &tx_key) const;
     size_t get_tx_keys_count() const { return m_tx_keys.size(); }
 
@@ -763,14 +584,12 @@ namespace tools
     void finalize_transaction(currency::finalize_tx_param& ftp, currency::finalized_tx& result, bool broadcast_tx, bool store_tx_secret_key = true );
 
     std::string get_log_prefix() const { return m_log_prefix; }
-    static uint64_t get_max_unlock_time_from_receive_indices(const currency::transaction& tx, const wallet_public::employed_tx_entries& td);
     bool get_utxo_distribution(std::unordered_map<crypto::public_key, std::map<uint64_t, uint64_t>>& distribution);
     uint64_t get_sync_progress();
     bool get_is_remote_daemon_connected();
     uint64_t get_wallet_file_size()const;
     void set_use_deffered_global_outputs(bool use);
     void set_do_not_unlock_reserved_on_idle(bool val) {m_do_not_unlock_reserved_on_idle = val;}
-    void set_use_assets_whitelisting(bool use);
     construct_tx_param get_default_construct_tx_param_inital();
     void set_disable_tor_relay(bool disable);
     uint64_t get_default_fee() {return TX_DEFAULT_FEE;}
@@ -782,11 +601,8 @@ namespace tools
     bool add_custom_asset_id(const crypto::public_key& asset_id, currency::asset_descriptor_base& asset_descriptor);
     bool delete_custom_asset_id(const crypto::public_key& asset_id);
     const std::unordered_map<crypto::public_key, currency::asset_descriptor_base>& get_local_whitelist() const;
-    const std::unordered_map<crypto::public_key, currency::asset_descriptor_base>& get_global_whitelist() const;
     const std::unordered_map<crypto::public_key, tools::wallet_own_asset_context>& get_own_assets() const;
 
-    bool load_whitelisted_tokens_if_not_loaded() const;
-    bool load_whitelisted_tokens() const;
 
     void set_connectivity_options(unsigned int timeout);
     
@@ -804,20 +620,18 @@ namespace tools
     bool accept_ionic_swap_proposal(const std::string& raw_proposal, currency::transaction& result_tx);
     bool accept_ionic_swap_proposal(const wallet_public::ionic_swap_proposal& proposal, currency::transaction& result_tx);
 
-    void fill_ado_version_based_onhardfork(currency::asset_descriptor_operation& asset_reg_info);
-    void fill_adb_version_based_onhardfork(currency::asset_descriptor_base& asset_base);
+    void set_native_asset_operation_version(currency::asset_descriptor_operation& asset_reg_info);
+    void set_native_asset_descriptor_version(currency::asset_descriptor_base& asset_base);
 
     // Signing and auth
     bool sign_buffer(const std::string& buff, crypto::signature& sig);
     //bool validate_sign(const std::string& buff, const crypto::signature& sig, const crypto::public_key& pkey);
     bool encrypt_buffer(const std::string& buff, std::string& res_buff);
     bool decrypt_buffer(const std::string& buff, std::string& res_buff);
-    bool decrypt_buffer_legacy(const std::string& buff, std::string& res_buff); // don't use it, deprecated -- sowle
-    bool is_in_hardfork_zone(uint64_t hardfork_index) const;
     //performance inefficient call, suitable only for rare ocasions or super lazy developers
     bool proxy_to_daemon(const std::string& uri, const std::string& body, int& response_code, std::string& response_body);
     void set_concise_mode(bool enabled) { m_concise_mode = enabled; }
-    // compact is the default, disabling it requests legacy full block responses
+    // compact is the default, disabling it requests full block responses with proofs
     void set_compact_sync(bool enabled) { m_compact_sync = enabled; }
     bool get_compact_sync() const { return m_compact_sync; }
     void set_concise_mode_reorg_max_reorg_blocks(uint64_t max_blocks) { m_wallet_concise_mode_max_reorg_blocks = max_blocks; }
@@ -844,9 +658,7 @@ private:
     void add_rollback_event(uint64_t h, const wallet_event_t& ev);
     void handle_rollback_events(uint64_t including_height);
     // ------------------------------------------------------------------------------------
-    void add_transfers_to_expiration_list(const std::vector<uint64_t>& selected_transfers, const std::vector<payment_details_subtransfer>& received, uint64_t expiration, const crypto::hash& related_tx_id);
-    void remove_transfer_from_expiration_list(uint64_t transfer_index);
-    void load_keys(const std::string& keys_file_name, const std::string& password, uint64_t file_signature, keys_file_data& kf_data, std::string* out_body_password = nullptr);
+    void load_keys(const std::string& keys_file_name, const std::string& password, keys_file_data& kf_data, std::string* out_body_password = nullptr);
     void process_ado_in_new_transaction(const currency::asset_descriptor_operation& ado, process_transaction_context& ptc);
     void process_new_transaction(const currency::transaction& tx_from_block, uint64_t height, const currency::block& b, const std::vector<uint64_t>* pglobal_indexes);
     void fetch_tx_global_indixes(const currency::transaction& tx, std::vector<uint64_t>& goutputs_indexes);
@@ -875,7 +687,7 @@ private:
     void prepare_wti_decrypted_attachments(wallet_public::wallet_transfer_info& wti, const std::vector<currency::payload_items_v>& decrypted_att);    
     void handle_money(const currency::block& b, const process_transaction_context& tx_process_context);
     void load_wti_from_process_transaction_context(wallet_public::wallet_transfer_info& wti, const process_transaction_context& tx_process_context);
-    bool process_payment_id_for_wti_and_populate_subtransfers(wallet_public::wallet_transfer_info& wti, const process_transaction_context& tx_process_context, const std::vector<currency::payload_items_v>& decrypted_items);
+    bool process_payment_id_for_wti_and_populate_subtransfers(wallet_public::wallet_transfer_info& wti, const process_transaction_context& tx_process_context);
     //void add_to_last_zc_global_indexs(uint64_t h, uint64_t last_zc_output_index);
     uint64_t get_actual_zc_global_index();
     void handle_pulled_blocks(size_t& blocks_added, std::atomic<bool>& stop,
@@ -883,16 +695,13 @@ private:
     std::string get_alias_for_address(const std::string& addr);
     std::vector<std::string> get_aliases_for_address(const std::string& addr);
     bool is_connected_to_net();
-    bool is_transfer_okay_for_pos(const transfer_details& tr, bool is_zarcanum_hf, uint64_t& stake_unlock_time) const;
+    bool is_transfer_okay_for_pos(const transfer_details& tr) const;
     bool scan_not_compliant_unconfirmed_txs();
     const currency::transaction& get_transaction_by_id(const crypto::hash& tx_hash);
     void rise_on_transfer2(const wallet_public::wallet_transfer_info& wti);
     void process_genesis_if_needed(const currency::block& genesis, const std::vector<uint64_t>* pglobal_indexes);
-    bool build_escrow_proposal(bc_services::contract_private_details& ecrow_details, uint64_t fee, uint64_t unlock_time, currency::tx_service_attachment& att, std::vector<uint64_t>& selected_indicies);
     bool prepare_tx_sources(assets_selection_context& needed_money_map, size_t fake_outputs_count, uint64_t dust_threshold, std::vector<currency::tx_source_entry>& sources, std::vector<uint64_t>& selected_indicies);
     bool prepare_tx_sources(size_t fake_outputs_count, std::vector<currency::tx_source_entry>& sources, const std::vector<uint64_t>& selected_indicies);
-    bool prepare_tx_sources(size_t fake_outputs_count, bool use_all_decoys_if_found_less_than_required, std::vector<currency::tx_source_entry>& sources, const std::vector<uint64_t>& selected_indicies);
-    bool prepare_tx_sources(crypto::hash multisig_id, std::vector<currency::tx_source_entry>& sources, uint64_t& found_money);
     bool prepare_tx_sources_for_defragmentation_tx(std::vector<currency::tx_source_entry>& sources, std::vector<uint64_t>& selected_indicies, uint64_t& found_money);
     void prefetch_global_indicies_if_needed(const std::vector<uint64_t>& selected_indicies);
     assets_selection_context get_needed_money(uint64_t fee, const std::vector<currency::tx_destination_entry>& dsts);
@@ -910,14 +719,6 @@ private:
       const std::vector<currency::tx_destination_entry>& dsts,
       const crypto::public_key& asset_id,
       std::vector<currency::tx_destination_entry>& final_detinations);
-    bool handle_contract(wallet_public::wallet_transfer_info& wti, const bc_services::contract_private_details& cntr, const std::vector<currency::payload_items_v>& decrypted_attach);
-    bool handle_release_contract(wallet_public::wallet_transfer_info& wti, const std::string& release_instruction);
-    bool handle_cancel_proposal(wallet_public::wallet_transfer_info& wti, const bc_services::escrow_cancel_templates_body& ectb, const std::vector<currency::payload_items_v>& decrypted_attach);
-    bool handle_expiration_list(uint64_t tx_expiration_ts_median);
-    void handle_contract_expirations(uint64_t tx_expiration_ts_median);
-    uint64_t get_current_tx_version_and_hardfork_id(size_t& tx_hardfork_id);
-    void change_contract_state(wallet_public::escrow_contract_details_basic& contract, uint32_t new_state, const crypto::hash& contract_id, const wallet_public::wallet_transfer_info& wti) const;
-    void change_contract_state(wallet_public::escrow_contract_details_basic& contract, uint32_t new_state, const crypto::hash& contract_id, const std::string& reason = "internal intention") const;
     void load_votes_config();
     bool is_need_to_split_outputs();
     template<typename input_t>
@@ -929,23 +730,6 @@ private:
 
     void print_tx_sent_message(const currency::transaction& tx, const std::string& description, bool broadcasted, uint64_t fee = UINT64_MAX);
 
-    // Validates escrow template tx in assumption it's related to wallet's account (wallet's account is either A or B party in escrow process)
-    bool validate_escrow_proposal(const wallet_public::wallet_transfer_info& wti, const bc_services::proposal_body& prop,
-      std::vector<currency::payload_items_v>& decrypted_items, crypto::hash& ms_id, bc_services::contract_private_details& cpd);
-
-    bool validate_escrow_release(const currency::transaction& tx, bool release_type_normal, const bc_services::contract_private_details& cpd,
-      const currency::txout_multisig& source_ms_out, const crypto::hash& ms_id, size_t source_ms_out_index, const currency::transaction& source_tx, const currency::account_keys& a_keys) const;
-
-    bool validate_escrow_contract(const wallet_public::wallet_transfer_info& wti, const bc_services::contract_private_details& cpd, bool is_a,
-      const std::vector<currency::payload_items_v>& decrypted_items, crypto::hash& ms_id, bc_services::escrow_relese_templates_body& rtb);
-
-    bool validate_escrow_cancel_release(const currency::transaction& tx, const wallet_public::wallet_transfer_info& wti, const bc_services::escrow_cancel_templates_body& ectb,
-      const std::vector<currency::payload_items_v>& decrypted_items, crypto::hash& ms_id, bc_services::contract_private_details& cpd, const currency::transaction& source_tx,
-      size_t source_ms_out_index, const currency::account_keys& b_keys, uint64_t minimum_release_fee) const;
-      
-    bool validate_escrow_cancel_proposal(const wallet_public::wallet_transfer_info& wti, const bc_services::escrow_cancel_templates_body& ectb,
-      const std::vector<currency::payload_items_v>& decrypted_items, crypto::hash& ms_id, bc_services::contract_private_details& cpd,
-      const currency::transaction& proposal_template_tx);
 
     void print_source_entry(std::stringstream& output, const currency::tx_source_entry& src) const;
 
@@ -954,8 +738,7 @@ private:
     void load_keys2ki(bool create_if_not_exist, bool skip_loading_ki_from_file, bool& need_to_resync);
 
     void send_transaction_to_network(const currency::transaction& tx);
-    void add_sent_tx_detailed_info(const currency::transaction& tx, 
-      const std::vector<currency::attachment_v>& decrypted_att,
+    void add_sent_tx_detailed_info(const currency::transaction& tx,
       const std::vector<currency::tx_destination_entry>& destinations,
       const std::vector<uint64_t>& selected_indicies);
     void mark_transfers_as_spent(const std::vector<uint64_t>& selected_transfers, const std::string& reason = std::string());
@@ -963,7 +746,6 @@ private:
     void clear_transfers_from_flag(const std::vector<uint64_t>& selected_transfers, uint32_t flag, const std::string& reason = std::string()) noexcept;
     void exception_handler();
     void exception_handler() const;
-    uint64_t get_minimum_allowed_fee_for_contract(const crypto::hash& ms_id);
     bool generate_utxo_defragmentation_transaction_if_needed(currency::transaction& tx);
     bool store_unsigned_tx_to_file_and_reserve_transfers(const currency::finalize_tx_param& ftp, const std::string& filename, std::string* p_unsigned_tx_blob_str = nullptr);
     void check_and_throw_if_self_directed_tx_with_payment_id_requested(const construct_tx_param& ctp);
@@ -974,21 +756,18 @@ private:
     //void check_if_block_matched(uint64_t i, const crypto::hash& id, bool& block_found, bool& block_matched, bool& full_reset_needed);
     uint64_t detach_from_block_ids(uint64_t height);
     uint64_t get_wallet_minimum_height();
-    uint64_t get_directly_spent_transfer_index_by_input_in_tracking_wallet(uint64_t amount, const std::vector<currency::txout_ref_v> & key_offsets);
-    uint64_t get_directly_spent_transfer_index_by_input_in_tracking_wallet(const currency::txin_to_key& intk);
+    uint64_t get_directly_spent_transfer_index_by_input_in_tracking_wallet(const std::vector<currency::txout_ref_v> & key_offsets);
     uint64_t get_directly_spent_transfer_index_by_input_in_tracking_wallet(const currency::txin_zc_input& inzc);
     uint8_t out_get_mixin_attr(const currency::tx_out_v& out_t);
     const crypto::public_key& out_get_pub_key(const currency::tx_out_v& out_t);
-    bool expand_selection_with_zc_input(assets_selection_context& needed_money_map, uint64_t fake_outputs_count, std::vector<uint64_t>& selected_indexes);
+    bool add_required_native_input(assets_selection_context& needed_money_map, uint64_t fake_outputs_count, std::vector<uint64_t>& selected_indexes);
 
-    void push_alias_info_to_extra_according_to_hf_status(const currency::extra_alias_entry& ai, std::vector<currency::extra_v>& extra);
-    void remove_transfer_from_amount_gindex_map(uint64_t tid);
+    void append_alias_entry(const currency::extra_alias_entry& ai, std::vector<currency::extra_v>& extra);
+    void remove_transfer_from_gindex_map(uint64_t tid);
     uint64_t get_alias_cost(const std::string& alias);
-    void append_bare_decoy_candidates(currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request_batch& batch, size_t decoy_count, uint64_t real_gindex, const std::unordered_map<uint64_t, uint64_t>& bare_output_count_by_amount) const;
     void append_heights_with_distribution(std::vector<uint64_t>& heights, size_t oversample, uint64_t preincluded_height, uint64_t min_height, decoy_selection_generator::dist_kind kind) const;
     void build_distribution_for_input(std::vector<uint64_t>& height_distrib, uint64_t own_height, uint64_t min_height, decoy_selection_generator::dist_kind kind) const;
     void build_distribution_for_input(std::vector<uint64_t>& offsets, uint64_t own_index);
-    void select_decoys(currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount & amount_entry, uint64_t own_g_index);
 
     void submit_externally_signed_asset_tx_impl(const currency::finalized_tx& ft, const currency::transaction& tx, bool unlock_transfers_on_fail, currency::transaction& result_tx, bool& transfers_unlocked);
 
@@ -1060,89 +839,12 @@ private:
 #else 
       = 0;
 #endif
-    //this needed to access wallets state in coretests, for creating abnormal blocks and tranmsactions
-    friend class test_generator;
   }; // class wallet2
 
 } // namespace tools
 
 BOOST_CLASS_VERSION(tools::wallet2, WALLET_FILE_SERIALIZATION_VERSION)
 
-namespace boost
-{
-  namespace serialization
-  {
-
-//     template <class Archive>
-//     inline void serialize(Archive &a, tools::transfer_details &x, const boost::serialization::version_type ver)
-//     {
-//       a & x.m_global_output_index;
-//       a & x.m_key_image;
-//       a & static_cast<tools::transfer_details_base&>(x);
-//       if (ver < 3)
-//         return;
-//       a & x.varian_options;
-//     }
-
-    
-    /*template <class Archive>
-    inline void serialize(Archive& a, tools::wallet_public::wallet_transfer_info_details& x, const boost::serialization::version_type ver)
-    {
-      a & x.rcv;
-      a & x.spn;
-    }
-
-    template <class Archive>
-    inline void serialize(Archive& a, tools::wallet_public::wallet_transfer_info& x, const boost::serialization::version_type ver)
-    {      
-
-      a & x.amount;
-      a & x.timestamp;
-      a & x.tx_hash;
-      a & x.height;
-      a & x.tx_blob_size;
-      a & x.payment_id;
-      a & x.remote_addresses; 
-      a & x.is_income;
-      a & x.td;
-      a & x.tx;
-      a & x.remote_aliases;
-      a & x.comment;
-      a & x.contract;
-      a & x.selected_indicies;
-      a & x.marketplace_entries;
-      a & x.unlock_time;
-      if (ver < 10)
-        return;
-      a & x.service_entries;
-    }*/
-
-    template <class Archive>
-    inline void serialize(Archive& a, tools::wallet_public::escrow_contract_details_basic& x, const boost::serialization::version_type ver)
-    {
-      a & x.state;
-      a & x.is_a;
-      a & x.private_detailes;
-      a & x.expiration_time;
-      a & x.cancel_expiration_time;
-      a & x.timestamp;
-      a & x.height;
-      a & x.payment_id;
-      //is not kv_serialization map
-      a & x.proposal;
-      a & x.release_body;
-      a & x.cancel_body;
-    }
-
-    template <class Archive>
-    inline void serialize(Archive& a, tools::wallet_public::escrow_contract_details& x, const boost::serialization::version_type ver)
-    {
-      a & static_cast<tools::wallet_public::escrow_contract_details_basic&>(x);
-      a & x.contract_id;
-    }
-
-  }
-}
 
 namespace tools
 {
@@ -1192,7 +894,7 @@ namespace tools
 
       if (td.is_native_coin())
       {
-        WLT_LOG_L0("Spent native coins, transfer #" << tr_index << ", amount: " << currency::print_money_brief(td.amount()) << (td.is_zc() ? " (hidden), with tx: " : ", with tx: ") << get_transaction_hash(tx) << ", at height " << ptc.height <<
+        WLT_LOG_L0("Spent native coins, transfer #" << tr_index << ", amount: " << currency::print_money_brief(td.amount()) << " (hidden), with tx: " << get_transaction_hash(tx) << ", at height " << ptc.height <<
           "; flags: " << flags_before << " -> " << td.m_flags);
       }
       else
@@ -1203,7 +905,7 @@ namespace tools
       
       //ptc.employed_entries.spent.push_back(wallet_public::employed_tx_entry{ ptc.i, td.amount(), td.get_asset_id()});
       ptc.handle_incoming_tx_input(tr_index, td, ptc.i);
-      remove_transfer_from_expiration_list(tr_index);
+      td.m_flags &= ~WALLET_TRANSFER_DETAIL_FLAG_BLOCKED;
     }
     return true;
   }
@@ -1218,7 +920,6 @@ namespace tools
     uint64_t timstamp_last_idle_call = runtime_config.get_core_time();
     cxt.iterations_processed = 0;
 
-#ifdef FORK_DEVNET
     // Avoid honest devnet wallets pushing the median beyond wall-clock time.
     // Wait if the previous chain is already too far in the future.
     fork_pos_policy::scan_range range;
@@ -1228,47 +929,17 @@ namespace tools
     const uint64_t ts_from = range.first;
     const uint64_t ts_to = range.last;
     const uint64_t ts_window = ts_to - ts_from;
-#else
-    uint64_t ts_from = cxt.starter_timestamp; // median ts of last BLOCKCHAIN_TIMESTAMP_CHECK_WINDOW blocks
-    ts_from = ts_from - (ts_from % POS_SCAN_STEP) + POS_SCAN_STEP;
-    uint64_t ts_to = runtime_config.get_core_time() + CURRENCY_POS_BLOCK_FUTURE_TIME_LIMIT - 5;
-    ts_to = ts_to - (ts_to % POS_SCAN_STEP);
-    CHECK_AND_ASSERT_MES(ts_to > ts_from, false, "scan_pos: ts_to <= ts_from: " << ts_to << ", " << ts_from);
-    uint64_t ts_middle = (ts_to + ts_from) / 2;
-    ts_middle -= ts_middle % POS_SCAN_STEP;
-    uint64_t ts_window = std::min(ts_middle - ts_from, ts_to - ts_middle);
-#endif
 
     for (auto it = m_transfers.begin(); it != m_transfers.end(); it++)//size_t transfer_index = 0; transfer_index != m_transfers.size(); transfer_index++)
     {
       auto& tr = it->second;
 
-      uint64_t stake_unlock_time = 0;
-      if (!is_transfer_okay_for_pos(tr, cxt.zarcanum, stake_unlock_time))
+      if (!is_transfer_okay_for_pos(tr))
         continue;
 
       
       uint64_t step = 0;
-#ifdef FORK_DEVNET
       auto next_turn = [&](){ step += POS_SCAN_STEP; };
-#else
-      bool go_past = true;
-      auto next_turn = [&](){
-        if (!step)
-        {
-          step += POS_SCAN_STEP;
-        }
-        else if (go_past)
-        {
-          go_past = false;
-        }
-        else
-        {
-          go_past = true;
-          step += POS_SCAN_STEP;
-        }
-      };
-#endif
 
       do_pos_mining_prepare_entry(cxt, tr);
       cxt.total_items_checked++;
@@ -1288,12 +959,8 @@ namespace tools
         }
 
 
-#ifdef FORK_DEVNET
         // Search newest eligible timestamp first, moving backwards only.
         const uint64_t ts = ts_to - step;
-#else
-        uint64_t ts = go_past ? ts_middle - step : ts_middle + step;
-#endif
         if (ts < ts_from || ts > ts_to)
         {
           next_turn();
@@ -1307,7 +974,6 @@ namespace tools
         if (do_pos_mining_iteration(cxt, ts))
         {
           cxt.index = it->first;
-          cxt.stake_unlock_time = stake_unlock_time;
           cxt.status = API_RETURN_CODE_OK;
           return true;
         }

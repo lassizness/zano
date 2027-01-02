@@ -19,6 +19,7 @@
 #include <currency_core/currency_format_utils_transactions.h>
 #include <currency_protocol/blobdatatype.h>
 #include "common/error_codes.h"
+#include "common/native_rpc_fields.h"
 #include <cstdint>
 #include <list>
 #include <string>
@@ -37,7 +38,7 @@ namespace currency
     std::string comment;
 
     BEGIN_KV_SERIALIZE_MAP()
-      KV_SERIALIZE(address)                      DOC_DSCR("Address of the alias.") DOC_EXMP("ZxCSpsGGeJsS8fwvQ4HktDU3qBeauoJTR6j73jAWWZxFXdF7XTbGm4YfS2kXJmAP4Rf5BVsSQ9iZ45XANXEYsrLN2L2W77dH7") DOC_END
+      KV_SERIALIZE(address)                      DOC_DSCR("Address of the alias.") DOC_EXMP("<native-wallet-address>") DOC_END
       KV_SERIALIZE(tracking_key)                 DOC_DSCR("View secret key of the corresponding address (optional).") DOC_EXMP("18bb94f69ed61b47b6556f3871b89dff8f9a6f4f798f706fd199b05ccf8ef20c") DOC_END
       KV_SERIALIZE(comment)                      DOC_DSCR("Arbitrary comment (optional).") DOC_EXMP("Society is never gonna make any progress until we all learn to pretend to like each other.") DOC_END
     END_KV_SERIALIZE_MAP()
@@ -62,7 +63,7 @@ namespace currency
     alias_rpc_details_base details;
 
     BEGIN_KV_SERIALIZE_MAP()
-      KV_SERIALIZE(old_address)                  DOC_DSCR("Previous address of the alias.") DOC_EXMP("ZxCSpsGGeJsS8fwvQ4HktDU3qBeauoJTR6j73jAWWZxFXdF7XTbGm4YfS2kXJmAP4Rf5BVsSQ9iZ45XANXEYsrLN2L2W77dH7") DOC_END
+      KV_SERIALIZE(old_address)                  DOC_DSCR("Previous address of the alias.") DOC_EXMP("<native-wallet-address>") DOC_END
       KV_SERIALIZE(alias)                        DOC_DSCR("Alias itself, a brief shortcut for an address.") DOC_EXMP("zxdya6q6whzwqjkmtcsjpc3ku") DOC_END
       KV_SERIALIZE(details)                      DOC_DSCR("Object of alias_rpc_details_base struct.") DOC_EXMP_AUTO() DOC_END
     END_KV_SERIALIZE_MAP()
@@ -154,7 +155,7 @@ namespace currency
 
   struct COMMAND_RPC_GET_ASSETS_LIST
   {
-    DOC_COMMAND("Return list of assets registered in Zano blockchain");
+    DOC_COMMAND("Return list of assets registered in CryptoPlatform blockchain");
 
     struct request
     {
@@ -174,7 +175,7 @@ namespace currency
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(status)                     DOC_DSCR("Status code of operation, OK if success")     DOC_EXMP(API_RETURN_CODE_OK)     DOC_END
-        KV_SERIALIZE(assets)                     DOC_DSCR("List of assets registered in Zano blockchain")     DOC_EXMP_AUTO(1)     DOC_END
+        KV_SERIALIZE(assets)                     DOC_DSCR("List of assets registered in CryptoPlatform blockchain")     DOC_EXMP_AUTO(1)     DOC_END
       END_KV_SERIALIZE_MAP()
     };
   };
@@ -196,7 +197,7 @@ namespace currency
         KV_SERIALIZE(tx_id)                      DOC_DSCR("[either] ID for a transaction if it is already in the blockchain. Can be ommited if tx_blob is provided.") DOC_EXMP("a6e8da986858e6825fce7a192097e6afae4e889cabe853a9c29b964985b23da8") DOC_END
         KV_SERIALIZE(tx_blob)                    DOC_DSCR("[or] base64-encoded or hex-encoded tx blob. Can be ommited if tx_id is provided.") DOC_EXMP("ewogICJ2ZXJzaW9uIjogMSwgC....iAgInZpbiI6IFsgewogICAgIC") DOC_END
         KV_SERIALIZE_POD_AS_HEX_STRING(tx_secret_key) DOC_DSCR("Hex-encoded transaction secret key.") DOC_EXMP("2e0b840e70dba386effd64c5d988622dea8c064040566e6bf035034cbb54a5c08") DOC_END
-        KV_SERIALIZE(outputs_addresses)          DOC_DSCR("Destination addresses. Must correspond to tx outputs if strict_output_addresses_match is true, order/count are not important otherwise.") DOC_EXMP_AGGR("ZxDNaMeZjwCjnHuU5gUNyrP1pM3U5vckbakzzV6dEHyDYeCpW8XGLBFTshcaY8LkG9RQn7FsQx8w2JeJzJwPwuDm2NfixPAXf", "ZxBvJDuQjMG9R2j4WnYUhBYNrwZPwuyXrC7FHdVmWqaESgowDvgfWtiXeNGu8Px9B24pkmjsA39fzSSiEQG1ekB225ZnrMTBp") DOC_END
+        KV_SERIALIZE(outputs_addresses)          DOC_DSCR("Destination addresses. Must correspond to tx outputs if strict_output_addresses_match is true, order/count are not important otherwise.") DOC_EXMP_AGGR("<native-wallet-address>", "<native-wallet-address>") DOC_END
         KV_SERIALIZE(strict_output_addresses_match) DOC_DSCR("If true, then outputs_addresses is expected to strictly match tx outputs in order and size. Otherwise all outputs will be attempted to be decoded against all provided address.") DOC_EXMP(false) DOC_END
       END_KV_SERIALIZE_MAP()
     };
@@ -212,7 +213,7 @@ namespace currency
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(amount)                      DOC_DSCR("Amount begin transferred.") DOC_EXMP(10000000000000)     DOC_END
-        KV_SERIALIZE(address)                     DOC_DSCR("Destination address.") DOC_EXMP("ZxBvJDuQjMG9R2j4WnYUhBYNrwZPwuyXrC7FHdVmWqaESgowDvgfWtiXeNGu8Px9B24pkmjsA39fzSSiEQG1ekB225ZnrMTBp")     DOC_END
+        KV_SERIALIZE(address)                     DOC_DSCR("Destination address.") DOC_EXMP("<native-wallet-address>")     DOC_END
         KV_SERIALIZE_POD_AS_HEX_STRING(asset_id)  DOC_DSCR("Asset id.") DOC_EXMP("cc608f59f8080e2fbfe3c8c80eb6e6a953d47cf2d6aebd345bada3a1cab99852")     DOC_END
         KV_SERIALIZE(out_index)                   DOC_DSCR("Index of the corresponding output in the transaction.") DOC_EXMP(1) DOC_END
         KV_SERIALIZE(payment_id)                  DOC_DSCR("[optional] Intrinsic per-output 8 byte long payment id") DOC_EXMP(0) DOC_END
@@ -268,18 +269,13 @@ namespace currency
     {
       uint64_t minimum_height;
       std::list<crypto::hash> block_ids;
-      // the emergency old client cutoff reused m_return_compact as a compatibility flag
-      // TODO: remove it once the cutoff is retired, m_return_legacy_full selects the response format
-      bool m_return_compact = false;
-      bool m_return_legacy_full = false;
-      std::string m_client_version;
-
+      uint64_t protocol_version = 0;
+      bool include_proofs = false;
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(minimum_height)                  DOC_DSCR("The minimum height of the returning buch of blocks.") DOC_EXMP(0) DOC_END
         KV_SERIALIZE_CONTAINER_POD_AS_BLOB(block_ids) /* TODO !!! DOC_DSCR("Current state of the local blockchain. Hashes of the most recent 10 blocks goes first, then each 2nd, then 4th, 8, 16, 32, 64 and so on, and the last one is always hash of the genesis block.") DOC_END */
-        KV_SERIALIZE(m_return_compact)
-        KV_SERIALIZE(m_return_legacy_full)
-        KV_SERIALIZE(m_client_version)
+        KV_SERIALIZE(protocol_version)
+        KV_SERIALIZE(include_proofs)
       END_KV_SERIALIZE_MAP()
     };
 
@@ -288,14 +284,14 @@ namespace currency
       std::list<t_block_complete_entry> blocks;
       uint64_t    start_height;
       uint64_t    current_height;
-      uint64_t    current_hardfork;
+      uint64_t    protocol_version;
       std::string status;
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(blocks)                     DOC_DSCR("Bunch of blocks") DOC_EXMP_AUTO(1) DOC_END
         KV_SERIALIZE(start_height)               DOC_DSCR("Starting height of the resulting bunch of blocks.") DOC_EXMP(2000000) DOC_END
         KV_SERIALIZE(current_height)             DOC_DSCR("Current height of the blockchain.") DOC_EXMP(2555000) DOC_END
-        KV_SERIALIZE(current_hardfork)           DOC_DSCR("Current hardfork, used for wallet <-> version verification") DOC_EXMP(4) DOC_END
+        KV_SERIALIZE(protocol_version)           DOC_DSCR("CryptoPlatform wire protocol version") DOC_EXMP(1) DOC_END
         KV_SERIALIZE(status)                     DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
       END_KV_SERIALIZE_MAP()
     };
@@ -371,7 +367,7 @@ namespace currency
       uint64_t                blocks_limit = blocks_limit_default;
 
       BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE_ADDRESS_AS_TEXT(address)    DOC_DSCR("Target address for which outputs are being searched") DOC_EXMP("ZxCSpsGGeJsS8fwvQ4HktDU3qBeauoJTR6j73jAWWZxFXdF7XTbGm4YfS2kXJmAP4Rf5BVsSQ9iZ45XANXEYsrLN2L2W77dH7") DOC_END
+        KV_SERIALIZE_ADDRESS_AS_TEXT(address)    DOC_DSCR("Target address for which outputs are being searched") DOC_EXMP("<native-wallet-address>") DOC_END
         KV_SERIALIZE_POD_AS_HEX_STRING(viewkey)  DOC_DSCR("Secret view key corresponding to the given address.") DOC_EXMP("5fa8eaaf231a305053260ff91d69c6ef1ecbd0f5") DOC_END
         KV_SERIALIZE(blocks_limit)               DOC_DSCR("Block count limit. If 0, only the transaction pool will be searched. Maximum and default is " + epee::string_tools::num_to_string_fast(blocks_limit_default) + ".") DOC_EXMP(1711021795) DOC_END
       END_KV_SERIALIZE_MAP()
@@ -471,7 +467,7 @@ namespace currency
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(payment_id) DOC_DSCR("Hex-encoded Payment ID to be associated with the this address. If empty then wallet would generate new payment id using system random library") DOC_EXMP("1dfe5a88ff9effb3")  DOC_END
-        KV_SERIALIZE(regular_address) DOC_DSCR("Zano wallet address to be used as a base for integrated address") DOC_EXMP("ZxCSpsGGeJsS8fwvQ4HktDU3qBeauoJTR6j73jAWWZxFXdF7XTbGm4YfS2kXJmAP4Rf5BVsSQ9iZ45XANXEYsrLN2L2W77dH7")  DOC_END
+        KV_SERIALIZE(regular_address) DOC_DSCR("CryptoPlatform wallet address to be used as a base for integrated address") DOC_EXMP("<native-wallet-address>")  DOC_END
       END_KV_SERIALIZE_MAP()
     };
 
@@ -516,18 +512,17 @@ namespace currency
   };
 
 
-  struct COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES_BY_AMOUNT
+  struct COMMAND_RPC_GET_CONFIDENTIAL_OUTPUT
   {
-    DOC_COMMAND("Returns transaction ID and local output index for a given output amount and its global index.")
+    DOC_COMMAND("Returns transaction ID and local output index for a confidential global output index.")
 
     struct request
     {
-      uint64_t amount;
-      uint64_t i;
+      uint64_t index = UINT64_MAX;
 
       BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(amount)                     DOC_DSCR("The specific amount of output to query.") DOC_EXMP(3000000000000) DOC_END
-        KV_SERIALIZE(i)                          DOC_DSCR("The global index of the output amount to be queried.") DOC_EXMP(0) DOC_END
+        if constexpr (!is_store) native_rpc::require_fields(stg, hparent_section, {"index"});
+        KV_SERIALIZE(index) DOC_DSCR("Confidential global output index.") DOC_EXMP(0) DOC_END
       END_KV_SERIALIZE_MAP()
     };
 
@@ -546,66 +541,16 @@ namespace currency
   };
 
 
-  struct COMMAND_RPC_GET_MULTISIG_INFO
-  {
-    DOC_COMMAND("Retrieve basic information about a multisig output using its unique identifier (hash).");
-
-    struct request
-    {
-      crypto::hash ms_id;
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE_POD_AS_HEX_STRING(ms_id)    DOC_DSCR("The multisig output's unique identifier (hash).") DOC_EXMP("a6e8da986858e6825fce7a192097e6afae4e889cabe853a9c29b964985b23da8") DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-
-    struct response
-    {
-      std::string status;
-      crypto::hash tx_id;
-      uint64_t out_no;
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE_POD_AS_HEX_STRING(tx_id)    DOC_DSCR("Transaction ID where the multisig output is present, if found.") DOC_EXMP("a88541e38d64f87c41b9153412d1d7667f6e4337fe429ed1374722355fa7b423") DOC_END
-        KV_SERIALIZE(out_no)                     DOC_DSCR("Local output index within the transaction.") DOC_EXMP(11) DOC_END
-        KV_SERIALIZE(status)                     DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-  };
   //-----------------------------------------------
-  struct COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS
-  {
-    DOC_COMMAND("Retrieve random decoy outputs for specified amounts, to be used for mixing in transactions.");
-
-    struct request
-    {
-      std::list<uint64_t> amounts;
-      uint64_t            decoys_count;       // how many decoy outputs needed (per amount)
-      uint64_t            height_upper_limit; // if nonzero, all the decoy outputs must be either older than, or the same age as this height
-      bool                use_forced_mix_outs;
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(amounts)                    DOC_DSCR("List of amounts for which decoy outputs are requested.") DOC_EXMP_AGGR(0, 10000000000, 5000000000000) DOC_END
-        KV_SERIALIZE(decoys_count)               DOC_DSCR("Number of decoy outputs required for each amount specified.") DOC_EXMP_AUTO(10) DOC_END
-        KV_SERIALIZE(height_upper_limit)         DOC_DSCR("Maximum blockchain height from which decoys can be taken. If nonzero, decoys must be at this height or older.") DOC_EXMP_AUTO(2555000) DOC_END
-        KV_SERIALIZE(use_forced_mix_outs)        DOC_DSCR("If true, only outputs with a 'mix_attr' greater than 0 are used as decoys.") DOC_EXMP_AUTO(false) DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-
-
 #define RANDOM_OUTPUTS_FOR_AMOUNTS_FLAGS_COINBASE                       0x0000000000000001LL 
 #define RANDOM_OUTPUTS_FOR_AMOUNTS_FLAGS_NOT_ALLOWED                    0x0000000000000002LL 
 #define RANDOM_OUTPUTS_FOR_AMOUNTS_FLAGS_POS_COINBASE                   0x0000000000000004LL 
 
+  struct confidential_decoy_data
+  {
 #pragma pack (push, 1)
     struct out_entry
     {
-      out_entry() = default;
-      out_entry(uint64_t global_amount_index, const crypto::public_key& stealth_address)
-        : global_amount_index(global_amount_index), stealth_address(stealth_address), concealing_point{}, amount_commitment{}, blinded_asset_id{}
-      {}
-      out_entry(uint64_t global_amount_index, const crypto::public_key& stealth_address, const crypto::public_key& amount_commitment, const crypto::public_key& concealing_point, const crypto::public_key& blinded_asset_id)
-        : global_amount_index(global_amount_index), stealth_address(stealth_address), concealing_point(concealing_point), amount_commitment(amount_commitment), blinded_asset_id(blinded_asset_id)
-      {}
       uint64_t global_amount_index;
       crypto::public_key stealth_address;
       crypto::public_key concealing_point;  // premultiplied by 1/8
@@ -626,47 +571,6 @@ namespace currency
       END_KV_SERIALIZE_MAP()
     };
 
-    struct response
-    {
-      std::vector<outs_for_amount> outs;
-      std::string status;
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(outs)                       DOC_DSCR("List of 'outs_for_amount' structures, each containing decoys for a specific amount.") DOC_EXMP_AUTO(1) DOC_END
-        KV_SERIALIZE(status)                     DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-  };
-  //-----------------------------------------------
-  struct COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3
-  {
-    DOC_COMMAND("Version 3 of the command to retrieve random decoy outputs for specified amounts, focusing on either pre-zarcanum or post-zarcanum zones based on the amount value.");
-
-    struct offsets_distribution
-    {
-      uint64_t amount; //if amount is 0 then lookup in post-zarcanum zone only, if not 0 then pre-zarcanum only
-      std::vector<uint64_t> global_offsets; //[i] = global_index to pick up
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(amount)                     DOC_DSCR("If set to 0, only ZC outputs are considered. If nonzero, only old bare outputs are considered.") DOC_EXMP_AUTO(0) DOC_END
-        KV_SERIALIZE(global_offsets)             DOC_DSCR("List of global indices for picking decoys. Each index corresponds to a potential decoy output.") DOC_EXMP_AGGR(1, 3, 5928, 2811) DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-
-    struct request
-    {
-      std::vector<offsets_distribution> amounts;
-      uint64_t            height_upper_limit; // if nonzero, all the decoy outputs must be either older than, or the same age as this height
-      bool                use_forced_mix_outs;
-      uint64_t            coinbase_percents;     //from 0 to 100, estimate percents of coinbase outputs included in decoy sets  
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(amounts)                    DOC_DSCR("List of amount distributions specifying where to look for decoys, based on old bare outputs or ZC outputs.") DOC_EXMP_AUTO(1) DOC_END
-        KV_SERIALIZE(height_upper_limit)         DOC_DSCR("Maximum blockchain height from which decoys can be taken. If nonzero, decoys must be at this height or older.") DOC_EXMP(2555000) DOC_END
-        KV_SERIALIZE(use_forced_mix_outs)        DOC_DSCR("If true, only outputs with a 'mix_attr' greater than 0 are used as decoys.") DOC_EXMP(false) DOC_END
-        KV_SERIALIZE(coinbase_percents)          DOC_DSCR("Specifies the estimated percentage of coinbase outputs to be included in the decoy sets, ranging from 0 to 100.") DOC_EXMP(15) DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-
-    typedef COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::response response;
   };
 
   // decoy strategy for regular TX
@@ -675,32 +579,28 @@ namespace currency
   #define LOOK_UP_STRATEGY_POS_COINBASE         "LOOK_UP_STRATEGY_POS_COINBASE"
   // fallback accept any
   #define LOOK_UP_STRATEGY_ANY                  "LOOK_UP_STRATEGY_ANY"
-  struct COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4
+  struct COMMAND_RPC_GET_CONFIDENTIAL_DECOYS
   {
-    DOC_COMMAND("Version 4 of the command to retrieve random decoy outputs for specified amounts, focusing on either pre-zarcanum or post-zarcanum zones based on the amount value.");
+    DOC_COMMAND("Retrieve native confidential decoy outputs by block heights.");
     struct request_batch
     {
-      uint64_t input_amount;
       std::vector<uint64_t> heights;
-      std::vector<uint64_t> global_offsets{};
-      uint64_t ring_size = 0;
       BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(input_amount)            DOC_DSCR("Amount to be processed in the batch.") DOC_EXMP_AUTO(1000000) DOC_END
+        if constexpr (!is_store) native_rpc::require_fields(stg, hparent_section, {"heights"});
         KV_SERIALIZE(heights)                 DOC_DSCR("Array of heights to be processed in the batch.") DOC_EXMP_AUTO(1) DOC_END
-        KV_SERIALIZE(global_offsets)          DOC_DSCR("Candidate output indices for a nonzero amount, mutually exclusive with heights. Their number is the requested pool size. Out-of-range indices are reduced modulo the current amount count, duplicates and unsuitable outputs are replaced.") DOC_EXMP_AUTO(0) DOC_END
-        KV_SERIALIZE(ring_size)               DOC_DSCR("Requested individual ring size, including the real input, at least 2 and no greater than the candidate count, or 0 for heights.") DOC_EXMP_AUTO(0) DOC_END
       END_KV_SERIALIZE_MAP()
     };
 
     struct request
     {
-      std::vector<request_batch> batches;               // multiple amounts with heights to be processed in a single call
-      uint64_t              height_upper_limit;         // applies to height based batches, ignored for bare index batches
+      std::vector<request_batch> batches;               // multiple batches of heights to be processed in a single call
+      uint64_t              height_upper_limit = 0;     // applies to all height-based batches
       std::string           look_up_strategy;           // LOOK_UP_STRATEGY_REGULAR_TX or LOOK_UP_STRATEGY_POS_COINBASE
 
       BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(batches)                 DOC_DSCR("List of request batches, each containing an amount and corresponding heights to be processed.") DOC_EXMP_AUTO(1) DOC_END
-        KV_SERIALIZE(height_upper_limit)      DOC_DSCR("Maximum blockchain height for height-based batches. If nonzero, decoys must be at this height or older. Ignored for bare index batches.") DOC_EXMP(2555000) DOC_END
+        if constexpr (!is_store) native_rpc::require_fields(stg, hparent_section, {"batches", "height_upper_limit", "look_up_strategy"});
+        KV_SERIALIZE(batches)                 DOC_DSCR("List of request batches, each containing heights to be processed.") DOC_EXMP_AUTO(1) DOC_END
+        KV_SERIALIZE(height_upper_limit)      DOC_DSCR("Maximum blockchain height. If nonzero, decoys must be at this height or older.") DOC_EXMP(2555000) DOC_END
         KV_SERIALIZE(look_up_strategy)        DOC_DSCR("LOOK_UP_STRATEGY_REGULAR_TX or LOOK_UP_STRATEGY_POS_COINBASE") DOC_EXMP("LOOK_UP_STRATEGY_REGULAR_TX") DOC_END
 
       END_KV_SERIALIZE_MAP()
@@ -710,7 +610,7 @@ namespace currency
     struct outputs_in_block
     {
       uint64_t block_height;
-      std::vector<COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry> outs;
+      std::vector<confidential_decoy_data::out_entry> outs;
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(block_height)                      DOC_DSCR("Block's height") DOC_EXMP_AUTO(12345) DOC_END
@@ -737,71 +637,6 @@ namespace currency
       END_KV_SERIALIZE_MAP()
     };
 
-  };
-
-  //-----------------------------------------------
-  struct COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS_LEGACY
-  {
-    DOC_COMMAND("Retrieve random decoy outputs for specified amounts (legacy format).");
-
-    struct request
-    {
-      std::list<uint64_t> amounts;
-      uint64_t outs_count;
-      bool use_forced_mix_outs;
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(amounts)                    DOC_DSCR("List of amounts for which decoy outputs are requested.") DOC_EXMP_AGGR(0, 10000000000) DOC_END
-        KV_SERIALIZE(outs_count)                 DOC_DSCR("Number of decoy outputs requested for each amount.") DOC_EXMP(2) DOC_END
-        KV_SERIALIZE(use_forced_mix_outs)        DOC_DSCR("If true, only outputs with a 'mix_attr' greater than 0 are used as decoys.") DOC_EXMP(false) DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-
-#pragma pack(push, 1)
-    struct out_entry
-    {
-      uint64_t global_amount_index;
-      crypto::public_key out_key;
-    };
-#pragma pack(pop)
-
-    struct outs_for_amount
-    {
-      uint64_t amount;
-      std::list<out_entry> outs;
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(amount)                     DOC_DSCR("The amount for which decoys are returned.") DOC_EXMP(10000000000) DOC_END
-        KV_SERIALIZE_CONTAINER_POD_AS_BLOB(outs) //DOC_DSCR("List of 'out_entry' structures serialized as a blob, representing the decoy outputs for the specified amount.") DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-
-    struct response
-    {
-      std::vector<outs_for_amount> outs;
-      std::string status;
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(outs)                       DOC_DSCR("List of 'outs_for_amount' structures, each containing decoys for a specific amount.") DOC_EXMP_AUTO(1) DOC_END
-        KV_SERIALIZE(status)                     DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-  };
-
-
-
-  //-----------------------------------------------
-  struct COMMAND_RPC_SET_MAINTAINERS_INFO
-  {
-    typedef nodetool::maintainers_entry request;
-
-    struct response
-    {
-      std::string status;
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(status)                     DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
   };
 
   //-----------------------------------------------
@@ -868,7 +703,7 @@ namespace currency
       uint64_t    threads_count;
 
       BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(miner_address)              DOC_DSCR("The address where the mining rewards will be deposited.") DOC_EXMP("ZxCSpsGGeJsS8fwvQ4HktDU3qBeauoJTR6j73jAWWZxFXdF7XTbGm4YfS2kXJmAP4Rf5BVsSQ9iZ45XANXEYsrLN2L2W77dH7") DOC_END
+        KV_SERIALIZE(miner_address)              DOC_DSCR("The address where the mining rewards will be deposited.") DOC_EXMP("<native-wallet-address>") DOC_END
         KV_SERIALIZE(threads_count)              DOC_DSCR("The number of CPU threads to use for mining.") DOC_EXMP(2) DOC_END
       END_KV_SERIALIZE_MAP()
     };
@@ -883,34 +718,6 @@ namespace currency
     };
   };
   //-----------------------------------------------
-  struct outs_index_stat
-  {
-    uint64_t amount_0;
-    uint64_t amount_0_001;
-    uint64_t amount_0_01;
-    uint64_t amount_0_1;
-    uint64_t amount_1;
-    uint64_t amount_10;
-    uint64_t amount_100;
-    uint64_t amount_1000;
-    uint64_t amount_10000;
-    uint64_t amount_100000;
-    uint64_t amount_1000000;
-
-    BEGIN_KV_SERIALIZE_MAP()
-      KV_SERIALIZE(amount_0)
-      KV_SERIALIZE(amount_0_001)
-      KV_SERIALIZE(amount_0_01)
-      KV_SERIALIZE(amount_0_1)
-      KV_SERIALIZE(amount_1)
-      KV_SERIALIZE(amount_10)
-      KV_SERIALIZE(amount_100)
-      KV_SERIALIZE(amount_1000)
-      KV_SERIALIZE(amount_10000)
-      KV_SERIALIZE(amount_100000)
-      KV_SERIALIZE(amount_1000000)
-    END_KV_SERIALIZE_MAP()
-  };
   //-----------------------------------------------
 
   struct bc_performance_data
@@ -1056,7 +863,7 @@ namespace currency
 #define COMMAND_RPC_GET_INFO_FLAG_TX_COUNT_IN_LAST_BLOCK         0x0000000000001000LL
 #define COMMAND_RPC_GET_INFO_FLAG_POS_SEQUENCE_FACTOR            0x0000000000002000LL
 #define COMMAND_RPC_GET_INFO_FLAG_POW_SEQUENCE_FACTOR            0x0000000000004000LL
-#define COMMAND_RPC_GET_INFO_FLAG_OUTS_STAT                      0x0000000000008000LL
+#define COMMAND_RPC_GET_INFO_FLAG_CONFIDENTIAL_OUTPUTS_COUNT                      0x0000000000008000LL
 #define COMMAND_RPC_GET_INFO_FLAG_PERFORMANCE                    0x0000000000010000LL
 #define COMMAND_RPC_GET_INFO_FLAG_POS_BLOCK_TS_SHIFT_VS_ACTUAL   0x0000000000020000LL
 #define COMMAND_RPC_GET_INFO_FLAG_MARKET                         0x0000000000040000LL
@@ -1086,12 +893,13 @@ namespace currency
       daemon_network_state_loading_core = 3,
       daemon_network_state_internal_error = 4,
       daemon_network_state_unloading_core = 5,
-      daemon_network_state_downloading_database = 6
+      daemon_network_state_offline = 6,
     };
 
     struct response
     {
       std::string status;
+      uint64_t protocol_version;
       uint64_t height;
       std::string pos_difficulty;
       uint64_t pow_difficulty;
@@ -1114,8 +922,6 @@ namespace currency
       uint64_t synchronization_start_height;
       uint64_t max_net_seen_height;
       uint64_t transactions_cnt_per_day;
-      uint64_t transactions_volume_per_day;
-      nodetool::maintainers_info_external mi;
       uint64_t pos_sequence_factor; 
       uint64_t pow_sequence_factor;
       uint64_t last_pow_timestamp;
@@ -1123,14 +929,14 @@ namespace currency
       std::string total_coins;
       uint64_t block_reward;
       uint64_t last_block_total_reward;
+      bool last_block_reward_known = false;
       uint64_t pos_diff_total_coins_rate;
       int64_t pos_block_ts_shift_vs_actual;
       uint64_t expiration_median_timestamp;
-      outs_index_stat outs_stat;
+      uint64_t confidential_outputs_count = 0;
       bc_performance_data performance_data;
       pool_performance_data tx_pool_performance_data;
       bool pos_allowed;
-      bool pre_hf_tx_freeze_period_active;
       uint64_t last_block_size;
       uint64_t current_max_allowed_block_size;
       uint64_t tx_count_in_last_block;
@@ -1138,7 +944,6 @@ namespace currency
       uint64_t minimum_fee;
       uint64_t last_block_timestamp;
       std::string last_block_hash;
-      std::list<bool> is_hardfok_active;
       //market
       uint64_t offers_count;
       std::string version;
@@ -1146,9 +951,9 @@ namespace currency
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(status)                     DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
         // Always calculated and provided fields
+        KV_SERIALIZE(protocol_version)            DOC_DSCR("CryptoPlatform wire protocol version") DOC_EXMP(1) DOC_END
         KV_SERIALIZE(height)                     DOC_DSCR("The current size of the blockchain, equal to the height of the top block plus one.") DOC_EXMP(2555000) DOC_END
         KV_SERIALIZE(pos_allowed)                DOC_DSCR("Boolean value indicating whether PoS mining is currently allowed based on network rules and state.") DOC_EXMP(true) DOC_END
-        KV_SERIALIZE(pre_hf_tx_freeze_period_active) DOC_DSCR("Boolean value indicating whether tx sending is temporarly stopped because a hardfork is coming.") DOC_EXMP(false) DOC_END
         KV_SERIALIZE(pos_difficulty)             DOC_DSCR("Current difficulty for Proof of Stake mining.") DOC_EXMP("1848455949616658404658") DOC_END
         KV_SERIALIZE(pow_difficulty)             DOC_DSCR("Current difficulty for Proof of Work mining.") DOC_EXMP(12777323347117) DOC_END
         KV_SERIALIZE(tx_count)                   DOC_DSCR("Total number of transactions in the blockchain.") DOC_EXMP(767742) DOC_END
@@ -1162,13 +967,11 @@ namespace currency
         KV_SERIALIZE(current_blocks_median)      // TODO
         KV_SERIALIZE(alias_count)                DOC_DSCR("The total number of unique aliases registered on the blockchain. Aliases are alternate, human-readable names associated with addresses.") DOC_EXMP(1653) DOC_END
         KV_SERIALIZE(current_max_allowed_block_size) DOC_DSCR("Current maximum allowed cummulative block size in bytes.") DOC_EXMP(250000) DOC_END
-        KV_SERIALIZE(is_hardfok_active)          DOC_DSCR("A list of boolean values indicating whether each corresponding hardfork is active. For example, a list 'true, true, false' indicates that the first hardfork is activated, while the second is not. Hardfork #0 is always active as it is a stub.") DOC_EXMP_AGGR(true,true,true,true,true,false) DOC_END
-        KV_SERIALIZE(daemon_network_state)       DOC_DSCR("Current network state of the daemon, which could be connecting, synchronizing, online, loading core, internal error, unloading core, or downloading database.") DOC_EXMP(2) DOC_END
+        KV_SERIALIZE(daemon_network_state)       DOC_DSCR("Current network state of the daemon, which could be connecting, synchronizing, online, loading core, internal error, unloading core, or explicitly offline.") DOC_EXMP(2) DOC_END
         KV_SERIALIZE(synchronization_start_height) DOC_DSCR("Blockchain height at which the current synchronization process started. Indicates the starting point for catching up to the network's latest state.") DOC_EXMP(2555000) DOC_END
         KV_SERIALIZE(max_net_seen_height)        DOC_DSCR("Maximum blockchain height observed in the network by this node.") DOC_EXMP(2555743) DOC_END
         KV_SERIALIZE(default_fee)                DOC_DSCR("Default fee for transactions.") DOC_EXMP(10000000000) DOC_END
         KV_SERIALIZE(minimum_fee)                DOC_DSCR("Minimum fee for transactions.") DOC_EXMP(10000000000) DOC_END
-        KV_SERIALIZE(mi)                         DOC_DSCR("The most recent mainterner's info.") DOC_EXMP_AUTO() DOC_END
         KV_SERIALIZE(version)                    DOC_DSCR("Daemon version.") DOC_EXMP("v2.2.1.506[b76fa18]") DOC_END
 
         // Fields dependent on flags for their inclusion
@@ -1178,7 +981,6 @@ namespace currency
         KV_SERIALIZE(seconds_for_10_blocks)      DOC_DSCR("The time period in seconds between the most recent block and the 10th block older. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_SECONDS_FOR_10_BLOCKS flag is set.") DOC_EXMP(476) DOC_END
         KV_SERIALIZE(seconds_for_30_blocks)      DOC_DSCR("The time period in seconds between the most recent block and the 30th block older. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_SECONDS_FOR_30_BLOCKS flag is set.") DOC_EXMP(1264) DOC_END
         KV_SERIALIZE(transactions_cnt_per_day)   DOC_DSCR("The number of non-mining transactions recorded over the last 24 hours. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_TRANSACTIONS_DAILY_STAT flag is set.") DOC_EXMP(1325) DOC_END
-        KV_SERIALIZE(transactions_volume_per_day)DOC_DSCR("The total sum of input amounts from all non-mining transactions over the last 24 hours. Only old bare inputs with explicit amounts are considered. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_TRANSACTIONS_DAILY_STAT flag is set.") DOC_EXMP(6615220203700000) DOC_END
         KV_SERIALIZE(last_pos_timestamp)         DOC_DSCR("The timestamp of the most recent PoS block. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_LAST_POS_TIMESTAMP flag is set.") DOC_EXMP(1719585105) DOC_END
         KV_SERIALIZE(last_pow_timestamp)         DOC_DSCR("The timestamp of the most recent PoW block. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_LAST_POW_TIMESTAMP flag is set.") DOC_EXMP(1719586493) DOC_END
         KV_SERIALIZE(total_coins)                DOC_DSCR("The total amount of all emitted coins in the system. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_TOTAL_COINS flag is set.") DOC_EXMP("14308874719144585856") DOC_END
@@ -1187,12 +989,13 @@ namespace currency
         KV_SERIALIZE(pos_sequence_factor)        DOC_DSCR("The current PoS sequence factor, representing the number of consecutive PoS blocks. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_POS_SEQUENCE_FACTOR flag is set.") DOC_EXMP(0) DOC_END
         KV_SERIALIZE(pow_sequence_factor)        DOC_DSCR("The current PoW sequence factor, representing the number of consecutive PoW blocks. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_POW_SEQUENCE_FACTOR flag is set.") DOC_EXMP(1) DOC_END
         KV_SERIALIZE(block_reward)               DOC_DSCR("The base block reward that is effective for the next block. Calculated only if either COMMAND_RPC_GET_INFO_FLAG_POS_DIFFICULTY or COMMAND_RPC_GET_INFO_FLAG_TOTAL_COINS flag is set.") DOC_EXMP(1000000000000) DOC_END
-        KV_SERIALIZE(last_block_total_reward)    DOC_DSCR("Reward for the last block, including base reward and transaction fees. Calculated only if either COMMAND_RPC_GET_INFO_FLAG_POS_DIFFICULTY or COMMAND_RPC_GET_INFO_FLAG_TOTAL_COINS flag is set.") DOC_EXMP(0) DOC_END
+        KV_SERIALIZE(last_block_total_reward)    DOC_DSCR("Gross minted subsidy of the last main-chain block; burned fees excluded.") DOC_EXMP(1000000000000) DOC_END
+        KV_SERIALIZE(last_block_reward_known)    DOC_DSCR("Whether the last block reward was calculated from validated main-chain history.") DOC_EXMP(true) DOC_END
         KV_SERIALIZE(pos_diff_total_coins_rate)  DOC_DSCR("PoS difficulty divided by the total amount of all coins in the system minus a premined amount (17,517,203). Calculated only if either COMMAND_RPC_GET_INFO_FLAG_POS_DIFFICULTY or COMMAND_RPC_GET_INFO_FLAG_TOTAL_COINS flag is set.") DOC_EXMP(0) DOC_END
         KV_SERIALIZE(last_block_timestamp)       DOC_DSCR("Timestamp of the last block. Calculated only if either COMMAND_RPC_GET_INFO_FLAG_POS_DIFFICULTY or COMMAND_RPC_GET_INFO_FLAG_TOTAL_COINS flag is set.") DOC_EXMP(1719586493) DOC_END
         KV_SERIALIZE(last_block_hash)            DOC_DSCR("Hash of the last block. Calculated only if either COMMAND_RPC_GET_INFO_FLAG_POS_DIFFICULTY or COMMAND_RPC_GET_INFO_FLAG_TOTAL_COINS flag is set.") DOC_EXMP("153af86fd0d7d0a427526258e30505a4d21b8f77261f5276c7669e0a6c83efa0") DOC_END
         KV_SERIALIZE(pos_block_ts_shift_vs_actual) DOC_DSCR("The difference between the timestamp used in the last PoS block for mining purposes and its actual timestamp as stored in the miner's transaction extra data. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_POS_BLOCK_TS_SHIFT_VS_ACTUAL flag is set.") DOC_EXMP(-1387) DOC_END
-        KV_SERIALIZE(outs_stat)                  DOC_DSCR("Statistics for the number of outputs that have a specific amount. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_OUTS_STAT flag is set.") DOC_EXMP_AUTO() DOC_END
+        KV_SERIALIZE(confidential_outputs_count) DOC_DSCR("Number of confidential outputs indexed in the main chain; populated when the corresponding flag is set.") DOC_EXMP_AUTO() DOC_END
         KV_SERIALIZE(performance_data)           DOC_DSCR("Detailed technical performance data intended for developers. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_PERFORMANCE flag is set.") DOC_EXMP_AUTO() DOC_END
         KV_SERIALIZE(tx_pool_performance_data)   DOC_DSCR("Detailed technical performance data intended for developers. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_PERFORMANCE flag is set.") DOC_EXMP_AUTO() DOC_END
         KV_SERIALIZE(offers_count)               DOC_DSCR("Current number of offers in the offers service. This information is only provided if the COMMAND_RPC_GET_INFO_FLAG_PERFORMANCE flag is set.") DOC_EXMP(0) DOC_END
@@ -1275,7 +1078,7 @@ namespace currency
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE_BLOB_AS_HEX_STRING(explicit_transaction) DOC_DSCR("A transaction blob that must be explicitly included in the block.") DOC_EXMP("5fa8eaaf231a305053260ff91d69c6ef1ecbd0f5") DOC_END
         KV_SERIALIZE(extra_text)                 DOC_DSCR("Arbitrary data added to the extra field of the miner transaction.") DOC_EXMP("OMG, you can't just ask people why they're PoW-maxi") DOC_END
-        KV_SERIALIZE(wallet_address)             DOC_DSCR("Address where mining rewards will be deposited.") DOC_EXMP("ZxCSpsGGeJsS8fwvQ4HktDU3qBeauoJTR6j73jAWWZxFXdF7XTbGm4YfS2kXJmAP4Rf5BVsSQ9iZ45XANXEYsrLN2L2W77dH7") DOC_END
+        KV_SERIALIZE(wallet_address)             DOC_DSCR("Address where mining rewards will be deposited.") DOC_EXMP("<native-wallet-address>") DOC_END
         KV_SERIALIZE(stakeholder_address)        DOC_DSCR("Address where the stake is returned for PoS blocks (usually the same as 'wallet_address').") DOC_END
         KV_SERIALIZE(pe)                         DOC_DSCR("PoS entry details, relevant only for PoS block generation.") DOC_END
         KV_SERIALIZE(pos_block)                  DOC_DSCR("Flag indicating whether the block is a PoS block.") DOC_EXMP(false) DOC_END
@@ -1304,7 +1107,7 @@ namespace currency
         KV_SERIALIZE(prev_hash)                  DOC_DSCR("Hash of the previous block in the chain.") DOC_EXMP("ae73338b7927df71b6ed477937625c230172219306750ba97995fb5109dda703") DOC_END
         KV_SERIALIZE(miner_tx_tgc)               DOC_DSCR("Miner transaction generation context. Intended for PoS blocks and Zarcanum.") DOC_EXMP_AUTO() DOC_END
         KV_SERIALIZE(block_reward_without_fee)   DOC_DSCR("Base block reward excluding any transaction fees.") DOC_EXMP(1000000000000) DOC_END
-        KV_SERIALIZE(block_reward)               DOC_DSCR("Total block reward, including transaction fees if they are given to the miner (legacy), or the base reward if fees are burnt (current state).") DOC_EXMP(1000000000000) DOC_END
+        KV_SERIALIZE(block_reward)               DOC_DSCR("Unpenalized subsidy at the next block height. Transaction fees are burned.") DOC_EXMP(1000000000000) DOC_END
         KV_SERIALIZE(txs_fee)                    DOC_DSCR("Total fees from transactions included in the block.") DOC_EXMP(0) DOC_END
         KV_SERIALIZE(status)                     DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
       END_KV_SERIALIZE_MAP()
@@ -1313,25 +1116,10 @@ namespace currency
 
   //-----------------------------------------------
 
-  struct COMMAND_RPC_SUBMITBLOCK
-  {
-    DOC_COMMAND("Adds new block to the blockchain. Request should contain one string with hex-encoded block blob.");
-
-    typedef std::vector<std::string> request;
-    
-    struct response
-    {
-      std::string status;
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(status)                     DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-  };
   
   //-----------------------------------------------
 
-  struct COMMAND_RPC_SUBMITBLOCK2
+  struct COMMAND_RPC_SUBMITBLOCK
   {
     DOC_COMMAND("Adds new block to the blockchain.");
 
@@ -1341,6 +1129,7 @@ namespace currency
       std::list<epee::hexemizer> explicit_txs;    //hex encoded tx blobs
 
       BEGIN_KV_SERIALIZE_MAP()
+        if constexpr (!is_store) native_rpc::require_fields(stg, hparent_section, {"b", "explicit_txs"});
         KV_SERIALIZE_BLOB_AS_HEX_STRING(b)       DOC_DSCR("Hex-encoded serialized block.") DOC_EXMP("030000000000000000ae73338b7926258a2b5ee340700") DOC_END
         KV_SERIALIZE(explicit_txs)               DOC_DSCR("List of hex-encoded transactions to be explicitly included in the block.") DOC_EXMP_AGGR({"6258a2b5ee7a9c20"}, {"8e0f0a2cee340700"}) DOC_END
       END_KV_SERIALIZE_MAP()
@@ -1371,6 +1160,7 @@ namespace currency
       std::string hash;
       std::string difficulty;
       uint64_t reward;
+      bool reward_known = false;
       
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(major_version)              DOC_DSCR("Major version of the block.") DOC_EXMP(3) DOC_END
@@ -1383,7 +1173,8 @@ namespace currency
         KV_SERIALIZE(depth)                      DOC_DSCR("Depth of the block in the blockchain. Depth 0 indicates the most recent block.") DOC_EXMP(0) DOC_END
         KV_SERIALIZE(hash)                       DOC_DSCR("Hash of the block.") DOC_EXMP("f5df39c4b1590394976aa6e72f04df7836e22dbdfc1e6f61f6cc1b624d83cd94") DOC_END
         KV_SERIALIZE(difficulty)                 DOC_DSCR("Network difficulty target that the block met.") DOC_EXMP("1849593878843995770114") DOC_END
-        KV_SERIALIZE(reward)                     DOC_DSCR("Total mining reward of the block including transaction fees (if applicable).") DOC_EXMP(0) DOC_END
+        KV_SERIALIZE(reward)                     DOC_DSCR("Gross minted subsidy, excluding burned fees; zero when reward_known is false.") DOC_EXMP(1000000000000) DOC_END
+        KV_SERIALIZE(reward_known)               DOC_DSCR("False for unverified alternative blocks.") DOC_EXMP(true) DOC_END
       END_KV_SERIALIZE_MAP()
   };
   
@@ -1692,7 +1483,7 @@ namespace currency
         KV_SERIALIZE_VAL_POD_AS_BLOB(sm)         //DOC_DSCR("Stake modifier object used in PoS mining calculations.") DOC_END
         KV_SERIALIZE(pos_basic_difficulty)       DOC_DSCR("Current PoS difficulty.") DOC_END
         KV_SERIALIZE(starter_timestamp)          DOC_DSCR("Timestamp from which timestamps are evaluated for meeting PoS win condition.") DOC_END
-        KV_SERIALIZE(pos_mining_allowed)         DOC_DSCR("Indicates whether PoS mining is currently allowed, which may be restricted under certain blockchain conditions or in testnets.") DOC_END
+        KV_SERIALIZE(pos_mining_allowed)         DOC_DSCR("Indicates whether PoS mining is currently allowed, which may be restricted under certain blockchain conditions.") DOC_END
         KV_SERIALIZE(pos_sequence_factor_is_good) DOC_DSCR("Indicates whether the PoS sequence factor is at a level that allows for continued PoS mining, requiring a PoW block to reset if too high.") DOC_END
         KV_SERIALIZE(status)                     DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
         KV_SERIALIZE_VAL_POD_AS_BLOB(last_block_hash) //DOC_DSCR("Hash of the most recent block in the blockchain.") DOC_END
@@ -1706,18 +1497,12 @@ namespace currency
   {
     uint64_t amount;
     std::list<std::string> pub_keys;
-    std::string gw_addr;
-    std::string asset_id;
-    uint64_t minimum_sigs;
     bool is_spent;
     uint64_t global_index;
     uint64_t payment_id;
     BEGIN_KV_SERIALIZE_MAP()
       KV_SERIALIZE(amount)                       DOC_DSCR("The output's amount, 0 for ZC outputs.") DOC_EXMP(9000000000) DOC_END
       KV_SERIALIZE(pub_keys)                     DOC_DSCR("List of public keys associated with the output.") DOC_EXMP_AGGR("7d0c755e7e24a241847176c9a3cf4c970bcd6377018068abe6fe4535b23f5323") DOC_END
-      KV_SERIALIZE(gw_addr)                      DOC_DSCR("[optional] Gateway destination address (for tx_out_gateway only)") DOC_EXMP_AGGR("gwZ5sqZkre33rxhoo9ht5xcmzy5khvr2hFSfvk7TeXeMXxby7acC3fs1D") DOC_END
-      KV_SERIALIZE(asset_id)                     DOC_DSCR("[optional] Asset ID (for tx_out_gateway only)") DOC_EXMP_AGGR("7d0c755e7e24a241847176c9a3cf4c970bcd6377018068abe6fe4535b23f5323") DOC_END
-      KV_SERIALIZE(minimum_sigs)                 DOC_DSCR("Minimum number of signatures required to spend the output, for multisig outputs only.") DOC_EXMP(0) DOC_END
       KV_SERIALIZE(is_spent)                     DOC_DSCR("Indicates whether the output has been spent.") DOC_EXMP(false) DOC_END
       KV_SERIALIZE(global_index)                 DOC_DSCR("Global index of the output for this specific amount.") DOC_EXMP(0) DOC_END
       KV_SERIALIZE(payment_id)                   DOC_DSCR("[optional] Intrinsic per-output 8 byte long payment id") DOC_EXMP(0) DOC_END
@@ -1727,19 +1512,13 @@ namespace currency
   struct tx_in_rpc_entry
   {
     uint64_t amount;
-    uint64_t multisig_count;
-    std::string kimage_or_ms_id;
-    std::string gw_addr;
-    std::string asset_id;
+    std::string key_image;
     std::vector<uint64_t> global_indexes;
     std::vector<std::string> etc_options;
     BEGIN_KV_SERIALIZE_MAP()
       KV_SERIALIZE(amount)                       DOC_DSCR("The amount of coins being transacted.") DOC_EXMP(1000000000000) DOC_END
-      KV_SERIALIZE(kimage_or_ms_id)              DOC_DSCR("Contains either the key image for the input or the multisig output ID, or gateway address, depending on the input type.") DOC_EXMP("2540e0544b1fed3b104976f803dbd83681335c427f9d601d9d5aecf86ef276d2") DOC_END
-      KV_SERIALIZE(gw_addr)                      DOC_DSCR("[optional] Gateway source address (for txin_gateway only)") DOC_EXMP_AGGR("gwZ5sqZkre33rxhoo9ht5xcmzy5khvr2hFSfvk7TeXeMXxby7acC3fs1D") DOC_END
-      KV_SERIALIZE(asset_id)                     DOC_DSCR("[optional] Asset ID (for txin_gateway only)") DOC_EXMP_AGGR("7d0c755e7e24a241847176c9a3cf4c970bcd6377018068abe6fe4535b23f5323") DOC_END
+      KV_SERIALIZE(key_image)              DOC_DSCR("Contains the key image for a confidential input.") DOC_EXMP("2540e0544b1fed3b104976f803dbd83681335c427f9d601d9d5aecf86ef276d2") DOC_END
       KV_SERIALIZE(global_indexes)               DOC_DSCR("List of global indexes indicating the outputs referenced by this input, where only one is actually being spent (only for txin_zc_input).") DOC_EXMP_AGGR(0,2,12,27) DOC_END
-      KV_SERIALIZE(multisig_count)               DOC_DSCR("Number of multisig signatures used, relevant only for multisig outputs.") DOC_EXMP(0) DOC_END
       KV_SERIALIZE(etc_options)                  DOC_DSCR("Auxiliary options associated with the input, containing additional configuration or data.") DOC_END
     END_KV_SERIALIZE_MAP()
   };
@@ -1763,6 +1542,7 @@ namespace currency
     uint64_t blob_size;
     uint64_t fee;
     uint64_t amount;
+    bool amount_known = false;
     uint64_t timestamp;
     int64_t keeper_block; // signed int, -1 means unconfirmed transaction
     std::string id;
@@ -1779,7 +1559,8 @@ namespace currency
       KV_SERIALIZE(timestamp)                   DOC_DSCR("Timestamp when the transaction was created.") DOC_EXMP(1557345925) DOC_END
       KV_SERIALIZE(keeper_block)                DOC_DSCR("Block height where the transaction is confirmed, or -1 if it is unconfirmed.") DOC_EXMP(51) DOC_END
       KV_SERIALIZE(fee)                         DOC_DSCR("Transaction fee in the smallest currency unit.") DOC_EXMP(1000000000) DOC_END
-      KV_SERIALIZE(amount)                      DOC_DSCR("Total output amount of the transaction (legacy, for pre-Zarcanum txs).") DOC_EXMP(18999000000000) DOC_END
+      KV_SERIALIZE(amount)                      DOC_DSCR("Public total output amount, not available for confidential native transactions; zero when amount_known is false.") DOC_EXMP(0) DOC_END
+      KV_SERIALIZE(amount_known)                DOC_DSCR("Whether total output amount is publicly known.") DOC_EXMP(false) DOC_END
       KV_SERIALIZE(id)                          DOC_DSCR("Hash of the transaction.") DOC_EXMP("a6e8da986858e6825fce7a192097e6afae4e889cabe853a9c29b964985b23da8") DOC_END
       KV_SERIALIZE(pub_key)                     DOC_DSCR("Public key associated with the transaction.") DOC_EXMP("0feef5e2ea0e88b592c0a0e6639ce73e12ea9b3136d89464748fcb60bb6f18f5") DOC_END
       KV_SERIALIZE(outs)                        DOC_DSCR("Outputs of the transaction.") DOC_EXMP_AUTO(1) DOC_END
@@ -1795,12 +1576,14 @@ namespace currency
    std::string id;
    uint64_t fee;
    uint64_t total_amount;
+   bool total_amount_known = false;
    uint64_t sz;
 
     BEGIN_KV_SERIALIZE_MAP()
       KV_SERIALIZE(id)                           DOC_DSCR("Hash of the transaction.") DOC_EXMP("a6e8da986858e6825fce7a192097e6afae4e889cabe853a9c29b964985b23da8") DOC_END
       KV_SERIALIZE(fee)                          DOC_DSCR("Transaction fee in the smallest currency unit.") DOC_EXMP(1000000000) DOC_END
-      KV_SERIALIZE(total_amount)                 DOC_DSCR("Total amount transferred in the transaction (legacy, for pre-Zarcanum txs).") DOC_EXMP(9000000000) DOC_END
+      KV_SERIALIZE(total_amount)                 DOC_DSCR("Public total amount; zero when total_amount_known is false.") DOC_EXMP(0) DOC_END
+      KV_SERIALIZE(total_amount_known)          DOC_DSCR("Whether total output amount is publicly known.") DOC_EXMP(false) DOC_END
       KV_SERIALIZE(sz)                           DOC_DSCR("Size of the transaction in bytes.") DOC_EXMP(6142) DOC_END
     END_KV_SERIALIZE_MAP()
   };
@@ -1816,10 +1599,11 @@ namespace currency
     uint64_t block_tself_size;
     uint64_t base_reward;
     uint64_t summary_reward;
+    bool reward_known = false;
     uint64_t penalty;
     uint64_t total_fee;
     std::string id;
-    std::string cumulative_diff_adjusted;
+    std::string cumulative_diff_precise_adjusted;
     std::string cumulative_diff_precise;
     std::string difficulty;
     std::string prev_id;
@@ -1842,13 +1626,14 @@ namespace currency
       KV_SERIALIZE(total_txs_size)               DOC_DSCR("Total size of all transactions included in the block.") DOC_EXMP(6794) DOC_END
       KV_SERIALIZE(block_tself_size)             // TODO ?
       KV_SERIALIZE(base_reward)                  DOC_DSCR("Base mining reward for the block.") DOC_EXMP(1000000000000) DOC_END
-      KV_SERIALIZE(summary_reward)               DOC_DSCR("Total reward for the block, including base reward and transaction fees (legacy).") DOC_EXMP(1001000000000) DOC_END
+      KV_SERIALIZE(summary_reward)               DOC_DSCR("Gross minted subsidy excluding burned fees; zero when reward_known is false.") DOC_EXMP(1000000000000) DOC_END
+      KV_SERIALIZE(reward_known)                 DOC_DSCR("True when reward and penalty are calculated from validated main-chain history.") DOC_EXMP(true) DOC_END
       KV_SERIALIZE(total_fee)                    DOC_DSCR("Total transaction fees included in the block.") DOC_EXMP(1000000000) DOC_END
-      KV_SERIALIZE(penalty)                      DOC_DSCR("Penalty applied to the reward if the block is larger than median but not large enough to be rejected.") DOC_EXMP(0) DOC_END
+      KV_SERIALIZE(penalty)                      DOC_DSCR("Reduction of base subsidy for a large block; zero when reward_known is false. Excludes burned fees.") DOC_EXMP(0) DOC_END
       KV_SERIALIZE(id)                           DOC_DSCR("Unique identifier of the block.") DOC_EXMP("af05b814c75e10872afc0345108e830884bc4c32091db783505abe3dac9929cf") DOC_END
       KV_SERIALIZE(prev_id)                      DOC_DSCR("Hash of the previous block in the chain.") DOC_EXMP("37fe382c755bb8869e4f5255f2aed6a8fb503e195bb4180b65b8e1450b84cafe") DOC_END
       KV_SERIALIZE(pow_seed)                     // TODO
-      KV_SERIALIZE(cumulative_diff_adjusted)     DOC_DSCR("Adjusted cumulative difficulty of the blockchain up to this block.") DOC_EXMP("42413051198") DOC_END
+      KV_SERIALIZE(cumulative_diff_precise_adjusted)     DOC_DSCR("Cumulative difficulty for this block type (PoW or PoS), adjusted by the sequence factor.") DOC_EXMP("42413051198") DOC_END
       KV_SERIALIZE(cumulative_diff_precise)      DOC_DSCR("Precise cumulative difficulty of the blockchain up to this block.") DOC_EXMP("28881828324942") DOC_END
       KV_SERIALIZE(difficulty)                   DOC_DSCR("Mining difficulty of the block.") DOC_EXMP("951296929031") DOC_END
       KV_SERIALIZE(already_generated_coins)      DOC_DSCR("Total amount of coins generated in the blockchain up to this block.") DOC_EXMP("17517253670000000000") DOC_END
@@ -2087,6 +1872,37 @@ namespace currency
 
   //-----------------------------------------------
 
+  struct COMMAND_RPC_GET_PROOF_ANCHOR
+  {
+    DOC_COMMAND("Read a confirmed CryptoPlatform proof anchor by transaction hash.");
+
+    struct request
+    {
+      std::string tx_hash;
+      BEGIN_KV_SERIALIZE_MAP()
+        KV_SERIALIZE(tx_hash)
+      END_KV_SERIALIZE_MAP()
+    };
+
+    struct response
+    {
+      std::string status;
+      std::string root;
+      std::string block_hash;
+      std::string genesis_hash;
+      uint64_t height = 0;
+      uint64_t confirmations = 0;
+      BEGIN_KV_SERIALIZE_MAP()
+        KV_SERIALIZE(status)
+        KV_SERIALIZE(root)
+        KV_SERIALIZE(block_hash)
+        KV_SERIALIZE(genesis_hash)
+        KV_SERIALIZE(height)
+        KV_SERIALIZE(confirmations)
+      END_KV_SERIALIZE_MAP()
+    };
+  };
+
   struct search_entry
   {
     std::string type;
@@ -2094,7 +1910,7 @@ namespace currency
 
   struct COMMAND_RPC_SERARCH_BY_ID
   {
-    DOC_COMMAND("Searches for a given ID across various entity types such as blocks, transactions, key images, multisig outputs, and alternative blocks, useful when the entity type is unknown or unspecified.");
+    DOC_COMMAND("Searches for a given ID across various entity types such as blocks, transactions, key images, and alternative blocks, useful when the entity type is unknown or unspecified.");
 
     struct request
     {
@@ -2173,7 +1989,7 @@ namespace currency
 
   struct COMMAND_VALIDATE_SIGNATURE
   {
-    DOC_COMMAND("Validates a Zano-style Schnorr signature for arbitrary data. The public key for verification is provided directly or retrieved using an associated alias.");
+    DOC_COMMAND("Validates a native Schnorr signature for arbitrary data. The public key for verification is provided directly or retrieved using an associated alias.");
 
     struct request
     {
@@ -2184,7 +2000,7 @@ namespace currency
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE_BLOB_AS_BASE64_STRING(buff) DOC_DSCR("Base64-encoded data for which the signature is to be validated.") DOC_EXMP("SSBkaWRuJ3QgZXhwZWN0IGFueW9uZSB0byBkZWNyeXB0IHRoaXMgZGF0YSwgc2luY2UgaXQncyBqdXN0IGFuIGV4YW1wbGUuIEJ1dCB5b3UgZGVjcnlwdGVkIGl0ISBJJ20gYW1hemVkLg==") DOC_END
-        KV_SERIALIZE_POD_AS_HEX_STRING(sig)      DOC_DSCR("Zano-style Schnorr signature to validate, encoded as a hexadecimal string.") DOC_EXMP("5c202d4bf82c2dd3c6354e2f02826ca72c797950dbe8db5bc5e3b2e60290a407ac2ef85bfc905ace8fe3b3819217084c00faf7237fee3ad2f6a7f662636cd20f") DOC_END
+        KV_SERIALIZE_POD_AS_HEX_STRING(sig)      DOC_DSCR("native Schnorr signature to validate, encoded as a hexadecimal string.") DOC_EXMP("5c202d4bf82c2dd3c6354e2f02826ca72c797950dbe8db5bc5e3b2e60290a407ac2ef85bfc905ace8fe3b3819217084c00faf7237fee3ad2f6a7f662636cd20f") DOC_END
         KV_SERIALIZE_POD_AS_HEX_STRING(pkey)     DOC_DSCR("[optional] Public key used for signature verification, encoded as a hexadecimal string. If null or not set, the public key is retrieved using the provided alias.") DOC_END
         KV_SERIALIZE(alias)                      DOC_DSCR("[optional] Alias to retrieve the associated public spend key if no explicit public key is provided for verification. Either pkey or alias must be provided.") DOC_EXMP("sowle") DOC_END
       END_KV_SERIALIZE_MAP()
@@ -2193,10 +2009,8 @@ namespace currency
     struct response
     {
       std::string status;
-      std::string sig_format;
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(status)                     DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
-        KV_SERIALIZE(sig_format)                 DOC_DSCR("Format of the provided signature if validation was successful. Either 'v2' (newer version with domain separation), 'legacy', or '' if validation failed. This build can only produce v2 via 'sign_message'.") DOC_EXMP("v2") DOC_END
       END_KV_SERIALIZE_MAP()
     };
   };
@@ -2210,229 +2024,6 @@ namespace currency
   };
 
 
-  struct gateway_balance_entry
-  {
-    crypto::public_key asset_id;
-    uint64_t amount;
-
-    BEGIN_KV_SERIALIZE_MAP()
-      KV_SERIALIZE_POD_AS_HEX_STRING(asset_id)  DOC_DSCR("The asset ID for the gateway balance entry.") DOC_EXMP("729811f9340537e8d5641949e6cc58261f91f109687a706f39bae9514757e819") DOC_END
-      KV_SERIALIZE(amount)                      DOC_DSCR("The amount of the specified currency in the gateway balance entry.") DOC_EXMP(100000000) DOC_END
-    END_KV_SERIALIZE_MAP()
-  };
-
-
-  struct gateway_descriptor_api_info
-  {
-    std::optional<std::string>              opt_gateway_address;
-    std::optional<crypto::eth_public_key>   opt_owner_ecdsa_pub_key;
-    std::optional<crypto::eddsa_public_key> opt_owner_eddsa_pub_key;
-    std::optional<crypto::public_key>       opt_owner_custom_schnorr_pub_key;  //Zano specific generic schnorr signature public key
-    std::string meta_info;
-
-    BEGIN_KV_SERIALIZE_MAP()
-      KV_SERIALIZE(opt_gateway_address)                                     DOC_DSCR("(optional) gateway address for sertain cases") DOC_EXMP("gwZ5sqZkre33rxhoo9ht5xcmzy5khvr2hFSfvk7TeXeMXxby7acC3fs1D") DOC_END
-      KV_SERIALIZE_POD_AS_HEX_STRING(opt_owner_ecdsa_pub_key)               DOC_DSCR("owner's Ethereum public key")                  DOC_EXMP("f74bb56a5b4fa562e679ccaadd697463498a66de4f1760b2cd40f11c3a00a7a8e2") DOC_END
-      KV_SERIALIZE_POD_AS_HEX_STRING(opt_owner_eddsa_pub_key)               DOC_DSCR("owner's EdDSA public key")                     DOC_EXMP("f74bb56a5b4fa562e679ccaadd697463498a66de4f1760b2cd40f11c3a00a7a8") DOC_END
-      KV_SERIALIZE_POD_AS_HEX_STRING(opt_owner_custom_schnorr_pub_key)      DOC_DSCR("owner's custom Schnorr signature public key")  DOC_EXMP("f74bb56a5b4fa562e679ccaadd697463498a66de4f1760b2cd40f11c3a00a7a8") DOC_END
-      KV_SERIALIZE(meta_info)                                               DOC_DSCR("Additional metadata about the gateway")       DOC_EXMP("Some metadata") DOC_END
-    END_KV_SERIALIZE_MAP()
-
-    bool from_gateway_address_descriptor_base(const gateway_address_descriptor_base& gadb);
-  };
-
-  struct COMMAND_RPC_GATEWAY_GET_ADDRESS_INFO
-  {
-    DOC_COMMAND("Retrieves information about a gateway address.");
-    struct request
-    {
-      std::string gateway_address;
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(gateway_address)            DOC_DSCR("The gateway address for which information is being requested.") DOC_EXMP("gateway1qxyz...") DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-
-    struct response
-    {
-      currency::gateway_descriptor_api_info descriptor_info;
-      std::list<gateway_balance_entry> balances;
-      payment_id_t payment_id;
-      crypto::public_key gateway_view_pub_key;
-      std::string status;
-      std::string status_error;
-
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(descriptor_info)            DOC_DSCR("Information about the specified gateway address.") DOC_END
-        KV_SERIALIZE(balances)                   DOC_DSCR("List of balances for different asset_id associated with the gateway address.") DOC_EXMP_AUTO(1) DOC_END
-        KV_SERIALIZE(status)                     DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
-        KV_SERIALIZE(status_error)               DOC_DSCR("Error description if the call failed.") DOC_END
-        KV_SERIALIZE(payment_id)                 DOC_DSCR("Payment ID associated with the gateway address.") DOC_EXMP("4cf2c7c7e16d1a2a") DOC_END
-        KV_SERIALIZE_POD_AS_HEX_STRING(gateway_view_pub_key) DOC_DSCR("Gateway view public key associated with the gateway address.") DOC_EXMP("0feef5e2ea0e88b592c0a0e6639ce73e12ea9b3136d89464748fcb60bb6f18f5") DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-  };
-
-  struct COMMAND_RPC_GATEWAY_CREATE_TRANSFER
-  {
-    DOC_COMMAND("Initiates a transfer from gateway address. Create tx that need to be signed.");
-    struct request
-    {
-      currency::gateway_address_id_type origin_gateway_id;
-      std::list<currency::transfer_destination> destinations;
-      uint64_t fee;
-      std::string comment;
-      std::vector<currency::tx_service_attachment> service_entries;
-      bool service_entries_permanent;
-      crypto::secret_key gateway_view_secret_key; // for keeping sender-side derivation symmetric
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE_POD_AS_HEX_STRING(origin_gateway_id)         DOC_DSCR("Origin gateway ID for the transfer.")                                   DOC_EXMP("gateway1qxyz...") DOC_END
-        KV_SERIALIZE(destinations)                                DOC_DSCR("Details of the gateway transfer destinations.")                         DOC_EXMP_AUTO(1) DOC_END
-        KV_SERIALIZE(fee)                                         DOC_DSCR("Transaction fee for the gateway transfer.")                             DOC_EXMP(100000000) DOC_END
-        KV_SERIALIZE(comment)                                     DOC_DSCR("Comment for the gateway transfer.")                                     DOC_EXMP("Some comment") DOC_END
-        KV_SERIALIZE(service_entries)                             DOC_DSCR("Service entries for the gateway transfer.")                             DOC_EXMP_AUTO(1) DOC_END
-        KV_SERIALIZE(service_entries_permanent)                   DOC_DSCR("Whether the service entries are permanent.")                            DOC_END
-        KV_SERIALIZE_POD_AS_HEX_STRING(gateway_view_secret_key)   DOC_DSCR("GW view secret key, used as sender-side key when encrypting tx_extra")  DOC_EXMP("28bdc0a8...") DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-
-    struct response
-    {
-      std::string status;
-      std::string status_error;
-      crypto::hash tx_id;
-      crypto::hash tx_hash_to_sign;
-      std::string tx_blob;
-      crypto::secret_key tx_secret_key;
-      std::vector<std::string> outputs_addresses;
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(status)                                          DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
-        KV_SERIALIZE(status_error)                                    DOC_DSCR("Error description if the call failed.") DOC_END
-        KV_SERIALIZE_POD_AS_HEX_STRING(tx_id)                         DOC_DSCR("Actual hash of the transaction") DOC_EXMP("a6e8da986858e6825fce7a192097e6afae4e889cabe853a9c29b964985b23da8") DOC_END
-        KV_SERIALIZE_POD_AS_HEX_STRING(tx_hash_to_sign)               DOC_DSCR("Hash to be signed by the current owner for the gateway input") DOC_EXMP("b1c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef012") DOC_END
-        KV_SERIALIZE_BLOB_AS_HEX_STRING(tx_blob)                      DOC_DSCR("Hex representation of the transaction blob.") DOC_EXMP("0100000001...") DOC_END
-        KV_SERIALIZE_POD_AS_HEX_STRING(tx_secret_key)                 DOC_DSCR("Secret key of the transaction.") DOC_EXMP("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd0f") DOC_END
-        KV_SERIALIZE(outputs_addresses)                               DOC_DSCR("Destination addresses list for decrypt_tx_details and similar methods") DOC_EXMP_AGGR("ZxDNaMeZjwCjnHuU5gUNyrP1pM3U5vckbakzzV6dEHyDYeCpW8XGLBFTshcaY8LkG9RQn7FsQx8w2JeJzJwPwuDm2NfixPAXf", "ZxBvJDuQjMG9R2j4WnYUhBYNrwZPwuyXrC7FHdVmWqaESgowDvgfWtiXeNGu8Px9B24pkmjsA39fzSSiEQG1ekB225ZnrMTBp") DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-  };
-
-  struct COMMAND_RPC_GATEWAY_SIGN_TRANSFER
-  {
-    DOC_COMMAND("Signs a transfer from gateway address.");
-    struct request
-    {
-      std::string tx_blob;
-      crypto::hash tx_id;
-
-      std::optional<crypto::eth_signature>          opt_ecdsa_signature;
-      std::optional<crypto::eddsa_signature>        opt_eddsa_signature;
-      std::optional<crypto::generic_schnorr_sig_s>  opt_custom_schnorr_signature;  //Zano specific generic schnorr signature public key
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE_BLOB_AS_HEX_STRING(tx_blob)                      DOC_DSCR("Hex representation of the transaction blob to sign.") DOC_EXMP("0100000001...") DOC_END
-        KV_SERIALIZE_POD_AS_HEX_STRING(tx_id)                         DOC_DSCR("Actual hash of the transaction.") DOC_EXMP("a6e8da986858e6825fce7a192097e6afae4e889cabe853a9c29b964985b23da8") DOC_END
-        KV_SERIALIZE_POD_AS_HEX_STRING(opt_ecdsa_signature)           DOC_DSCR("ECDSA (Ethereum) signature of hash_to_sign by the current owner.") DOC_EXMP("b1c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123") DOC_END
-        KV_SERIALIZE_POD_AS_HEX_STRING(opt_eddsa_signature)           DOC_DSCR("EdDSA (Solana) signature of hash_to_sign by the current owner.") DOC_EXMP("dc2a4459e7369633a52b1bf277839a00201009a3efbf3ecb69bea2186c26b58909351fc9ac90b3ecfdfbc7c66431e0303dca179c138ac17ad9bef1177331a704") DOC_END
-        KV_SERIALIZE_POD_AS_HEX_STRING(opt_custom_schnorr_signature)  DOC_DSCR("Schnorr signature of hash_to_sign by the current owner.") DOC_EXMP("b1c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef01") DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-
-    struct response
-    {
-      std::string status;
-      std::string status_error;
-      std::string signed_tx_blob;
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(status)                                      DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
-        KV_SERIALIZE(status_error)                                DOC_DSCR("Error description if the call failed.") DOC_END
-        KV_SERIALIZE_BLOB_AS_HEX_STRING(signed_tx_blob)    DOC_DSCR("Hex representation of the signed transaction blob.") DOC_EXMP("0100000001...") DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-  };
-
-  struct COMMAND_RPC_GATEWAY_CREATE_OWNER_CHANGE
-  {
-    DOC_COMMAND("Creates a transaction to change the owner of a gateway address. Returns unsigned tx blob and tx hash that must be signed by the current owner.");
-    struct request
-    {
-      currency::gateway_address_id_type address_id;
-      gateway_descriptor_api_info new_descriptor_info;
-      uint64_t fee;
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE_POD_AS_HEX_STRING(address_id)        DOC_DSCR("Gateway address ID to update the owner for.")  DOC_EXMP("f74bb56a5b4fa562e679ccaadd697463498a66de4f1760b2cd40f11c3a00a7a8") DOC_END
-        KV_SERIALIZE(new_descriptor_info)                  DOC_DSCR("New descriptor info containing the new owner key and optional meta_info.") DOC_END
-        KV_SERIALIZE(fee)                                  DOC_DSCR("Transaction fee, paid from the gateway address native coin balance.") DOC_EXMP(100000000) DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-
-    struct response
-    {
-      std::string status;
-      std::string status_error;
-      crypto::hash tx_id;
-      crypto::hash hash_to_sign_transfer;
-      crypto::hash hash_to_sign_ownership;
-      std::string tx_blob;
-      crypto::secret_key tx_secret_key;
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(status)                                    DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
-        KV_SERIALIZE(status_error)                              DOC_DSCR("Error description if the call failed.") DOC_END
-        KV_SERIALIZE_POD_AS_HEX_STRING(tx_id)                   DOC_DSCR("Actual hash of the transaction (for reference and tx tracking).") DOC_EXMP("a6e8da986858e6825fce7a192097e6afae4e889cabe853a9c29b964985b23da8") DOC_END
-        KV_SERIALIZE_POD_AS_HEX_STRING(hash_to_sign_transfer)   DOC_DSCR("Hash to be signed by the current owner for the gateway input, same scheme as regular gateway transfers - equals prepare_prefix_hash_for_sign over the tx.") DOC_EXMP("b1c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef012") DOC_END
-        KV_SERIALIZE_POD_AS_HEX_STRING(hash_to_sign_ownership)  DOC_DSCR("Hash to be signed by the current owner for the ownership change proof.") DOC_EXMP("dc2a4459e7369633a52b1bf277839a00201009a3efbf3ecb69bea2186c26b589") DOC_END
-        KV_SERIALIZE_BLOB_AS_HEX_STRING(tx_blob)                DOC_DSCR("Hex representation of the unsigned transaction blob.") DOC_EXMP("0100000001...") DOC_END
-        KV_SERIALIZE_POD_AS_HEX_STRING(tx_secret_key)           DOC_DSCR("Secret key of the transaction.") DOC_EXMP("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd0f") DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-  };
-
-  struct COMMAND_RPC_GATEWAY_SUBMIT_OWNER_CHANGE
-  {
-    DOC_COMMAND("Submits a gateway owner change transaction: assembles the prepared tx blob with the supplied signatures and broadcasts it to the network. Two domain-separated signatures from the current owner must be supplied: one for the gateway input (fee) and one for the ownership change proof.");
-    struct request
-    {
-      std::string tx_blob;
-      crypto::hash tx_id;
-
-      std::optional<crypto::eth_signature>          opt_transfer_ecdsa_signature;
-      std::optional<crypto::eddsa_signature>        opt_transfer_eddsa_signature;
-      std::optional<crypto::generic_schnorr_sig_s>  opt_transfer_custom_schnorr_signature;
-
-      std::optional<crypto::eth_signature>          opt_ownership_ecdsa_signature;
-      std::optional<crypto::eddsa_signature>        opt_ownership_eddsa_signature;
-      std::optional<crypto::generic_schnorr_sig_s>  opt_ownership_custom_schnorr_signature;
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE_BLOB_AS_HEX_STRING(tx_blob)                                    DOC_DSCR("Hex representation of the unsigned transaction blob from gateway_create_owner_change.") DOC_EXMP("0100000001...") DOC_END
-        KV_SERIALIZE_POD_AS_HEX_STRING(tx_id)                                       DOC_DSCR("Actual hash of the transaction.") DOC_EXMP("a6e8da986858e6825fce7a192097e6afae4e889cabe853a9c29b964985b23da8") DOC_END
-        KV_SERIALIZE_POD_AS_HEX_STRING(opt_transfer_ecdsa_signature)                DOC_DSCR("ECDSA (Ethereum) signature of hash_to_sign_transfer by the current owner.") DOC_EXMP("b1c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123") DOC_END
-        KV_SERIALIZE_POD_AS_HEX_STRING(opt_transfer_eddsa_signature)                DOC_DSCR("EdDSA (Solana) signature of hash_to_sign_transfer by the current owner.") DOC_EXMP("dc2a4459e7369633a52b1bf277839a00201009a3efbf3ecb69bea2186c26b58909351fc9ac90b3ecfdfbc7c66431e0303dca179c138ac17ad9bef1177331a704") DOC_END
-        KV_SERIALIZE_POD_AS_HEX_STRING(opt_transfer_custom_schnorr_signature)       DOC_DSCR("Schnorr signature of hash_to_sign_transfer by the current owner.") DOC_EXMP("b1c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef01") DOC_END
-        KV_SERIALIZE_POD_AS_HEX_STRING(opt_ownership_ecdsa_signature)               DOC_DSCR("ECDSA (Ethereum) signature of hash_to_sign_ownership by the current owner.") DOC_EXMP("b1c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123") DOC_END
-        KV_SERIALIZE_POD_AS_HEX_STRING(opt_ownership_eddsa_signature)               DOC_DSCR("EdDSA (Solana) signature of hash_to_sign_ownership by the current owner.") DOC_EXMP("dc2a4459e7369633a52b1bf277839a00201009a3efbf3ecb69bea2186c26b58909351fc9ac90b3ecfdfbc7c66431e0303dca179c138ac17ad9bef1177331a704") DOC_END
-        KV_SERIALIZE_POD_AS_HEX_STRING(opt_ownership_custom_schnorr_signature)      DOC_DSCR("Schnorr signature of hash_to_sign_ownership by the current owner.") DOC_EXMP("b1c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef01") DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-
-    struct response
-    {
-      std::string status;
-      std::string status_error;
-      std::string signed_tx_blob;
-
-      BEGIN_KV_SERIALIZE_MAP()
-        KV_SERIALIZE(status)                               DOC_DSCR("Status of the call.") DOC_EXMP(API_RETURN_CODE_OK) DOC_END
-        KV_SERIALIZE(status_error)                         DOC_DSCR("Error description if the call failed.") DOC_END
-        KV_SERIALIZE_BLOB_AS_HEX_STRING(signed_tx_blob)    DOC_DSCR("Hex representation of the fully signed transaction blob, ready for sendrawtransaction.") DOC_EXMP("0100000001...") DOC_END
-      END_KV_SERIALIZE_MAP()
-    };
-  };
 
 
   struct COMMAND_RPC_DECRYPT_TX_OUTS_AND_UPDATE_OP
@@ -2445,12 +2036,10 @@ namespace currency
     struct decoded_result
     {
       std::vector<decoded_output>                decoded_outputs;
-      std::optional<gateway_descriptor_api_info> gw_updated_descriptor;
       std::optional<asset_descriptor_operation>  asset_updated_descriptor;
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(decoded_outputs)            DOC_DSCR("Transaction's decoded outputs") DOC_EXMP_AUTO(1) DOC_END
-        KV_SERIALIZE(gw_updated_descriptor)      DOC_DSCR("(optional) gateway updated descriptor, for gateway update operation") DOC_EXMP_AGGR(std::in_place) DOC_END
         KV_SERIALIZE(asset_updated_descriptor)   DOC_DSCR("(optional) asset updated descriptor, for asset update operation") DOC_EXMP_AGGR(std::in_place) DOC_END
       END_KV_SERIALIZE_MAP()
     };
@@ -2462,7 +2051,6 @@ namespace currency
       crypto::hash verified_tx_id;
 
       std::optional<decoded_result> normal_transfer;
-      std::optional<decoded_result> gw_update;
       std::optional<decoded_result> asset_update;
 
       BEGIN_KV_SERIALIZE_MAP()
@@ -2470,7 +2058,6 @@ namespace currency
         KV_SERIALIZE_BLOB_AS_BASE64_STRING(tx_in_json) DOC_DSCR("Serialized transaction represented in JSON, encoded in Base64.") DOC_EXMP("ewogICJ2ZXJzaW9uIjogMSwgC....iAgInZpbiI6IFsgewogICAgIC") DOC_END
         KV_SERIALIZE_POD_AS_HEX_STRING(verified_tx_id) DOC_DSCR("(Re)calculated transaction id. Can be used in third-party proof generation.") DOC_EXMP("a6e8da986858e6825fce7a192097e6afae4e889cabe853a9c29b964985b23da8") DOC_END
         KV_SERIALIZE(normal_transfer)            DOC_DSCR("Transaction's decoded results for normal transer") DOC_EXMP_AGGR(std::in_place) DOC_END
-        KV_SERIALIZE(gw_update)                  DOC_DSCR("Transaction's decoded results for gateway update operation") DOC_EXMP_AGGR(std::in_place) DOC_END
         KV_SERIALIZE(asset_update)               DOC_DSCR("Transaction's decoded results for asset update operation") DOC_EXMP_AGGR(std::in_place) DOC_END
       END_KV_SERIALIZE_MAP()
     };

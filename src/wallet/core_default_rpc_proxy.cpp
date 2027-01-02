@@ -6,6 +6,7 @@
 
 
 #include "core_default_rpc_proxy.h"
+#include "rpc/native_block_sync_rpc.h"
 using namespace epee;
 #include "storages/http_abstract_invoke.h"
 #include "currency_core/currency_format_utils.h"
@@ -44,19 +45,15 @@ namespace tools
     currency::COMMAND_RPC_GET_BLOCKS_FAST::request req;
     req.block_ids = rqt.block_ids;
     req.minimum_height = rqt.minimum_height;
-    req.m_return_compact = rqt.m_return_compact;
-    req.m_return_legacy_full = rqt.m_return_legacy_full;
+    req.protocol_version = rqt.protocol_version;
+    req.include_proofs = rqt.include_proofs;
     currency::COMMAND_RPC_GET_BLOCKS_FAST::response res = AUTO_VAL_INIT(res);
-    bool r = call_COMMAND_RPC_GET_BLOCKS_FAST(req, res);
-    rsp.status = res.status;
+    if (!call_COMMAND_RPC_GET_BLOCKS_FAST(req, res))
+      return false;
+    currency::copy_block_sync_response_header(res, rsp);
     if (rsp.status == API_RETURN_CODE_OK)
-    {
-      rsp.current_height = res.current_height;
-      rsp.start_height = res.start_height;
-      rsp.current_hardfork = res.current_hardfork;
-      r = unserialize_block_complete_entry(res, rsp);
-    }
-    return r;
+      return unserialize_block_complete_entry(res, rsp);
+    return true;
   }
   //------------------------------------------------------------------------------------------------------------------------------
   bool default_http_core_proxy::call_COMMAND_RPC_INVOKE(const std::string& uri, const std::string& body, int& response_code, std::string& response_body) 
@@ -88,7 +85,7 @@ namespace tools
   //------------------------------------------------------------------------------------------------------------------------------
   bool default_http_core_proxy::call_COMMAND_RPC_GET_INFO(const currency::COMMAND_RPC_GET_INFO::request& req, currency::COMMAND_RPC_GET_INFO::response& res)
   {
-    return invoke_http_json_remote_command2_update_is_disconnect("/getinfo", req, res);
+    return invoke_http_json_rpc_update_is_disconnect("getinfo", req, res);
   }
   //------------------------------------------------------------------------------------------------------------------------------
   bool default_http_core_proxy::call_COMMAND_RPC_GET_TX_POOL(const currency::COMMAND_RPC_GET_TX_POOL::request& req, currency::COMMAND_RPC_GET_TX_POOL::response& res)
@@ -101,29 +98,24 @@ namespace tools
     return invoke_http_json_rpc_update_is_disconnect("get_alias_by_address", req, res);
   }
   //------------------------------------------------------------------------------------------------------------------------------
-  bool default_http_core_proxy::call_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3(const currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3::request& req, currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3::response& res)
+  bool default_http_core_proxy::call_COMMAND_RPC_GET_CONFIDENTIAL_DECOYS(const currency::COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::request& req, currency::COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::response& res)
   {
-    return invoke_http_bin_remote_command2_update_is_disconnect("/getrandom_outs3.bin", req, res);
-  }
-  //------------------------------------------------------------------------------------------------------------------------------
-  bool default_http_core_proxy::call_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4(const currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request& req, currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::response& res)
-  {
-    return invoke_http_bin_remote_command2_update_is_disconnect("/getrandom_outs4.bin", req, res);
+    return invoke_http_bin_remote_command2_update_is_disconnect("/get_confidential_decoys.bin", req, res);
   }
   //------------------------------------------------------------------------------------------------------------------------------
   bool default_http_core_proxy::call_COMMAND_RPC_SEND_RAW_TX(const currency::COMMAND_RPC_SEND_RAW_TX::request& req, currency::COMMAND_RPC_SEND_RAW_TX::response& res)
   {
-    return invoke_http_json_remote_command2_update_is_disconnect("/sendrawtransaction", req, res);
+    return invoke_http_json_rpc_update_is_disconnect("sendrawtransaction", req, res);
   }
   //------------------------------------------------------------------------------------------------------------------------------
   bool default_http_core_proxy::call_COMMAND_RPC_FORCE_RELAY_RAW_TXS(const currency::COMMAND_RPC_FORCE_RELAY_RAW_TXS::request& req, currency::COMMAND_RPC_FORCE_RELAY_RAW_TXS::response& res)
   {
-    return invoke_http_json_remote_command2_update_is_disconnect("/force_relay", req, res);
+    return invoke_http_json_rpc_update_is_disconnect("force_relay", req, res);
   }
   //------------------------------------------------------------------------------------------------------------------------------
   bool default_http_core_proxy::call_COMMAND_RPC_GET_TRANSACTIONS(const currency::COMMAND_RPC_GET_TRANSACTIONS::request& req, currency::COMMAND_RPC_GET_TRANSACTIONS::response& rsp)
   {
-    return invoke_http_json_remote_command2_update_is_disconnect("/gettransactions", req, rsp);
+    return invoke_http_json_rpc_update_is_disconnect("gettransactions", req, rsp);
   }
   //------------------------------------------------------------------------------------------------------------------------------
   bool default_http_core_proxy::call_COMMAND_RPC_COMMAND_RPC_CHECK_KEYIMAGES(const currency::COMMAND_RPC_CHECK_KEYIMAGES::request& req, currency::COMMAND_RPC_CHECK_KEYIMAGES::response& rsp)
@@ -152,14 +144,10 @@ namespace tools
     return invoke_http_json_rpc_update_is_disconnect("getblocktemplate", req, rsp);
   }
   //------------------------------------------------------------------------------------------------------------------------------
+  //------------------------------------------------------------------------------------------------------------------------------
   bool default_http_core_proxy::call_COMMAND_RPC_SUBMITBLOCK(const currency::COMMAND_RPC_SUBMITBLOCK::request& req, currency::COMMAND_RPC_SUBMITBLOCK::response& rsp)
   {
     return invoke_http_json_rpc_update_is_disconnect("submitblock", req, rsp);
-  }
-  //------------------------------------------------------------------------------------------------------------------------------
-  bool default_http_core_proxy::call_COMMAND_RPC_SUBMITBLOCK2(const currency::COMMAND_RPC_SUBMITBLOCK2::request& req, currency::COMMAND_RPC_SUBMITBLOCK2::response& rsp)
-  {
-    return invoke_http_json_rpc_update_is_disconnect("submitblock2", req, rsp);
   }
   //------------------------------------------------------------------------------------------------------------------------------
   bool default_http_core_proxy::check_connection()

@@ -78,7 +78,7 @@ namespace currency
       epee::math_helper::average<uint64_t, 5> begin_tx_time;
       epee::math_helper::average<uint64_t, 5> update_db_time;
       epee::math_helper::average<uint64_t, 5> db_commit_time;
-      epee::math_helper::average<uint64_t, 1> check_post_hf4_balance;
+      epee::math_helper::average<uint64_t, 1> check_native_balance;
     };
 
     typedef std::unordered_map<crypto::key_image, std::set<crypto::hash>> key_image_cache;
@@ -98,7 +98,6 @@ namespace currency
     const performnce_data& get_performnce_data() const { return m_performance_data; }
 
 
-    bool check_tx_multisig_ins_and_outs(const transaction& tx, bool check_against_pool_txs)const;
 
     bool on_blockchain_inc(uint64_t new_block_height, const crypto::hash& top_block_id, const std::list<crypto::key_image>& bsk);
     bool on_blockchain_dec(uint64_t new_block_height, const crypto::hash& top_block_id);
@@ -116,7 +115,7 @@ namespace currency
     void clear();
 
     // load/store operations
-    bool init(const std::string& config_folder, const boost::program_options::variables_map& vm);
+    bool init(const std::string& config_folder);
     bool deinit();
     bool fill_block_template(block &bl, bool pos, size_t median_size, const boost::multiprecision::uint128_t& already_generated_coins, size_t &total_size, uint64_t &fee, uint64_t height, const std::list<transaction>& explicit_txs);
     bool get_transactions(std::list<transaction>& txs) const;
@@ -138,15 +137,12 @@ namespace currency
     bool get_aliases_from_tx_pool(std::list<extra_alias_entry>& aliases)const;
     bool get_aliases_from_tx_pool(std::map<std::string, size_t>& aliases)const;
     
-    bool remove_stuck_transactions(); // made public to be called from coretests
+    bool remove_stuck_transactions();
 
-    void remove_incompatible_txs(); // made public to be called after the BCS is loaded and hardfork info is ready
+    void remove_incompatible_txs(); // made public to be called after the BCS is loaded and native rules are ready
 
     bool is_tx_blacklisted(const crypto::hash& id) const;
 
-#ifdef TX_POOL_USE_UNSECURE_TEST_FUNCTIONS
-    void unsecure_disable_tx_validation_on_addition(bool validation_disabled) { m_unsecure_disable_tx_validation_on_addition = validation_disabled; }
-#endif
 
   private:
     bool on_tx_add(crypto::hash tx_id, const transaction& tx, bool kept_by_block);
@@ -158,7 +154,6 @@ namespace currency
     bool check_tx_fee(const transaction &tx, uint64_t amount_fee) const;
     std::string get_blacklisted_txs_string() const;
 
-    bool is_valid_contract_finalization_tx(const transaction &tx)const;
     void store_db_solo_options_values();
     bool is_transaction_ready_to_go(tx_details& txd, const crypto::hash& id)const;
     bool validate_alias_info(const transaction& tx, bool is_in_block)const;
@@ -203,7 +198,6 @@ namespace currency
     key_image_cache m_key_images;
     mutable epee::critical_section m_remove_stuck_txs_lock;
 
-    bool m_unsecure_disable_tx_validation_on_addition = false;
   };
 }
 

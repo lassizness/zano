@@ -23,9 +23,6 @@ namespace currency
     , m_core_inital_height(0)
     , m_want_stop(false)
     , m_last_median2local_time_difference(0)
-    , m_last_ntp2local_time_difference(0)
-    , m_debug_ip_address(0)
-    , m_disable_ntp(false)
   {
     if(!m_p2p)
       m_p2p = &m_p2p_stub;
@@ -41,12 +38,6 @@ namespace currency
   bool t_currency_protocol_handler<t_core>::init(const boost::program_options::variables_map& vm)
   {
     m_relay_que_thread = std::thread([this](){relay_que_worker();});
-#ifdef FORK_DEVNET
-    m_disable_ntp = true; // use the locally synchronized OS clock
-#else
-    if (command_line::has_arg(vm, command_line::arg_disable_ntp))
-      m_disable_ntp = command_line::get_arg(vm, command_line::arg_disable_ntp);
-#endif
     return true;
   }
   //------------------------------------------------------------------------------------------------------------------------  
@@ -136,12 +127,6 @@ namespace currency
   bool t_currency_protocol_handler<t_core>::process_payload_sync_data(const CORE_SYNC_DATA& hshd, currency_connection_context& context, bool is_inital)
   {
     context.m_remote_version = hshd.client_version;
-    if (!tools::parse_client_version_build_number(context.m_remote_version, context.m_build_number))
-    {
-      LOG_PRINT_RED_L0("Couldn't parse remote node's version: " << context.m_remote_version << ". Connection will be dropped.");
-      return false;
-    }
-
     if(context.m_state == currency_connection_context::state_befor_handshake && !is_inital)
       return true;
 
@@ -186,43 +171,12 @@ namespace currency
       LOG_PRINT_L0("wtf");
     }
 
-    if (m_core.get_blockchain_storage().is_non_pruning_mode_enabled())
-    {
-      // if non-pruning mode is enabled, allow syncronization iff the remote is also in non-pruning mode,
-      // or if this node top height above the last checkpoint height of the remote
-      if (!hshd.non_pruning_mode_enabled && m_core.get_top_block_height() < hshd.last_checkpoint_height)
-      {
-        LOG_PRINT_YELLOW("Non-pruning mode: current top block height (" << m_core.get_top_block_height() << ") is less than the remote's most recent checkpoint height (" << hshd.last_checkpoint_height <<
-          ") and the remove isn't in non-pruning mode, disconnecting.", LOG_LEVEL_0);
-        return false;
-      }
-    }
-
     int64_t diff = static_cast<int64_t>(hshd.current_height) - static_cast<int64_t>(m_core.get_current_blockchain_size());
     LOG_PRINT_COLOR2(LOG_DEFAULT_TARGET, (is_inital ? "Inital ":"Idle ") << "sync data returned unknown top block (" << hshd.top_id << "): " << m_core.get_top_block_height() << " -> " << hshd.current_height - 1
       << " [" << std::abs(diff) << " blocks (" << diff / (24 * 60 * 60 / DIFFICULTY_TOTAL_TARGET ) << " days) "
       << (0 <= diff ? std::string("behind") : std::string("ahead"))
       << "] " << ENDL << "SYNCHRONIZATION started", (is_inital ? LOG_LEVEL_0 : LOG_LEVEL_1), (is_inital ? epee::log_space::console_color_yellow : epee::log_space::console_color_magenta));
     LOG_PRINT_L1("Remote top block height: " << hshd.current_height - 1 << ", id: " << hshd.top_id);
-
-    /*check if current height is in remote's checkpoints zone*/
-    if(hshd.last_checkpoint_height 
-      && m_core.get_blockchain_storage().get_checkpoints().get_top_checkpoint_height() < hshd.last_checkpoint_height 
-      && m_core.get_top_block_height() < hshd.last_checkpoint_height )
-    {
-      LOG_PRINT_RED("Remote node has longer checkpoints zone (" << hshd.last_checkpoint_height <<  ") " << 
-        "than local (" << m_core.get_blockchain_storage().get_checkpoints().get_top_checkpoint_height() << "). " <<
-        (m_core.get_blockchain_storage().is_non_pruning_mode_enabled() ? "It is expected since this node is in non-pruning mode. " : "It means that current software is outdated, please updated it! ") << 
-        "Current height lays under checkpoints zone on remote host, so it's impossible to validate remote transactions locally, disconnecting.", LOG_LEVEL_0);
-      return false;
-    }
-    
-    if (m_core.get_blockchain_storage().get_checkpoints().get_top_checkpoint_height() < hshd.last_checkpoint_height)
-    {
-      LOG_PRINT_MAGENTA("Remote node has longer checkpoints zone (" << hshd.last_checkpoint_height <<  ") " <<
-        "than local (" << m_core.get_blockchain_storage().get_checkpoints().get_top_checkpoint_height() << "). " << 
-        "It means that current software is outdated, please updated it!", LOG_LEVEL_0);
-    }
 
     context.m_state = currency_connection_context::state_synchronizing;
     context.m_remote_blockchain_size = hshd.current_height;
@@ -258,10 +212,8 @@ namespace currency
   {
     m_core.get_blockchain_top(hshd.current_height, hshd.top_id);
     hshd.current_height +=1;
-    hshd.last_checkpoint_height = m_core.get_blockchain_storage().get_checkpoints().get_top_checkpoint_height();
     hshd.core_time = m_core.get_blockchain_storage().get_core_runtime_config().get_core_time();
     hshd.client_version = PROJECT_VERSION_LONG;
-    hshd.non_pruning_mode_enabled = m_core.get_blockchain_storage().is_non_pruning_mode_enabled();
     return true;
   }
   //------------------------------------------------------------------------------------------------------------------------  
@@ -277,9 +229,6 @@ namespace currency
     template<class t_core> 
     int t_currency_protocol_handler<t_core>::handle_notify_new_block(int command, NOTIFY_NEW_BLOCK::request& arg, currency_connection_context& context)
   {
-    //do not process requests if it comes from node wich is debugged
-    if (m_debug_ip_address != 0 && context.m_remote_ip == m_debug_ip_address)
-        return 1;
 
     if(context.m_state != currency_connection_context::state_normal)
       return 1;
@@ -423,12 +372,6 @@ namespace currency
   template<class t_core>
   int t_currency_protocol_handler<t_core>::handle_new_transaction_from_net(NOTIFY_OR_INVOKE_NEW_TRANSACTIONS::request& arg, NOTIFY_OR_INVOKE_NEW_TRANSACTIONS::response& rsp, currency_connection_context& context, bool is_notify)
   {
-    //do not process requests if it comes from node wich is debugged
-    if (m_debug_ip_address != 0 && context.m_remote_ip == m_debug_ip_address)
-    {
-      rsp.code = API_RETURN_CODE_ACCESS_DENIED;
-      return 1;
-    }
 
     //if(context.m_state != currency_connection_context::state_normal)
     //  return 1;
@@ -485,9 +428,6 @@ namespace currency
   template<class t_core> 
   int t_currency_protocol_handler<t_core>::handle_request_get_objects(int command, NOTIFY_REQUEST_GET_OBJECTS::request& arg, currency_connection_context& context)
   {
-    //do not process requests if it comes from node wich is debugged
-    if (m_debug_ip_address != 0 && context.m_remote_ip == m_debug_ip_address)
-      return 1;
 
     LOG_PRINT_L2("[HANDLE]NOTIFY_REQUEST_GET_OBJECTS: arg.blocks.size() = " << arg.blocks.size() << ", arg.txs.size()="<< arg.txs.size());
     LOG_PRINT_L3("[HANDLE]NOTIFY_REQUEST_GET_OBJECTS: " << ENDL << currency::print_kv_structure(arg));
@@ -547,9 +487,6 @@ namespace currency
     }
     --context.m_priv.m_expected_NOTIFY_RESPONSE_GET_OBJECTS_count;
 
-    //do not process requests if it comes from node wich is debugged
-    if (m_debug_ip_address != 0 && context.m_remote_ip == m_debug_ip_address)
-      return 1;    
 
     LOG_PRINT_L2("[HANDLE]NOTIFY_RESPONSE_GET_OBJECTS: arg.blocks.size()=" << arg.blocks.size() << ", arg.missed_ids.size()=" << arg.missed_ids.size() << ", arg.txs.size()=" << arg.txs.size());
     LOG_PRINT_L3("[HANDLE]NOTIFY_RESPONSE_GET_OBJECTS: " << ENDL << currency::print_kv_structure(arg));
@@ -742,9 +679,6 @@ namespace currency
   template<class t_core>
   int t_currency_protocol_handler<t_core>::handle_request_chain(int command, NOTIFY_REQUEST_CHAIN::request& arg, currency_connection_context& context)
   {
-    //do not process requests if it comes from node wich is debugged
-    if (m_debug_ip_address != 0 && context.m_remote_ip == m_debug_ip_address)
-      return 1;
 
     if (arg.block_ids.size() > CURRENCY_NOTIFY_REQUEST_CHAIN_MAX_BLOCKS_COUNT)
     {
@@ -962,14 +896,12 @@ namespace currency
   //------------------------------------------------------------------------------------------------------------------------
   #define TIME_SYNC_DELTA_RING_BUFFER_SIZE         8
   #define TIME_SYNC_DELTA_TO_LOCAL_MAX_DIFFERENCE  (60 * 5)               // max acceptable difference between time delta median among peers and local time (seconds)
-  #define TIME_SYNC_NTP_TO_LOCAL_MAX_DIFFERENCE    (60 * 5)               // max acceptable difference between NTP time and local time (seconds)
 
   template<class t_core>
   bool t_currency_protocol_handler<t_core>::add_time_delta_and_check_time_sync(int64_t time_delta)
   {
     CRITICAL_REGION_LOCAL(m_time_deltas_lock);
 
-    auto get_core_time = [this] { return m_core.get_blockchain_storage().get_core_runtime_config().get_core_time(); };
 
     m_time_deltas.push_back(time_delta);
     while (m_time_deltas.size() > TIME_SYNC_DELTA_RING_BUFFER_SIZE)
@@ -982,57 +914,15 @@ namespace currency
 
     m_last_median2local_time_difference = epee::misc_utils::median(time_deltas_copy);
     LOG_PRINT_MAGENTA("TIME: network time difference is " << m_last_median2local_time_difference << " (max is " << TIME_SYNC_DELTA_TO_LOCAL_MAX_DIFFERENCE << ")", ((m_last_median2local_time_difference >= 3) ? LOG_LEVEL_2 : LOG_LEVEL_3));
-    if (std::abs(m_last_median2local_time_difference) > TIME_SYNC_DELTA_TO_LOCAL_MAX_DIFFERENCE)
-    {
-      // treat as error getting ntp time
-      if (m_disable_ntp)
-      {
-        LOG_PRINT_RED("TIME: network time difference is " << m_last_median2local_time_difference << " (max is " << TIME_SYNC_DELTA_TO_LOCAL_MAX_DIFFERENCE << ") while NTP is disabled", LOG_LEVEL_0);
-        return false;
-      }
-      int64_t ntp_time = tools::get_ntp_time();
-      LOG_PRINT_L2("NTP: received time " << ntp_time << " (" << epee::misc_utils::get_time_str_v2(ntp_time) << "), diff: " << std::showpos << get_core_time() - ntp_time);
-      if (ntp_time == 0)
-      {
-        // error geting ntp time
-        LOG_PRINT_RED("TIME: network time difference is " << m_last_median2local_time_difference << " (max is " << TIME_SYNC_DELTA_TO_LOCAL_MAX_DIFFERENCE << ") but NTP servers did not respond", LOG_LEVEL_0);
-        return false;
-      }
-
-      // got ntp time correctly
-      // update local time, because getting ntp time could be time consuming
-      uint64_t local_time_2 = get_core_time();
-      m_last_ntp2local_time_difference = local_time_2 - ntp_time;
-      if (std::abs(m_last_ntp2local_time_difference) > TIME_SYNC_NTP_TO_LOCAL_MAX_DIFFERENCE)
-      {
-        // local time is out of sync
-        LOG_PRINT_RED("TIME: network time difference is " << m_last_median2local_time_difference << " (max is " << TIME_SYNC_DELTA_TO_LOCAL_MAX_DIFFERENCE << "), NTP time difference is " <<
-          m_last_ntp2local_time_difference << " (max is " << TIME_SYNC_NTP_TO_LOCAL_MAX_DIFFERENCE << ")", LOG_LEVEL_0);
-        return false;
-      }
-
-      // NTP time is OK
-      LOG_PRINT_YELLOW("TIME: network time difference is " << m_last_median2local_time_difference << " (max is " << TIME_SYNC_DELTA_TO_LOCAL_MAX_DIFFERENCE << "), NTP time difference is " <<
-        m_last_ntp2local_time_difference << " (max is " << TIME_SYNC_NTP_TO_LOCAL_MAX_DIFFERENCE << ")", LOG_LEVEL_1);
-    }
-
-    return true;
+    return std::abs(m_last_median2local_time_difference) <= TIME_SYNC_DELTA_TO_LOCAL_MAX_DIFFERENCE;
   }
   //------------------------------------------------------------------------------------------------------------------------
   template<class t_core>
-  bool t_currency_protocol_handler<t_core>::get_last_time_sync_difference(int64_t& last_median2local_time_difference, int64_t& last_ntp2local_time_difference)
+  bool t_currency_protocol_handler<t_core>::get_last_time_sync_difference(int64_t& difference)
   {
     CRITICAL_REGION_LOCAL(m_time_deltas_lock);
-    last_median2local_time_difference = m_last_median2local_time_difference;
-    last_ntp2local_time_difference = m_last_ntp2local_time_difference;
-
-    return !(std::abs(m_last_median2local_time_difference) > TIME_SYNC_DELTA_TO_LOCAL_MAX_DIFFERENCE && std::abs(m_last_ntp2local_time_difference) > TIME_SYNC_NTP_TO_LOCAL_MAX_DIFFERENCE);
-  }
-  template<class t_core>
-  void t_currency_protocol_handler<t_core>::set_to_debug_mode(uint32_t ip)
-  {
-    m_debug_ip_address = ip;
-    LOG_PRINT_L0("debug mode is set for IP " << epst::get_ip_string_from_int32(m_debug_ip_address));
+    difference = m_last_median2local_time_difference;
+    return std::abs(difference) <= TIME_SYNC_DELTA_TO_LOCAL_MAX_DIFFERENCE;
   }
   //------------------------------------------------------------------------------------------------------------------------
   template<class t_core> 
@@ -1049,9 +939,6 @@ namespace currency
     
 
 
-    //do not process requests if it comes from node wich is debugged
-    if (m_debug_ip_address != 0 && context.m_remote_ip == m_debug_ip_address)
-      return 1;
 
     LOG_PRINT_L2("[HANDLE]NOTIFY_RESPONSE_CHAIN_ENTRY: m_block_ids.size()=" << arg.m_block_ids.size() 
       << ", m_start_height=" << arg.start_height << ", m_total_height=" << arg.total_height);
@@ -1134,57 +1021,10 @@ namespace currency
 #endif
   }
   //------------------------------------------------------------------------------------------------------------------------
-  template<class t_core>
-  void t_currency_protocol_handler<t_core>::on_hardfork_activated(size_t hardfork_id)
-  {
-    check_all_client_versions_are_okay();
-  }
   //------------------------------------------------------------------------------------------------------------------------
-  template<class t_core>
-  bool t_currency_protocol_handler<t_core>::is_remote_client_version_allowed(int build_number, size_t min_allowed_build_number /*= SIZE_MAX*/) const
-  {
-    if (min_allowed_build_number == SIZE_MAX)
-      min_allowed_build_number = m_core.get_blockchain_storage().get_core_runtime_config().get_min_allowed_build_version_for_height(m_core.get_top_block_height() + 1);
-
-    if (build_number < static_cast<int>(min_allowed_build_number))
-      return false;
-
-    return true;
-  }
   //------------------------------------------------------------------------------------------------------------------------
-  template<class t_core>
-  bool t_currency_protocol_handler<t_core>::is_remote_client_version_allowed(const std::string& client_version) const
-  {
-    int major = -1, minor = -1, revision = -1, build_number = -1;
-    std::string commit_id;
-    bool dirty = false;
-    if (!tools::parse_client_version(client_version, major, minor, revision, build_number, commit_id, dirty))
-      return false;
-
-    return is_remote_client_version_allowed(build_number);
-  }
   //------------------------------------------------------------------------------------------------------------------------
-  template<class t_core>
-  bool t_currency_protocol_handler<t_core>::is_hardfork_active(size_t hardfork_id) const
-  {
-    return m_core.get_blockchain_storage().is_hardfork_active(hardfork_id);
-  }
   //------------------------------------------------------------------------------------------------------------------------
-  template<class t_core>
-  void t_currency_protocol_handler<t_core>::check_all_client_versions_are_okay()
-  {
-    size_t min_allowed_build_number = m_core.get_blockchain_storage().get_core_runtime_config().get_min_allowed_build_version_for_height(m_core.get_top_block_height() + 1);
-
-    m_p2p->for_each_connection([&](const connection_context& cc, nodetool::peerid_type peer_id)
-      {
-        if (!is_remote_client_version_allowed(cc.m_build_number, min_allowed_build_number))
-        {
-          LOG_PRINT_CC_YELLOW(cc, "client's build number is " << cc.m_build_number << ", which is absolutely not okay in the current hardfork era, prompting us to adjust our connections accordingly.", LOG_LEVEL_0);
-          m_p2p->drop_connection(cc);
-        }
-        return true; // = continue
-      });
-  }
   //-----------------------------------------------------------------------------------------------------------------------  
   template<class t_core>
   std::string t_currency_protocol_handler<t_core>::sync_speed_calculator_t::process_blocks_and_return_speed_str(size_t blocks_count)

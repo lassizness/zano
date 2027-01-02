@@ -9,7 +9,7 @@
 #include <unordered_set>
 #include <vector>
 
-#include "common/db_backend_selector.h"
+#include "common/db_backend_lmdb.h"
 #include "tx_pool.h"
 #include "currency_boost_serialization.h"
 #include "currency_core/currency_config.h"
@@ -20,7 +20,6 @@
 #include "warnings.h"
 #include "crypto/hash.h"
 #include "profile_tools.h"
-#include "common/db_backend_selector.h"
 #include "tx_semantic_validation.h"
 
 DISABLE_VS_WARNINGS(4244 4345 4503) //'boost::foreach_detail_::or_' : decorated name length exceeded, name was truncated
@@ -61,38 +60,6 @@ namespace currency
 
   }
 
-  bool tx_memory_pool::is_valid_contract_finalization_tx(const transaction &tx)const
-  {
-    if (tx.vin.size() != 1 || tx.vin[0].type() != typeid(txin_multisig))
-    {
-      return false;
-    }
-
-    const txin_multisig& ms_in = boost::get<const txin_multisig>(tx.vin[0]);
-    crypto::hash related_tx_id = null_hash; uint64_t out_no = 0;    
-    if (!m_blockchain.get_multisig_id_details(ms_in.multisig_out_id, related_tx_id, out_no))
-    {
-      LOG_ERROR("Related multisig tx not found, multisig_out_id=" << ms_in.multisig_out_id);
-      return false;
-    }
-    
-    auto related_tx_ptr = m_blockchain.get_tx_chain_entry(related_tx_id);
-    if (!related_tx_ptr)
-    {
-      LOG_ERROR("Tx "  << related_tx_id << " related to multisig id " << ms_in.multisig_out_id
-        << "(discovered by reviewing tx " << get_transaction_hash(tx) <<") tx not found in blockchain, multisig_out_id=" << ms_in.multisig_out_id);
-      return false;
-    }
-    
-    if (get_tx_fee(tx) < get_tx_fee(related_tx_ptr->tx))
-    {
-      LOG_ERROR("Tx " << get_transaction_hash(tx) << " fee=" << get_tx_fee(tx) << " less then parent multisig tx " << related_tx_id << " fee= " << get_tx_fee(related_tx_ptr->tx));
-      return false;
-    }
-
-    return true;
-  }
-  //---------------------------------------------------------------------------------
   bool tx_memory_pool::check_tx_fee(const transaction &tx, uint64_t amount_fee) const
   {
     if (amount_fee < m_blockchain.get_core_runtime_config().tx_pool_min_fee)
@@ -104,35 +71,11 @@ namespace currency
   //---------------------------------------------------------------------------------
   bool tx_memory_pool::add_tx(const transaction &tx, const crypto::hash &id, uint64_t blob_size, tx_verification_context& tvc, bool kept_by_block, bool from_core)
   {
-    // ------------------ UNSECURE CODE FOR TESTS ---------------------
-    if (m_unsecure_disable_tx_validation_on_addition)
-    {
-      uint64_t tx_fee = 0;
-      CHECK_AND_ASSERT_MES(get_tx_fee(tx, tx_fee), false, "get_tx_fee failed");
-      do_insert_transaction(tx, id, blob_size, kept_by_block, tx_fee, null_hash, 0);
-      tvc.m_added_to_pool = true;
-      tvc.m_should_be_relayed = true;
-      tvc.m_verification_failed = false;
-      tvc.m_verification_impossible = false;
-      return true;
-    }
-    // ---------------- END OF UNSECURE CODE FOR TESTS -------------------
-
     bool r = false;
 
     // defaults
     tvc.m_added_to_pool = false;
     tvc.m_verification_failed = true;
-
-    if (!kept_by_block && !from_core && m_blockchain.is_in_checkpoint_zone())
-    {
-      // BCS is in CP zone, tx verification is impossible until it gets synchronized
-      tvc.m_added_to_pool = false;
-      tvc.m_should_be_relayed = false;
-      tvc.m_verification_failed = false;
-      tvc.m_verification_impossible = true;
-      return false;
-    }
 
     if (!kept_by_block && !from_core && m_db_transactions.size() > CURRENCY_MEMPOOL_MAX_TX_COUT)
     {
@@ -145,8 +88,8 @@ namespace currency
     }
 
 
-    r = m_blockchain.validate_tx_for_hardfork_specific_terms(tx, id);
-    CHECK_AND_ASSERT_MES(r, false, "Transaction " << id <<" doesn't fit current hardfork");
+    r = m_blockchain.validate_native_transaction(tx, id);
+    CHECK_AND_ASSERT_MES(r, false, "Transaction " << id <<" doesn't fit native transaction rules");
 
     TIME_MEASURE_START_PD(tx_processing_time);
     TIME_MEASURE_START_PD(check_inputs_types_supported_time);
@@ -205,36 +148,20 @@ namespace currency
       //transaction spam protection, soft rule
       if (!check_tx_fee(tx, tx_fee))
       {
-        //if (is_valid_contract_finalization_tx(tx))
-        //{
-          // that means tx has less fee then allowed by current tx pull rules, but this transaction is actually 
-          // a finalization of contract, and template of this contract finalization tx was prepared actually before 
-          // fee rules had been changed, so it's ok, let it in.
-        //}
-        //else
-        {
-          // this tx has no fee 
           LOG_PRINT_RED_L0("Transaction " << id << " has too small fee: " << print_money_brief(tx_fee) << ", minimum fee: " << print_money_brief(m_blockchain.get_core_runtime_config().tx_pool_min_fee));
           tvc.m_verification_failed = false;
           tvc.m_should_be_relayed = false;
           tvc.m_added_to_pool = false;
           return true;
-        }
       }
 
-      // check tx multisig inputs/output against tx in the pool and in the blockchain
-      if (!check_tx_multisig_ins_and_outs(tx, true))
-      {
-        tvc.m_verification_failed = true;
-        return false;
-      }
     }
     TIME_MEASURE_FINISH_PD(check_keyimages_ws_ms_time);
 
     TIME_MEASURE_START_PD(check_inputs_time);
     blockchain_storage::check_tx_inputs_context ctic{};
     ctic.calculate_max_used_block_id = true;
-    ctic.check_hf4_coinage_rule = false;
+    ctic.check_coinage_rule = false;
     bool ch_inp_res = m_blockchain.check_tx_inputs(tx, id, ctic);
     if (!ch_inp_res && !kept_by_block && !from_core)
     {
@@ -246,18 +173,17 @@ namespace currency
 
     if (!from_core)
     {
-      if (tx.version > TRANSACTION_VERSION_PRE_HF4)
       {
-        TIME_MEASURE_START_PD(check_post_hf4_balance);
+        TIME_MEASURE_START_PD(check_native_balance);
         r = check_tx_balance(tx, id);
-        CHECK_AND_ASSERT_MES_CUSTOM(r, false, { tvc.m_verification_failed = true; }, "post-HF4 tx: balance proof is invalid");
-        TIME_MEASURE_FINISH_PD(check_post_hf4_balance);
+        CHECK_AND_ASSERT_MES_CUSTOM(r, false, { tvc.m_verification_failed = true; }, "native transaction: balance proof is invalid");
+        TIME_MEASURE_FINISH_PD(check_native_balance);
 
         r = process_type_in_variant_container_and_make_sure_its_unique<asset_descriptor_operation>(tx.extra, [&](const asset_descriptor_operation& ado) {
           asset_op_verification_context avc = { tx, id, ado, m_blockchain.get_top_block_height() + 1 };
           return m_blockchain.validate_asset_operation(avc, m_blockchain.get_current_blockchain_size());
           }, true);
-        CHECK_AND_ASSERT_MES_CUSTOM(r, false, { tvc.m_verification_failed = true; }, "post-HF4 tx: asset operation is invalid");
+        CHECK_AND_ASSERT_MES_CUSTOM(r, false, { tvc.m_verification_failed = true; }, "native transaction: asset operation is invalid");
       }
     }
 
@@ -277,7 +203,7 @@ namespace currency
       << "/" << m_performance_data.validate_alias_time.get_last_val()
       << "/" << m_performance_data.check_keyimages_ws_ms_time.get_last_val()
       << "/" << m_performance_data.check_inputs_time.get_last_val()
-      << "/b"<< m_performance_data.check_post_hf4_balance.get_last_val()
+      << "/b"<< m_performance_data.check_native_balance.get_last_val()
       << "/" << m_performance_data.begin_tx_time.get_last_val()
       << "/" << m_performance_data.update_db_time.get_last_val()
       << "/" << m_performance_data.db_commit_time.get_last_val()
@@ -380,63 +306,61 @@ namespace currency
   bool tx_memory_pool::validate_alias_info(const transaction& tx, bool is_in_block) const
   {
     LOCAL_READONLY_TRANSACTION();
-    extra_alias_entry eai = AUTO_VAL_INIT(eai);
-
-    bool r = false;
-    bool found = handle_2_alternative_types_in_variant_container<extra_alias_entry, extra_alias_entry_old>(tx.extra, [this, &r, &tx, is_in_block](const extra_alias_entry& eai) {
-      //check in blockchain
-      extra_alias_entry eai2 = AUTO_VAL_INIT(eai2);
-      bool already_have_alias_registered = m_blockchain.get_alias_info(eai.m_alias, eai2);
-      //size_t alias_size = eai.m_alias.size();
-      
-      if (!is_in_block  && !eai.m_sign.size() && already_have_alias_registered)
+    const extra_alias_entry* alias = nullptr;
+    for (const auto& entry : tx.extra)
+    {
+      if (const auto* current = boost::get<extra_alias_entry>(&entry))
       {
-        LOG_PRINT_L0("Alias \"" << eai.m_alias  << "\" already registered in blockchain, transaction rejected");
-        r = false;
-        return false; // stop handling
+        CHECK_AND_ASSERT_MES(alias == nullptr, false, "Duplicate alias entry");
+        alias = current;
       }
+    }
+    if (!alias)
+      return true;
+    const auto& eai = *alias;
 
-#ifndef TESTNET
-      std::string prev_alias = m_blockchain.get_alias_by_address(eai.m_address);
-      if (!is_in_block && !eai.m_sign.size() &&
-        prev_alias.size())
+    //check in blockchain
+    extra_alias_entry eai2 = AUTO_VAL_INIT(eai2);
+    bool already_have_alias_registered = m_blockchain.get_alias_info(eai.m_alias, eai2);
+    //size_t alias_size = eai.m_alias.size();
+    
+    if (!is_in_block  && !eai.m_sign.size() && already_have_alias_registered)
+    {
+      LOG_PRINT_L0("Alias \"" << eai.m_alias  << "\" already registered in blockchain, transaction rejected");
+      return false;
+    }
+
+    std::string prev_alias = m_blockchain.get_alias_by_address(eai.m_address);
+    if (!is_in_block && !eai.m_sign.size() &&
+      prev_alias.size())
+    {
+      LOG_PRINT_L0("Address \"" << get_account_address_as_str(eai.m_address)  
+        << "\" already registered with \""<< prev_alias 
+        << "\" alias in blockchain (new alias: \"" << eai.m_alias  << "\"), transaction rejected");
+      return false;
+    }
+
+    if (!is_in_block)
+    {
+      if (m_db_alias_names.get(eai.m_alias))
       {
-        LOG_PRINT_L0("Address \"" << get_account_address_as_str(eai.m_address)  
-          << "\" already registered with \""<< prev_alias 
-          << "\" alias in blockchain (new alias: \"" << eai.m_alias  << "\"), transaction rejected");
-        r = false;
-        return false; // stop handling
+        LOG_PRINT_L0("Alias \"" << eai.m_alias << "\" already in transaction pool, transaction rejected");
+        return false;
       }
-#endif
-
-      if (!is_in_block)
+      if (m_db_alias_addresses.get(eai.m_address))
       {
-        if (m_db_alias_names.get(eai.m_alias))
-        {
-          LOG_PRINT_L0("Alias \"" << eai.m_alias << "\" already in transaction pool, transaction rejected");
-          r = false;
-          return false; // stop handling
-        }
-        if (m_db_alias_addresses.get(eai.m_address))
-        {
-          LOG_PRINT_L0("Alias \"" << eai.m_alias << "\" already in transaction pool by it's address(" << get_account_address_as_str(eai.m_address) << ") , transaction rejected");
-          r = false;
-          return false; // stop handling
-        }
-        //validate alias reward
-        if (!m_blockchain.prevalidate_alias_info(tx, eai))
-        {
-          LOG_PRINT_L0("Alias \"" << eai.m_alias << "\" reward validation failed, transaction rejected");
-          r = false;
-          return false; // stop handling
-        }
+        LOG_PRINT_L0("Alias \"" << eai.m_alias << "\" already in transaction pool by it's address(" << get_account_address_as_str(eai.m_address) << ") , transaction rejected");
+        return false;
       }
+      //validate alias reward
+      if (!m_blockchain.prevalidate_alias_info(tx, eai))
+      {
+        LOG_PRINT_L0("Alias \"" << eai.m_alias << "\" reward validation failed, transaction rejected");
+        return false;
+      }
+    }
 
-      r = true;
-      return true; // continue handling
-    });
-
-    return !found || r; // if found, r must be true for success
+    return true;
   }
   //---------------------------------------------------------------------------------
   bool tx_memory_pool::add_tx(const transaction &tx, tx_verification_context& tvc, bool kept_by_block, bool from_core)
@@ -595,7 +519,8 @@ namespace currency
       trbi.id = epee::string_tools::pod_to_hex(h);
       trbi.fee = tx_entry.fee;
       trbi.sz = tx_entry.blob_size;
-      trbi.total_amount = get_outs_money_amount(tx_entry.tx);
+      trbi.total_amount = 0;
+      trbi.total_amount_known = false;
       return true;
     });
 
@@ -667,7 +592,8 @@ namespace currency
       trbi.sz = ptei->blob_size;
       trbi.id = id_str;
       trbi.fee = ptei->fee;
-      trbi.total_amount = get_outs_money_amount(ptei->tx);
+      trbi.total_amount = 0;
+      trbi.total_amount_known = false;
     }
     return true;
   }
@@ -953,7 +879,7 @@ namespace currency
         return false;//we already sure that this tx is broken for this height
 
       blockchain_storage::check_tx_inputs_context ctic{};
-      ctic.check_hf4_coinage_rule = false;
+      ctic.check_coinage_rule = false;
       if(!m_blockchain.check_tx_inputs(txd.tx, id, ctic))
       {
         txd.last_failed_height = m_blockchain.get_top_block_height();
@@ -974,7 +900,7 @@ namespace currency
           return false;
         //check ring signature again, it is possible (with very small chance) that this transaction become again valid
         blockchain_storage::check_tx_inputs_context ctic{};
-        ctic.check_hf4_coinage_rule = false;
+        ctic.check_coinage_rule = false;
         if(!m_blockchain.check_tx_inputs(txd.tx, id, ctic))
         {
           txd.last_failed_height = m_blockchain.get_top_block_height();
@@ -986,7 +912,7 @@ namespace currency
       }
     }
 
-    if (txd.tx.version > TRANSACTION_VERSION_PRE_HF4 && m_blockchain.get_current_blockchain_size() < txd.max_used_block_height + CURRENCY_HF4_MANDATORY_MIN_COINAGE) // coinage rule since HF4, s.a. scan_outputkeys_for_indexes()
+    if (m_blockchain.get_current_blockchain_size() < txd.max_used_block_height + CURRENCY_NATIVE_MIN_COINAGE) // native coinage rule, s.a. scan_outputkeys_for_indexes()
       return false;
 
     //if we here, transaction seems valid, but, anyway, check for key_images collisions with blockchain, just to be sure
@@ -996,8 +922,6 @@ namespace currency
     }
       
 
-    if (!check_tx_multisig_ins_and_outs(txd.tx, false))
-      return false;
 
     //transaction is ok.
     return true;
@@ -1144,12 +1068,11 @@ namespace currency
     uint64_t best_money;
 
     size_t blob_reserved_size = CURRENCY_COINBASE_BLOB_RESERVED_SIZE;
-    if (m_blockchain.is_hardfork_active(ZANO_HARDFORK_06))
     {
-      blob_reserved_size = CURRENCY_COINBASE_BLOB_RESERVED_SIZE_HF6;
+      blob_reserved_size = CURRENCY_NATIVE_COINBASE_BLOB_RESERVED_SIZE;
     }
 
-    if (!get_block_reward(pos, median_size, blob_reserved_size, already_generated_coins, best_money, height)) {
+    if (!get_block_reward(median_size, blob_reserved_size, best_money, height)) {
       LOG_ERROR("Block with just a miner transaction is already too large!");
       return false;
     }
@@ -1223,7 +1146,7 @@ namespace currency
       current_fee += tx.second->fee;
 
       uint64_t current_reward;
-      if (!get_block_reward(pos, median_size, current_size + blob_reserved_size, already_generated_coins, current_reward, height))
+      if (!get_block_reward(median_size, current_size + blob_reserved_size, current_reward, height))
       {
         break; // current block size is too big
       }
@@ -1273,17 +1196,9 @@ namespace currency
     db_tx_ptr->commit_transaction();
   }
   //---------------------------------------------------------------------------------
-  bool tx_memory_pool::init(const std::string& config_folder, const boost::program_options::variables_map& vm)
+  bool tx_memory_pool::init(const std::string& config_folder)
   {
-    tools::db::db_backend_selector dbbs;
-    dbbs.init(vm);
-    auto p_backend = dbbs.create_backend();
-    if (!p_backend)
-    {
-      LOG_PRINT_RED_L0("Failed to create db engine");
-      return false;
-    }
-    m_db.reset_backend(p_backend);
+    m_db.reset_backend(std::make_shared<tools::db::lmdb_db_backend>());
     LOG_PRINT_L0("DB ENGINE USED BY POOL: " << m_db.get_backend()->name());
 
     m_config_folder = config_folder;
@@ -1291,15 +1206,7 @@ namespace currency
     uint64_t cache_size_l1 = CACHE_SIZE;
     LOG_PRINT_GREEN("Using pool db file cache size(L1): " << cache_size_l1, LOG_LEVEL_0);
 
-    // remove old incompatible DB
-    const std::string old_db_folder_path = m_config_folder + "/" CURRENCY_POOLDATA_FOLDERNAME_OLD;
-    if (boost::filesystem::exists(epee::string_encoding::utf8_to_wstring(old_db_folder_path)))
-    {
-      LOG_PRINT_YELLOW("Removing old DB in " << old_db_folder_path << "...", LOG_LEVEL_0);
-      boost::filesystem::remove_all(epee::string_encoding::utf8_to_wstring(old_db_folder_path));
-    }
-
-    const std::string db_folder_path = dbbs.get_pool_db_folder_path();
+    const std::string db_folder_path = config_folder + "/" CURRENCY_POOLDATA_FOLDERNAME;
     
     LOG_PRINT_L0("Loading blockchain from " << db_folder_path << "...");
 
@@ -1307,15 +1214,7 @@ namespace currency
     for(size_t loading_attempt_no = 0; loading_attempt_no < 2; ++loading_attempt_no)
     {
       bool res = m_db.open(db_folder_path, cache_size_l1);
-      if (!res)
-      {
-        // if DB could not be opened -- try to remove the whole folder and re-open DB
-        LOG_PRINT_YELLOW("Failed to initialize database in folder: " << db_folder_path << ", first attempt", LOG_LEVEL_0);
-        boost::filesystem::remove_all(epee::string_encoding::utf8_to_wstring(db_folder_path));
-        res = m_db.open(db_folder_path, cache_size_l1);
-        CHECK_AND_ASSERT_MES(res, false, "Failed to initialize database in folder: " << db_folder_path << ", second attempt");
-      }
-
+      CHECK_AND_ASSERT_MES(res, false, "Cannot open pool DB; existing data is not deleted");
       res = m_db_transactions.init(TRANSACTION_POOL_CONTAINER_TRANSACTIONS);
       CHECK_AND_ASSERT_MES(res, false, "Unable to init db container");
       res = m_db_black_tx_list.init(TRANSACTION_POOL_CONTAINER_BLACK_TX_LIST);
@@ -1332,30 +1231,7 @@ namespace currency
       m_db_alias_addresses.set_cache_size(10000);
       m_db_black_tx_list.set_cache_size(1000);
 
-      bool need_reinit = false;
-      if (m_db_storage_major_compatibility_version > 0 && m_db_storage_major_compatibility_version != TRANSACTION_POOL_MAJOR_COMPATIBILITY_VERSION)
-      {
-        need_reinit = true;
-        LOG_PRINT_MAGENTA("Tx pool DB needs reinit because it has major compatibility ver is " << m_db_storage_major_compatibility_version << ", expected: " << TRANSACTION_POOL_MAJOR_COMPATIBILITY_VERSION, LOG_LEVEL_0); 
-      }
-
-      if (need_reinit)
-      {
-        LOG_PRINT_L1("DB at " << db_folder_path << " is about to be deleted and re-created...");
-        m_db_transactions.deinit();
-//        m_db_key_images_set.deinit();
-        m_db_black_tx_list.deinit();
-        m_db_alias_names.deinit();
-        m_db_alias_addresses.deinit();
-        m_db_solo_options.deinit();
-        m_db.close();
-        size_t files_removed = boost::filesystem::remove_all(epee::string_encoding::utf8_to_wstring(db_folder_path));
-        LOG_PRINT_L1(files_removed << " files at " << db_folder_path << " removed");
-
-        // try to re-create DB and re-init containers
-        continue;
-      }
-
+      CHECK_AND_ASSERT_MES(m_db_storage_major_compatibility_version == 0 || m_db_storage_major_compatibility_version == TRANSACTION_POOL_MAJOR_COMPATIBILITY_VERSION, false, "Incompatible pool database; use a new data directory (existing data is not deleted)");
       db_opened_okay = true;
       break;
     }
@@ -1387,7 +1263,7 @@ namespace currency
 
     m_db_transactions.enumerate_items([&](uint64_t i, const crypto::hash& h, const tx_details &tx_entry)
     {
-      if (!m_blockchain.validate_tx_for_hardfork_specific_terms(tx_entry.tx, h))
+      if (!m_blockchain.validate_native_transaction(tx_entry.tx, h))
         invalid_tx_ids.push_back(h);
       return true;
     });
@@ -1398,7 +1274,7 @@ namespace currency
       size_t blob_size = 0;
       uint64_t fee = 0;
       take_tx(id, tx, blob_size, fee);
-      LOG_PRINT_L0("tx " << id << " was incompatible with the hardfork rules and removed");
+      LOG_PRINT_L0("tx " << id << " was incompatible with the native protocol and removed");
     }
   }
   //---------------------------------------------------------------------------------
@@ -1424,100 +1300,6 @@ namespace currency
     return m_blockchain.get_core_runtime_config().get_core_time();
   }
   //---------------------------------------------------------------------------------
-  namespace
-  {
-    struct ms_out_info
-    {
-      crypto::hash multisig_id;
-      size_t input_output_index;
-      bool is_input;
-    };
-  }
-  //---------------------------------------------------------------------------------
-  void collect_multisig_ids_from_tx(const transaction& tx, std::vector<ms_out_info>& result)
-  {
-    result.reserve(tx.vin.size() + tx.vout.size());
-
-    size_t idx = 0;
-    for (const auto& in : tx.vin)
-    {
-      if (in.type() == typeid(txin_multisig))
-        result.push_back(ms_out_info({ boost::get<txin_multisig>(in).multisig_out_id, idx, true }));
-      ++idx;
-    }
-
-    idx = 0;
-    for (const auto& out : tx.vout)
-    {
-      VARIANT_SWITCH_BEGIN(out);
-      VARIANT_CASE_CONST(tx_out_bare, o)
-        if (o.target.type() == typeid(txout_multisig))
-          result.push_back(ms_out_info({ get_multisig_out_id(tx, idx), idx, false }));
-      VARIANT_SWITCH_END();
-      ++idx;
-    }
-  }
-  //---------------------------------------------------------------------------------
-  bool does_tx_have_given_multisig_id(const transaction& tx, const crypto::hash& multisig_id)
-  {
-    for (const auto& in : tx.vin)
-    {
-      if (in.type() == typeid(txin_multisig) && boost::get<txin_multisig>(in).multisig_out_id == multisig_id)
-        return true;
-    }
-
-    size_t idx = 0;
-    for (const auto& out : tx.vout)
-    {
-      VARIANT_SWITCH_BEGIN(out);
-      VARIANT_CASE_CONST(tx_out_bare, o)
-        if (o.target.type() == typeid(txout_multisig) && get_multisig_out_id(tx, idx) == multisig_id)
-          return true;
-      VARIANT_SWITCH_END();
-      ++idx;
-    }
-
-    return false;
-  }
-  //---------------------------------------------------------------------------------
-  bool tx_memory_pool::check_tx_multisig_ins_and_outs(const transaction& tx, bool check_against_pool_txs) const 
-  {
-    
-    LOCAL_READONLY_TRANSACTION();
-    std::vector<ms_out_info> ms_ids;
-    collect_multisig_ids_from_tx(tx, ms_ids);
-
-    for (auto& el : ms_ids)
-    {
-      // check given multisig output against all blockchain's multisig outputs
-      if (!el.is_input && m_blockchain.has_multisig_output(el.multisig_id))
-      {
-        LOG_PRINT_L0("Transaction " << get_transaction_hash(tx) << " : output #" << el.input_output_index << " has multisig id " << el.multisig_id << " that is already in the blockchain");
-        return false;
-      }
-
-      // check given multisig input/output against all transactions in the pool
-      if (check_against_pool_txs)
-      {
-        bool has_found = false;
-        m_db_transactions.enumerate_items([&](uint64_t i, const crypto::hash& h, const tx_details &tx_entry)
-        {
-          if (does_tx_have_given_multisig_id(tx_entry.tx, el.multisig_id))
-          {
-            has_found = true;
-            LOG_PRINT_L0("Transaction " << get_transaction_hash(tx) << (el.is_input ? " : input #" : " : output #") << el.input_output_index << " has multisig id " << el.multisig_id <<
-              " that is already in the pool in tx " << get_transaction_hash(tx_entry.tx));
-            return false;
-          }  
-          return true;
-        });
-        if (has_found)
-          return false;
-      }
-    }
-
-    return true;
-  }
 }
 
 #undef LOG_DEFAULT_CHANNEL 

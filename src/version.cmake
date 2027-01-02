@@ -66,9 +66,6 @@ if("${BRANCH_RET}" STREQUAL "0" AND NOT "${BRANCH_NAME}" STREQUAL "")
     endif()
 endif()
 
-# Add testnet prefix if TESTNET is defined and true.
-if(TESTNET)
-    set(VERSION "testnet-${VERSION}")
-endif()
+
 
 configure_file("src/version.h.in" "${TO}")

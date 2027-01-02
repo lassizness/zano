@@ -17,42 +17,12 @@
 #define VARIANT_OBJ_TYPENAME local_reference_eokcmeokmeokcm.type().name()
 
 /*
-
-usage: 
-
-
-      VARIANT_SWITCH_BEGIN(o);
-      VARIANT_CASE(tx_out_bare, o);
-        
-      VARIANT_CASE_TV(tx_out_zarcanum);
-        //@#@      
-      VARIANT_SWITCH_END();
-
-      VARIANT_SWITCH_BEGIN(o);
-      VARIANT_CASE_CONST(txout_to_key, o);
-      VARIANT_CASE_CONST(txout_multisig, ms);
-      VARIANT_CASE_THROW_ON_OTHER();
-      VARIANT_SWITCH_END();
-
- 
-
-      VARIANT_SWITCH_BEGIN(s);
-      VARIANT_CASE(void_sig, v);
-      VARIANT_CASE(NLSAG_sig, signatures);
-      VARIANT_CASE(zarcanum_sig, s);
-      //@#@
-      VARIANT_CASE_THROW_ON_OTHER();
-      VARIANT_SWITCH_END();
-
-
-      VARIANT_SWITCH_BEGIN(o);
-      VARIANT_CASE(tx_out_bare, o)
-        
-      VARIANT_CASE_TV(tx_out_zarcanum)
-        //@#@
-      VARIANT_CASE_THROW_ON_OTHER();        
-      VARIANT_SWITCH_END();
-
-
+Example:
+  VARIANT_SWITCH_BEGIN(signature);
+  VARIANT_CASE_CONST(ZC_sig, spend);
+    // inspect the spend signature
+  VARIANT_CASE_CONST(zarcanum_sig, stake);
+    // inspect the stake signature
+  VARIANT_CASE_THROW_ON_OTHER();
+  VARIANT_SWITCH_END();
 */
-

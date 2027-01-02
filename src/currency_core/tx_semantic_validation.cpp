@@ -6,7 +6,7 @@
 #include "currency_format_utils_transactions.h"
 #include "misc_log_ex.h"
 #include "currency_config.h"
-#include "hardfork_specific_terms.h"
+#include "native_transaction_terms.h"
 
 namespace currency
 {
@@ -23,21 +23,13 @@ namespace currency
   bool check_tx_inputs_keyimages_diff(const transaction& tx)
   {
     std::unordered_set<crypto::key_image> key_images;
-    std::unordered_set<crypto::hash> multisig_out_ids;
-    crypto::key_image ki{};
-    for(const auto& in_v : tx.vin)
+    for (const auto& in : tx.vin)
     {
-      if (get_key_image_from_txin_v(in_v, ki))
-      {
-        if (!key_images.insert(ki).second)
-          return false;
-      }
-      else if (in_v.type() == typeid(txin_multisig))
-      {
-        const auto& ms_in = boost::get<txin_multisig>(in_v);
-        if (!multisig_out_ids.insert(ms_in.multisig_out_id).second)
-          return false;
-      }
+      if (in.type() == typeid(txin_gen))
+        continue;
+      const auto* zc = boost::get<txin_zc_input>(&in);
+      if (!zc || !key_images.insert(zc->k_image).second)
+        return false;
     }
     return true;
   }
@@ -45,9 +37,9 @@ namespace currency
   bool check_inputs_and_outputs_size(const transaction& tx)
   {
     CHECK_AND_ASSERT_MES(tx.vin.size() != 0, false, "transaction has no inputs");
-    CHECK_AND_ASSERT_MES(tx.version < TRANSACTION_VERSION_POST_HF5 || tx.vin.size() <= CURRENCY_TX_MAX_ALLOWED_INPUTS, false, "transaction has too many inputs = " << tx.vin.size());
+    CHECK_AND_ASSERT_MES(tx.vin.size() <= CURRENCY_TX_MAX_ALLOWED_INPUTS, false, "transaction has too many inputs = " << tx.vin.size());
     
-    const uint64_t tx_max_allowed_outs = tx.version >= TRANSACTION_VERSION_POST_HF4 ? CURRENCY_TX_MAX_ALLOWED_OUTS : CURRENCY_TX_MAX_ALLOWED_OUTS_PRE_HF4;
+    const uint64_t tx_max_allowed_outs = CURRENCY_TX_MAX_ALLOWED_OUTS;
     CHECK_AND_ASSERT_MES(tx.vout.size() <= tx_max_allowed_outs, false, "transaction has too many outputs = " << tx.vout.size());
     
     return true;
@@ -67,23 +59,8 @@ namespace currency
       return false;
     }
 
-    if (tx.hardfork_id >= ZANO_HARDFORK_06)
-    {
-      // consider removing the following call, I think it is redundant -- sowle
-      if (!currency::validate_tx_for_hardfork_specific_terms_types_HF6(tx, tx_id, tx.hardfork_id))
-      { 
-        LOG_PRINT_RED_L0("tx failed hardfork specific terms validation");
-        return false;
-      }
-    }
-    else
-    {
-      if (!check_inputs_types_supported(tx))
-      {
-        LOG_PRINT_RED_L0("tx has unsupported input types");
-        return false;
-      }
-    }
+    CHECK_AND_ASSERT_MES(tx.version == CURRENT_TRANSACTION_VERSION, false, "Unsupported transaction version");
+    CHECK_AND_ASSERT_MES(validate_native_transaction_types(tx), false, "Transaction contains a disallowed type");
 
     if (!additional_inputs_types_validations(tx))
     {
@@ -94,12 +71,6 @@ namespace currency
     if (!check_outs_valid(tx))
     {
       LOG_PRINT_RED_L0("tx has invalid outputs, rejected");
-      return false;
-    }
-
-    if (!check_bare_money_overflow(tx))
-    {
-      LOG_PRINT_RED_L0("tx has money overflow, rejected");
       return false;
     }
 
@@ -114,17 +85,6 @@ namespace currency
     {
       LOG_PRINT_RED_L0("tx has wrong extra, rejected");
       return false;
-    }
-
-    // inexpensive check for pre-HF4 txs
-    // post-HF4 txs balance are being checked in check_tx_balance()
-    if (tx.version <= TRANSACTION_VERSION_PRE_HF4)
-    {
-      if (!check_tx_bare_balance(tx))
-      {
-        LOG_PRINT_RED_L0("tx bare balance check failed");
-        return false;
-      }
     }
 
     return true;

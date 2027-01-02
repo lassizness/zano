@@ -36,25 +36,13 @@ namespace boost
     }
 
     template <class Archive>
-    inline void serialize(Archive &a, currency::account_public_address_old &x, const boost::serialization::version_type ver)
+    inline void serialize(Archive &a, currency::compact_account_public_address &x, const boost::serialization::version_type ver)
     {
       a & x.spend_public_key;
       a & x.view_public_key;
     }
 
-    template <class Archive>
-    inline void serialize(Archive &a, currency::txout_to_key &x, const boost::serialization::version_type ver)
-    {
-      a & x.key;
-      a & x.mix_attr;
-    }
 
-    template <class Archive>
-    inline void serialize(Archive &a, currency::txout_multisig &x, const boost::serialization::version_type ver)
-    {
-      a & x.minimum_sigs;
-      a & x.keys;
-    }
 
     template <class Archive>
     inline void serialize(Archive &a, currency::txin_gen &x, const boost::serialization::version_type ver)
@@ -63,32 +51,9 @@ namespace boost
     }
 
 
-    template <class Archive>
-    inline void serialize(Archive &a, currency::txin_multisig &x, const boost::serialization::version_type ver)
-    {
-
-      a & x.amount;
-      a & x.multisig_out_id;
-      a & x.sigs_count;
-      a & x.etc_details;
-    }
 
 
-    template <class Archive>
-    inline void serialize(Archive &a, currency::txin_to_key &x, const boost::serialization::version_type ver)
-    {
-      a & x.amount;
-      a & x.key_offsets;
-      a & x.k_image;
-      a & x.etc_details;
-    }
 
-    template <class Archive>
-    inline void serialize(Archive &a, currency::tx_out_bare &x, const boost::serialization::version_type ver)
-    {
-      a & x.amount;
-      a & x.target;
-    }
 
     template <class Archive>
     inline void serialize(Archive &a, currency::tx_out_zarcanum &x, const boost::serialization::version_type ver)
@@ -105,30 +70,6 @@ namespace boost
     inline void serialize(Archive &a, currency::tx_comment &x, const boost::serialization::version_type ver)
     {
       a & x.comment;
-    }
-
-    template <class Archive>
-    inline void serialize(Archive &a, currency::tx_payer_old &x, const boost::serialization::version_type ver)
-    {
-      a & x.acc_addr;
-    }
-
-    template <class Archive>
-    inline void serialize(Archive &a, currency::tx_payer &x, const boost::serialization::version_type ver)
-    {
-      a & x.acc_addr;
-    }
-
-    template <class Archive>
-    inline void serialize(Archive &a, currency::tx_receiver_old &x, const boost::serialization::version_type ver)
-    {
-      a & x.acc_addr;
-    }
-
-    template <class Archive>
-    inline void serialize(Archive &a, currency::tx_receiver &x, const boost::serialization::version_type ver)
-    {
-      a & x.acc_addr;
     }
 
     template <class Archive>
@@ -174,22 +115,6 @@ namespace boost
     }
 
     template <class Archive>
-    inline void serialize(Archive &a, currency::extra_alias_entry_base_old &x, const boost::serialization::version_type ver)
-    {
-      a & x.m_address;
-      a & x.m_text_comment;
-      a & x.m_view_key;
-      a & x.m_sign;
-    }
-
-    template <class Archive>
-    inline void serialize(Archive &a, currency::extra_alias_entry_old &x, const boost::serialization::version_type ver)
-    {
-      a & x.m_alias;
-      a & static_cast<currency::extra_alias_entry_base_old&>(x);
-    }
-
-    template <class Archive>
     inline void serialize(Archive &a, currency::signed_parts &x, const boost::serialization::version_type ver)
     {
       a & x.n_outs;
@@ -222,18 +147,6 @@ namespace boost
     }
 
     template <class Archive>
-    inline void serialize(Archive &a, currency::etc_tx_details_unlock_time &at, const boost::serialization::version_type ver)
-    {
-      a & at.v;
-    }
-
-    template <class Archive>
-    inline void serialize(Archive &a, currency::etc_tx_details_unlock_time2 &at, const boost::serialization::version_type ver)
-    {
-      a & at.unlock_time_array;
-    }
-
-    template <class Archive>
     inline void serialize(Archive &a, currency::etc_tx_details_expiration_time &at, const boost::serialization::version_type ver)
     {
       a & at.v;
@@ -245,11 +158,6 @@ namespace boost
       a & at.v;
     }
 
-    template <class Archive>
-    inline void serialize(Archive &a, currency::etc_tx_time &at, const boost::serialization::version_type ver)
-    {
-      a & at.v;
-    }
 
     template <class Archive>
     inline void serialize(Archive &a, currency::etc_tx_flags16_t&at, const boost::serialization::version_type ver)
@@ -261,7 +169,7 @@ namespace boost
     template <class Archive>
     inline void serialize(Archive &a, currency::block &b, const boost::serialization::version_type ver)
     {
-      if (ver < CURRENT_BLOCK_ARCHIVE_VER)
+      if (ver != CURRENT_BLOCK_ARCHIVE_VER)
       {
         throw std::runtime_error("wrong block serialization version");
       }
@@ -277,13 +185,6 @@ namespace boost
     }
 
     
-    template <class Archive>
-      inline void serialize(Archive &a, currency::ref_by_id &o, const boost::serialization::version_type ver)
-    {
-      a & o.tx_id;
-      a & o.n;
-    }
-
 
   }
 }

@@ -139,18 +139,14 @@ namespace currency
   {
     uint64_t current_height;          // height of the top block + 1
     crypto::hash  top_id;
-    uint64_t last_checkpoint_height;
     uint64_t core_time;
     std::string client_version;
-    bool non_pruning_mode_enabled;
 
     BEGIN_KV_SERIALIZE_MAP()
       KV_SERIALIZE(current_height)
       KV_SERIALIZE_VAL_POD_AS_BLOB(top_id)
-      KV_SERIALIZE(last_checkpoint_height)
       KV_SERIALIZE(core_time)
       KV_SERIALIZE(client_version)
-      KV_SERIALIZE(non_pruning_mode_enabled)
     END_KV_SERIALIZE_MAP()
   };
 

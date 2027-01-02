@@ -25,8 +25,6 @@
 #include "wallet/wallet_rpc_server.h"
 #include "version.h"
 #include "string_coding.h"
-#include "wallet/wrap_service.h"
-#include "common/general_purpose_commands_defs.h"
 #include "common/mnemonic-encoding.h"
 #include "wallet/wallet_helpers.h"
 
@@ -69,7 +67,7 @@ namespace ph = boost::placeholders;
           { \
             auto writer = fail_msg_writer(); \
             writer << "not enough outputs for specified mixin_count = " << e.mixin_count() << ":"; \
-            for (const currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount& outs_for_amount : e.scanty_outs()) \
+            for (const currency::confidential_decoy_data::outs_for_amount& outs_for_amount : e.scanty_outs()) \
             { \
               writer << "\noutput amount = " << print_money(outs_for_amount.amount) << ", fount outputs to mix = " << outs_for_amount.outs.size(); \
             } \
@@ -126,7 +124,6 @@ namespace
   const command_line::arg_descriptor<std::string>   arg_daemon_address  ("daemon-address", "Use daemon instance at <host>:<port>", "");
   const command_line::arg_descriptor<std::string>   arg_daemon_host  ("daemon-host", "Use daemon instance at host <arg> instead of localhost", "");
   const command_line::arg_descriptor<std::string>   arg_password  ("password", "Wallet password");
-  const command_line::arg_descriptor<bool>          arg_allow_weak_password  ( "allow-weak-password", "Allow setting a wallet password that doesn't meet the password policy");
   const command_line::arg_descriptor<bool>          arg_dont_refresh  ( "no-refresh", "Do not refresh after load");
   const command_line::arg_descriptor<bool>          arg_dont_set_date  ( "no-set-creation-date", "Do not set wallet creation date", false);
   const command_line::arg_descriptor<int>           arg_daemon_port  ("daemon-port", "Use daemon instance at port <arg> instead of default", 0);
@@ -142,7 +139,6 @@ namespace
   const command_line::arg_descriptor<std::string>   arg_voting_config_file("voting-config-file", "Set voting config instead of getting if from daemon", "");
   const command_line::arg_descriptor<bool>          arg_no_password_confirmations("no-password-confirmation", "Enable/Disable password confirmation for transactions", false);
   const command_line::arg_descriptor<bool>          arg_seed_doctor("seed-doctor", "Experimental: if your seed is not working for recovery this is likely because you've made a mistake whene you were doing back up(typo, wrong words order, missing word). This experimental code will attempt to recover seed phrase from with few approaches.");
-  const command_line::arg_descriptor<bool>          arg_no_whitelist("no-white-list", "Do not load white list from interned.");
   const command_line::arg_descriptor<std::string>   arg_restore_ki_in_wo_wallet("restore-ki-in-wo-wallet", "Watch-only missing key images restoration. Please, DON'T use it unless you 100% sure of what are you doing.", "");
   const command_line::arg_descriptor<bool>          arg_resync_and_exit("resync-and-exit", "Resync the wallet, keeping tx keys (but clearing pending key images for watch-only wallets!). Exit when done.", "");
   const command_line::arg_descriptor<bool>          arg_no_idle_unlock_spent("no-idle-unlock-utxo", "Do not unlock utxo that looks like it should be unlocked(marked as spent but no unconfirmed tx that spends it).");
@@ -336,7 +332,7 @@ simple_wallet::simple_wallet()
   m_cmd_binder.set_handler("incoming_counts", boost::bind(&simple_wallet::show_incoming_transfers_counts, this, ph::_1), "incoming_transfers counts");
   m_cmd_binder.set_handler("list_recent_transfers", boost::bind(&simple_wallet::list_recent_transfers, this, ph::_1), "list_recent_transfers [offset] [count] - Show recent maximum 1000 transfers, offset default = 0, count default = 100 ");
   m_cmd_binder.set_handler("export_recent_transfers", boost::bind(&simple_wallet::export_recent_transfers, this, ph::_1), "list_recent_transfers_tx - Write recent transfer in json to wallet_recent_transfers.txt");
-  m_cmd_binder.set_handler("list_outputs", boost::bind(&simple_wallet::list_outputs, this, ph::_1), "list_outputs [spent|unspent] [ticker=ZANO] [unknown] - Lists all the outputs. The result may be filtered by spent status, asset ticker or unknown asset ids.");
+  m_cmd_binder.set_handler("list_outputs", boost::bind(&simple_wallet::list_outputs, this, ph::_1), "list_outputs [spent|unspent] [ticker=CPDEV] [unknown] - Lists all the outputs. The result may be filtered by spent status, asset ticker or unknown asset ids.");
   m_cmd_binder.set_handler("lo", boost::bind(&simple_wallet::list_outputs, this, ph::_1), "alias for list_outputs");
   m_cmd_binder.set_handler("dump_transfers", boost::bind(&simple_wallet::dump_transfers, this, ph::_1), "dump_transfers - Write  transfers in json to dump_transfers.txt");
   m_cmd_binder.set_handler("dump_keyimages", boost::bind(&simple_wallet::dump_key_images, this, ph::_1), "dump_keyimages - Write  key_images in json to dump_key_images.txt");
@@ -358,7 +354,6 @@ simple_wallet::simple_wallet()
   m_cmd_binder.set_handler("scan_transfers_for_ki", boost::bind(&simple_wallet::scan_transfers_for_ki, this,ph::_1), "Rescan transfers for key image");
   m_cmd_binder.set_handler("print_utxo_distribution", boost::bind(&simple_wallet::print_utxo_distribution, this,ph::_1), "Prints utxo distribution");
   m_cmd_binder.set_handler("sweep_below", boost::bind(&simple_wallet::sweep_below, this,ph::_1), "sweep_below <mixin_count | asset_id> <address|self> <amount_lower_limit> [max_inputs [min_outputs]] - Sweep UTXOs of an asset with amount below the limit to the given address. First arg: integer mixin count (= sweep native coin) or asset_id (= sweep that asset with default mixin). Asset sweeps also consume one native UTXO >= fee to pay the fee. max_inputs and min_outputs can override defaults (~88 and 2 resp.)");
-  m_cmd_binder.set_handler("sweep_bare_outs", boost::bind(&simple_wallet::sweep_bare_outs, this,ph::_1), "sweep_bare_outs - Transfers all bare unspent outputs to itself. Uses several txs if necessary.");
   
   m_cmd_binder.set_handler("address", boost::bind(&simple_wallet::print_address, this,ph::_1), "Show current wallet public address");
   m_cmd_binder.set_handler("integrated_address", boost::bind(&simple_wallet::integrated_address, this,ph::_1), "integrated_address [<payment_id>|<integrated_address] - encodes given payment_id along with wallet's address into an integrated address (random payment_id will be used if none is provided). Decodes given integrated_address into standard address");
@@ -447,16 +442,6 @@ void process_wallet_command_line_params(const po::variables_map& vm, tools::wall
     }
   }
   
-  if (command_line::has_arg(vm, arg_no_whitelist))
-  {
-    wal.set_use_assets_whitelisting(!command_line::get_arg(vm, arg_no_whitelist));
-  }
-  else
-  {
-    wal.set_use_assets_whitelisting(true);
-  }
-  
-
   if (command_line::has_arg(vm, arg_set_timeout))
   {
     wal.set_connectivity_options(command_line::get_arg(vm, arg_set_timeout));
@@ -610,7 +595,6 @@ bool simple_wallet::init(const boost::program_options::variables_map& vm)
   m_password_salt = crypto::rand<uint64_t>();
   m_password_hash = get_hash_from_pass_and_salt(pwd_container.password(), m_password_salt);
 
-  m_allow_weak_password = command_line::has_arg(vm, arg_allow_weak_password);
   bool was_open = false;
   if (!m_generate_new.empty())
   {
@@ -728,13 +712,11 @@ void simple_wallet::handle_command_line(const boost::program_options::variables_
   m_disable_tor     = command_line::get_arg(vm, arg_disable_tor_relay);
   m_voting_config_file = command_line::get_arg(vm, arg_voting_config_file);
   m_no_password_confirmations = command_line::get_arg(vm, arg_no_password_confirmations);  
-  m_no_whitelist = command_line::get_arg(vm, arg_no_whitelist);
   m_restore_ki_in_wo_wallet = command_line::get_arg(vm, arg_restore_ki_in_wo_wallet);
   m_do_not_unlock_reserved_on_idle = command_line::get_arg(vm, arg_no_idle_unlock_spent);
   m_do_resync_and_exit = command_line::get_arg(vm, arg_resync_and_exit);
   m_concise_mode    = command_line::get_arg(vm, arg_concise_mode) == 1;
 
-  m_allow_legacy_payment_id_size = command_line::has_arg(vm, command_line::arg_allow_legacy_payment_id_size);
 } 
 //----------------------------------------------------------------------------------------------------
 
@@ -777,9 +759,9 @@ bool simple_wallet::try_connect_to_daemon()
 //----------------------------------------------------------------------------------------------------
 bool simple_wallet::new_wallet(const string &wallet_file, const std::string& password, bool create_auditable_wallet)
 {
-  if (!m_allow_weak_password && !currency::validate_password(password, WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH))
+  if (!currency::validate_password(password, WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH))
   {
-    fail_msg_writer() << R"(Provided password doesn't meet the password policy. Allowed characters: letters, numbers and ~!?@#$%^&*_+|{}[]()<>:;"'-=/., ; length must be 8..256. Use --allow-weak-password to bypass.)" << ENDL;
+    fail_msg_writer() << R"(Provided password doesn't meet the password policy. Allowed characters: letters, numbers and ~!?@#$%^&*_+|{}[]()<>:;"'-=/., ; length must be 8..256.)" << ENDL;
     return false;
   }
 
@@ -820,9 +802,9 @@ bool simple_wallet::new_wallet(const string &wallet_file, const std::string& pas
 //----------------------------------------------------------------------------------------------------
 bool simple_wallet::restore_wallet(const std::string& wallet_file, const std::string& seed_or_tracking_seed, const std::string& password, bool tracking_wallet, const std::string& seed_password)
 {
-  if (!m_allow_weak_password && !currency::validate_password(password, WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH))
+  if (!currency::validate_password(password, WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH))
   {
-    fail_msg_writer() << R"(Provided password doesn't meet the password policy. Allowed characters: letters, numbers and ~!?@#$%^&*_+|{}[]()<>:;"'-=/., ; length must be 8..256. Use --allow-weak-password to bypass.)" << ENDL;
+    fail_msg_writer() << R"(Provided password doesn't meet the password policy. Allowed characters: letters, numbers and ~!?@#$%^&*_+|{}[]()<>:;"'-=/., ; length must be 8..256.)" << ENDL;
     return false;
   }
 
@@ -882,8 +864,6 @@ bool simple_wallet::restore_wallet(const std::string& wallet_file, const std::st
 //----------------------------------------------------------------------------------------------------
 void simple_wallet::preconfig_wallet_obj()
 {
-  if (m_no_whitelist)
-    m_wallet->set_use_assets_whitelisting(false);
 }
 //
 bool simple_wallet::open_wallet(const string &wallet_file, const std::string& password)
@@ -1023,7 +1003,7 @@ bool simple_wallet::start_mining(const std::vector<std::string>& args)
   }
 
   COMMAND_RPC_START_MINING::response res;
-  bool r = net_utils::invoke_http_json_remote_command2(m_daemon_address + "/start_mining", req, res, m_http_client);
+  bool r = net_utils::invoke_http_json_rpc(m_daemon_address + "/json_rpc", "start_mining", req, res, m_http_client);
   std::string err = interpret_rpc_response(r, res.status);
   if (err.empty())
     success_msg_writer() << "Mining started in daemon";
@@ -1039,7 +1019,7 @@ bool simple_wallet::stop_mining(const std::vector<std::string>& args)
 
   COMMAND_RPC_STOP_MINING::request req;
   COMMAND_RPC_STOP_MINING::response res;
-  bool r = net_utils::invoke_http_json_remote_command2(m_daemon_address + "/stop_mining", req, res, m_http_client);
+  bool r = net_utils::invoke_http_json_rpc(m_daemon_address + "/json_rpc", "stop_mining", req, res, m_http_client);
   std::string err = interpret_rpc_response(r, res.status);
   if (err.empty())
     success_msg_writer() << "Mining stopped in daemon";
@@ -1074,7 +1054,7 @@ std::string print_money_trailing_zeros_replaced_with_spaces(uint64_t amount, siz
 //----------------------------------------------------------------------------------------------------
 std::string simple_wallet::get_asset_info_string(const crypto::public_key& asset_id, uint64_t& decimal_points)
 {
-  std::string result = "ZANO";
+  std::string result = CURRENCY_NAME_ABR;
   decimal_points = CURRENCY_DISPLAY_DECIMAL_POINT;
   if (asset_id != currency::native_coin_asset_id)
   {
@@ -1089,11 +1069,7 @@ std::string simple_wallet::get_asset_info_string(const crypto::public_key& asset
       decimal_points = adb.decimal_point;
       result = adb.ticker;
 
-      if (asset_info_flags & tools::wallet2::aif_whitelisted)
-      {
-        result += "[*]";
-      }
-      else if (asset_info_flags & tools::wallet2::aif_own)
+      if (asset_info_flags & tools::wallet2::aif_own)
       {
         result += "[$]";
       }
@@ -1269,9 +1245,6 @@ bool simple_wallet::print_wti(const tools::wallet_public::wallet_transfer_info& 
   else
     cl = epee::log_space::console_color_magenta;
 
-  std::string payment_id_placeholder;
-  if (wti.tx_wide_payment_id.size())
-    payment_id_placeholder = std::string(", tx_wide_payment_id:") + epee::string_tools::buff_to_hex_nodelimer(wti.tx_wide_payment_id);
 
   static const std::string separator = ", ";
   std::string remote_side;
@@ -1292,12 +1265,12 @@ bool simple_wallet::print_wti(const tools::wallet_public::wallet_transfer_info& 
       << (wti.subtransfers[0].is_income ? "Received " : "Sent    ")
       << print_money(wti.subtransfers[0].amount) << "(fee:" << print_money(wti.fee) << ")  "
       << remote_side
-      << " " << wti.tx_hash << payment_id_placeholder;
+      << " " << wti.tx_hash;
   }else*/
   {
     success_msg_writer(cl) << "[" << wti.transfer_internal_index << "]" << " " << epee::misc_utils::get_time_str_v2(wti.timestamp) << " (fee:" << print_money_brief(wti.fee) << ")  "
       << remote_side
-      << " tx:" << wti.tx_hash << payment_id_placeholder;
+      << " tx:" << wti.tx_hash;
 
     for(auto& stbp : wti.subtransfers_by_pid)
     {
@@ -1716,7 +1689,7 @@ bool simple_wallet::show_payments(const std::vector<std::string> &args)
 
   message_writer() << "                            payment                             \t" <<
     "                          transaction                           \t" <<
-    "  height\t       amount        \tunlock time";
+    "  height\t       amount";
 
   bool payments_found = false;
   for (const std::string& arg : args)
@@ -1746,8 +1719,7 @@ bool simple_wallet::show_payments(const std::vector<std::string> &args)
         arg << '\t' <<
         pd.m_tx_hash << '\t' <<
         std::setw(8) << pd.m_block_height << '\t' <<
-        std::setw(21) << print_money(pd.m_amount) << '\t' <<
-        pd.m_unlock_time;
+        std::setw(21) << print_money(pd.m_amount);
     }
 //     else
 //     {
@@ -1762,32 +1734,20 @@ uint64_t simple_wallet::get_daemon_blockchain_height(std::string& err)
 {
   COMMAND_RPC_GET_HEIGHT::request req{};
   COMMAND_RPC_GET_HEIGHT::response res{};
-  bool r = net_utils::invoke_http_json_remote_command2(m_daemon_address + "/getheight", req, res, m_http_client);
+  bool r = net_utils::invoke_http_json_rpc(m_daemon_address + "/json_rpc", "getheight", req, res, m_http_client);
   err = interpret_rpc_response(r, res.status);
   return res.height;
 }
 //------------------------------------------------------------------------------------------------------------------
-bool simple_wallet::is_freeze_period_active(std::string& err)
+bool simple_wallet::check_whether_tx_send_possible()
 {
   COMMAND_RPC_GET_INFO::request req{};
   COMMAND_RPC_GET_INFO::response res{};
-  bool r = net_utils::invoke_http_json_remote_command2(m_daemon_address + "/getinfo", req, res, m_http_client);
-  err = interpret_rpc_response(r, res.status);
-  return res.pre_hf_tx_freeze_period_active;
-}
-//------------------------------------------------------------------------------------------------------------------
-bool simple_wallet::check_whether_tx_send_possible()
-{
-  std::string err;
-  bool r = is_freeze_period_active(err);
-  if (err.size())
+  bool r = net_utils::invoke_http_json_rpc(m_daemon_address + "/json_rpc", "getinfo", req, res, m_http_client);
+  std::string err = interpret_rpc_response(r, res.status);
+  if (!err.empty())
   {
     fail_msg_writer() << "check_whether_tx_send_possible failed: " << err;
-    return false;
-  }
-  if (r)
-  {
-    fail_msg_writer() << "daemon: pre HF tx freeze period is active now, transaction send is temprary forbidden. You need to wait until the hardfork.";
     return false;
   }
   return true;
@@ -1815,64 +1775,10 @@ bool simple_wallet::show_wallet_bcheight(const std::vector<std::string>& args)
   return true;
 }
 //----------------------------------------------------------------------------------------------------
-bool simple_wallet::validate_wrap_status(uint64_t amount)
+// parse "[<asset_id>:]<address>"
+bool parse_address_str(const std::string& address_arg, std::string& address, crypto::public_key& asset_id)
 {
-  //check if amount is fit erc20 fees and amount left in circulation 
-  epee::net_utils::http::http_simple_client http_client;
-
-  currency::void_struct req = AUTO_VAL_INIT(req);
-  currency::rpc_get_wrap_info_response res = AUTO_VAL_INIT(res);
-  bool r = epee::net_utils::invoke_http_json_remote_command2("http://wrapped.zano.org/api2/get_wrap_info", req, res, http_client, 10000);
-  if (!r)
-  {
-    fail_msg_writer() << "Failed to request wrap status from server, check internet connection";
-    return false;
-  }
-  //check if amount is bigger then erc20 fee
-  uint64_t zano_needed_for_wrap = std::stoll(res.tx_cost.zano_needed_for_erc20);
-  if (amount <= zano_needed_for_wrap)
-  {
-    fail_msg_writer() << "Too small amount to cover ERC20 fee. ERC20 cost is: " 
-      << print_money(zano_needed_for_wrap) << " Zano" <<
-      "($" << res.tx_cost.usd_needed_for_erc20 << ")";
-    return false;
-  }
-  uint64_t unwrapped_coins_left = std::stoll(res.unwraped_coins_left);
-  if (amount > unwrapped_coins_left)
-  {
-    fail_msg_writer() << "Amount is bigger than ERC20 tokens left available: "
-      << print_money(unwrapped_coins_left) << " wZano";
-    return false;
-  }
-  
-  success_msg_writer(false) << "You'll receive estimate " << print_money(amount - zano_needed_for_wrap) << " wZano (" << print_money(zano_needed_for_wrap)<< " Zano will be used to cover ERC20 fee)";
-  success_msg_writer(false) << "Proceed? (yes/no)";
-  while (true)
-  {
-    std::string user_response;
-    std::getline(std::cin, user_response);
-    if (user_response == "yes" || user_response == "y")
-      return true;
-    else if (user_response == "no" || user_response == "n")
-      return false;
-    else {
-      success_msg_writer(false) << "Wrong response, can be \"yes\" or \"no\"";
-    }
-  }
-}
-//----------------------------------------------------------------------------------------------------
-// parse "[[legacy]][<asset_id>:]<address>"
-#define ZANO_ADDRESS_LEGACY_PREFIX "[legacy]"
-bool parse_address_str(const std::string& address_arg, std::string& address, crypto::public_key& asset_id, bool& legacy_prefix)
-{
-  legacy_prefix = false;
   address = address_arg;
-  if (address.find(ZANO_ADDRESS_LEGACY_PREFIX) == 0)
-  {
-    address.erase(0, sizeof(ZANO_ADDRESS_LEGACY_PREFIX) - 1);
-    legacy_prefix = true;
-  }
-
   auto p = address.find(':');
   if (p == std::string::npos)
   {
@@ -1892,8 +1798,6 @@ bool simple_wallet::transfer_impl(const std::vector<std::string> &args_, uint64_
   CONFIRM_WITH_PASSWORD();
   SIMPLE_WALLET_BEGIN_TRY_ENTRY();
 
-  const bool hf4_active = m_wallet->is_in_hardfork_zone(ZANO_HARDFORK_04_ZARCANUM);
-  const bool hf6_active = m_wallet->is_in_hardfork_zone(ZANO_HARDFORK_06);
 
   if (!try_connect_to_daemon())
     return true;
@@ -1917,19 +1821,16 @@ bool simple_wallet::transfer_impl(const std::vector<std::string> &args_, uint64_
   local_args.erase(local_args.begin());
 
   
-  currency::payment_id_t legacy_tx_wide_payment_id;
   std::vector<extra_v> extra;
   vector<currency::tx_destination_entry> dsts;
-  bool wrapped_transaction = false;
   for (size_t i = 0; i < local_args.size(); i += 2) 
   {
     currency::tx_destination_entry de{};
     de.addr.resize(1);    
 
     std::string arg_address;
-    bool legacy_prefix = false;
 
-    if (!parse_address_str(local_args[i], arg_address, de.asset_id, legacy_prefix))
+    if (!parse_address_str(local_args[i], arg_address, de.asset_id))
     {
       fail_msg_writer() << "address is wrong: " << local_args[i];
       return true;
@@ -1961,32 +1862,7 @@ bool simple_wallet::transfer_impl(const std::vector<std::string> &args_, uint64_
 
     currency::payment_id_t embedded_payment_id;
     
-    //check if address looks like wrapped address
-    if (is_address_like_wrapped(arg_address))
-    {
-
-      success_msg_writer(false) << "Address " << arg_address << " recognized as wrapped address, creating wrapping transaction.";
-      success_msg_writer(false) << "This transaction will create wZano (\"Wrapped Zano\") which will be sent to the specified address on the Ethereum network.";
-
-      if (!validate_wrap_status(de.amount))
-      {
-        return true;
-      }
-      //put into service attachment specially encrypted entry which will contain wrap address and network
-      tx_service_attachment sa{};
-      sa.service_id = BC_WRAP_SERVICE_ID;
-      sa.instruction = BC_WRAP_SERVICE_INSTRUCTION_ERC20;
-      sa.flags = TX_SERVICE_ATTACHMENT_ENCRYPT_BODY | TX_SERVICE_ATTACHMENT_ENCRYPT_BODY_ISOLATE_AUDITABLE;
-      sa.body = arg_address;
-      extra.push_back(sa);
-
-      currency::account_public_address acc{};
-      currency::get_account_address_from_str(acc, BC_WRAP_SERVICE_CUSTODY_WALLET);
-      de.addr.front() = acc;
-      wrapped_transaction = true;
-      //encrypt body with a special way
-    }
-    else if (arg_address == "self")
+    if (arg_address == "self")
     {
       de.addr.front() = m_wallet->get_account().get_public_address();
     }
@@ -2003,98 +1879,17 @@ bool simple_wallet::transfer_impl(const std::vector<std::string> &args_, uint64_
       return true;
     }
 
-    //
-    // payment id processing logic (must be consistent with rpc_fill_destinations_helper(), consider code reuse -- sowle)
-    //
-    if (hf6_active)
+    if (!embedded_payment_id.empty() && !currency::convert_payment_id(embedded_payment_id, de.payment_id))
     {
-      if (embedded_payment_id.size() != 0)
-      {
-        if (!legacy_tx_wide_payment_id.empty())
-        {
-          fail_msg_writer() << "payment_id embeded into integrated address " << arg_address << " conflicts with previously set tx-wide payment id (perhaps, from another integrated address)";
-          return true;
-        }
-        uint64_t intrinsic_embeded_payment_id = 0;
-        if (currency::convert_payment_id(embedded_payment_id, intrinsic_embeded_payment_id))
-        {
-          de.payment_id = intrinsic_embeded_payment_id;
-        }
-        else
-        {
-          // it means embedded_payment_id.size() > CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE
-          if (!legacy_prefix)
-          {
-            fail_msg_writer() << "payment_id embeded into integrated address " << arg_address << " is too long, maximum is " << epee::string_tools::num_to_string_fast(CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE) << " bytes";
-            return true;
-          }
-          if (i != 0)
-          {
-            fail_msg_writer() << "long embedded payment id: " << epee::string_tools::buff_to_hex_nodelimer(embedded_payment_id) << " can only be set for the first destination (and so you can use integrated address with long payment id only for the first destination)";
-            return true;
-          }
-          legacy_tx_wide_payment_id = embedded_payment_id;
-        }
-      }
-    }
-    else
-    {
-      // before HF6
-      if (embedded_payment_id.size() != 0)
-      {
-        if (!legacy_prefix && embedded_payment_id.size() > CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE)
-        {
-          fail_msg_writer() << "payment_id embedded into integrated address " << arg_address << " is too long, maximum is " << epee::string_tools::num_to_string_fast(CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE) << " bytes";
-          return true;
-        }
-
-        if (!legacy_tx_wide_payment_id.empty())
-        {
-          fail_msg_writer() << "embedded payment id: " << epee::string_tools::buff_to_hex_nodelimer(embedded_payment_id) << " conflicts with previously set payment id: " << epee::string_tools::buff_to_hex_nodelimer(legacy_tx_wide_payment_id);
-          return true;
-        }
-        if (i != 0)
-        {
-          fail_msg_writer() << "embedded payment id: " << epee::string_tools::buff_to_hex_nodelimer(embedded_payment_id) << " currently can only be set for the first destination (and so you can use integrated address only for the first destination)";
-          return true;
-        }
-        legacy_tx_wide_payment_id = embedded_payment_id;
-      }
+      fail_msg_writer() << "Invalid native payment ID";
+      return true;
     }
 
     dsts.push_back(de);
   }
 
 
-  std::vector<currency::attachment_v> attachments;
-  if (!legacy_tx_wide_payment_id.empty() && !set_payment_id_to_tx(attachments, legacy_tx_wide_payment_id, hf4_active))
-  {
-    fail_msg_writer() << "tx-wide payment id could not be set: \"" << legacy_tx_wide_payment_id << "\"";
-    return true;
-  }
-
-  //currency::transaction tx{};
-  //m_wallet->transfer(dsts, fake_outs_count, 0, fee, extra, attachments, tx);
-  //transfer(dsts, fake_outputs_count, unlock_time, fee, extra, attachments, , , tx);
-  //construct_tx_param ctp = AUTO_VAL_INIT(ctp);
-  //ctp.attachments = attachments;
-  //ctp.crypt_address = currency::get_crypt_address_from_destinations(m_account.get_keys(), dsts);
-  //ctp.dsts = dsts;
-  //ctp.dust_policy = tx_dust_policy(DEFAULT_DUST_THRESHOLD);
-  //ctp.extra = extra;
-  //ctp.fake_outputs_count = fake_outputs_count;
-  //ctp.fee = fee;
-  //ctp.flags = flags;
-  //ctp.shuffle = shuffle;
-  //ctp.split_strategy_id = get_current_split_strategy();
-  //ctp.tx_outs_attr = tx_outs_attr;
-  //ctp.unlock_time = unlock_time;
-  //transfer(ctp, tx, send_to_network, p_unsigned_filename_or_tx_blob_str);
-
-
-
   tools::construct_tx_param ctp{};
-  ctp.attachments = attachments;
   ctp.dsts = dsts;
   ctp.dust_policy = tools::tx_dust_policy(DEFAULT_DUST_THRESHOLD);
   ctp.extra = extra;
@@ -2107,14 +1902,11 @@ bool simple_wallet::transfer_impl(const std::vector<std::string> &args_, uint64_
 
   if (!m_wallet->is_watch_only())
   {
-    if(wrapped_transaction)
-      success_msg_writer(true) << "Transaction successfully sent to wZano custody wallet, id: " << ftx.tx_id << ", " << get_tx_real_blobsize(ftx.tx) << " bytes";
-    else
       success_msg_writer(true) << "Transaction successfully sent, id: " << ftx.tx_id << ", " << get_tx_real_blobsize(ftx.tx) << " bytes";
   }
   else
   {
-    success_msg_writer(true) << "Transaction prepared for signing and saved into \"zano_tx_unsigned\" file, use full wallet to sign transfer and then use \"submit_transfer\" on this wallet to broadcast the transaction to the network";
+    success_msg_writer(true) << "Transaction prepared for signing and saved into \"cryptoplatform_tx_unsigned\" file, use full wallet to sign transfer and then use \"submit_transfer\" on this wallet to broadcast the transaction to the network";
   }  
   SIMPLE_WALLET_CATCH_TRY_ENTRY()
 
@@ -2324,11 +2116,9 @@ bool simple_wallet::integrated_address(const std::vector<std::string> &args)
       return true;
     }
 
-    if (!currency::is_payment_id_size_ok(payment_id, m_allow_legacy_payment_id_size))
+    if (payment_id.empty() || !currency::is_native_payment_id(payment_id))
     {
-      fail_msg_writer() << "payment id is too long: " << payment_id.size() << " bytes, max allowed: "
-        << (m_allow_legacy_payment_id_size ? BC_PAYMENT_ID_SERVICE_SIZE_MAX : CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE)
-        << " bytes";
+      fail_msg_writer() << "Payment ID must be exactly 8 bytes and must not be all zero";
       return true;
     }
     success_msg_writer(false) << "this wallet standard address: " << m_wallet->get_account().get_public_address_str();
@@ -2339,8 +2129,7 @@ bool simple_wallet::integrated_address(const std::vector<std::string> &args)
   }
 
   // args.size() == 0
-  std::string payment_id(CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE, ' ');
-  crypto::generate_random_bytes(payment_id.size(), &payment_id.front());
+  std::string payment_id = currency::generate_payment_id();
   std::string payment_id_hex = epee::string_tools::buff_to_hex_nodelimer(payment_id);
   success_msg_writer(false) << "this wallet standard address:       " << m_wallet->get_account().get_public_address_str();
   success_msg_writer(false) << "generated payment id (hex-encoded): " << payment_id_hex;
@@ -2500,9 +2289,9 @@ bool simple_wallet::save_watch_only(const std::vector<std::string> &args)
     password = pwd_container.password();
   }
 
-  if (!m_allow_weak_password && !currency::validate_password(password, WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH))
+  if (!currency::validate_password(password, WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH))
   {
-    fail_msg_writer() << R"(Provided password doesn't meet the password policy. Allowed characters: letters, numbers and ~!?@#$%^&*_+|{}[]()<>:;"'-=/., ; length must be 8..256. Use --allow-weak-password to bypass.)" << ENDL;
+    fail_msg_writer() << R"(Provided password doesn't meet the password policy. Allowed characters: letters, numbers and ~!?@#$%^&*_+|{}[]()<>:;"'-=/., ; length must be 8..256.)" << ENDL;
     return true;
   }
 
@@ -2719,7 +2508,7 @@ bool simple_wallet::call_rpc(const std::vector<std::string>& args)
   query_info.m_URI = "/json_rpc";
   query_info.m_body = req_full;
   epee::net_utils::http::http_response_info response;
-  tools::wallet_rpc_server::connection_context conn_context(RPC_INTERNAL_UI_CONTEXT, 0, 0, false);
+  tools::wallet_rpc_server::connection_context conn_context(RPC_INTERNAL_CLI_CONTEXT, 0, 0, false);
   tools::wallet_rpc_server srv(m_wallet);
   srv.handle_http_request(query_info, response, conn_context);
     
@@ -3187,7 +2976,7 @@ bool simple_wallet::sweep_below(const std::vector<std::string> &args)
 
   size_t decimal_point = CURRENCY_DISPLAY_DECIMAL_POINT;
   crypto::public_key asset_id = native_coin_asset_id;
-  size_t fake_outs_count = CURRENCY_HF4_MANDATORY_DECOY_SET_SIZE;
+  size_t fake_outs_count = CURRENCY_NATIVE_MIN_DECOYS;
   if (!string_tools::get_xtype_from_string(fake_outs_count, args[0]))
   {
     if (!epee::string_tools::parse_tpod_from_hex_string(args[0], asset_id))
@@ -3252,7 +3041,7 @@ bool simple_wallet::sweep_below(const std::vector<std::string> &args)
   size_t outs_total = 0, outs_swept = 0;
   uint64_t amount_total = 0, amount_swept = 0;
   currency::transaction result_tx{};
-  std::string filename = "zano_tx_unsigned";
+  std::string filename = "cryptoplatform_tx_unsigned";
   m_wallet->sweep_below(asset_id, fake_outs_count, addr, amount, integrated_payment_id, fee, max_inputs, min_outputs, outs_total, amount_total, outs_swept, amount_swept, &result_tx, &filename);
 
   success_msg_writer(false) << outs_swept << " outputs (" << print_money_brief(amount_swept, decimal_point) << " coins) of " << outs_total << " total (" << print_money_brief(amount_total, decimal_point)
@@ -3262,132 +3051,6 @@ bool simple_wallet::sweep_below(const std::vector<std::string> &args)
     success_msg_writer(true) << "Transaction prepared for signing and saved into \"" << filename << "\" file, use full wallet to sign transfer and then use \"submit_transfer\" on this wallet to broadcast the transaction to the network";
   else
     success_msg_writer(true) << "tx: " << get_transaction_hash(result_tx) << " size: " << get_tx_real_blobsize(result_tx) << " bytes";
-
-  SIMPLE_WALLET_CATCH_TRY_ENTRY();
-  return true;
-}
-//----------------------------------------------------------------------------------------------------
-bool simple_wallet::sweep_bare_outs(const std::vector<std::string> &args)
-{
-  CONFIRM_WITH_PASSWORD();
-  SIMPLE_WALLET_BEGIN_TRY_ENTRY();
-  if (!try_connect_to_daemon())
-    return true;
-  if (!check_whether_tx_send_possible())
-    return true;
-
-  if (args.size() > 1)
-  {
-    fail_msg_writer() << "Invalid number of arguments given";
-    return true;
-  }
-
-  currency::account_public_address target_address = m_wallet->get_account().get_public_address();
-  currency::payment_id_t integrated_payment_id{};
-  if (args.size() == 1)
-  {
-    if (!m_wallet->get_transfer_address(args[0], target_address, integrated_payment_id))
-    {
-      fail_msg_writer() << "Unable to parse address from " << args[1];
-      return true;
-    }
-    if (!integrated_payment_id.empty())
-    {
-      fail_msg_writer() << "Payment id is not supported. Please, don't use integrated address with this command.";
-      return true;
-    }
-  }
-  
-  if (!m_wallet->has_bare_unspent_outputs())
-  {
-    success_msg_writer(true) << "This wallet doesn't have bare unspent outputs.\nNothing to do. Everything looks good.";
-    return true;
-  }
-
-  std::vector<tools::wallet2::batch_of_bare_unspent_outs> groups;
-  m_wallet->get_bare_unspent_outputs_stats(groups);
-  if (groups.empty())
-  {
-    uint64_t unlocked_balance = 0;
-    uint64_t balance = m_wallet->balance(unlocked_balance);
-    if (balance < COIN)
-      success_msg_writer(false) << "Looks like it's not enough coins to perform this operation. Transferring " << print_money_brief(TX_MINIMUM_FEE) << " ZANO or more to this wallet may help.";
-    else if (unlocked_balance < COIN)
-      success_msg_writer(false) << "Not enough spendable outputs to perform this operation. Please, try again later.";
-    else
-    {
-      success_msg_writer(false) << "This operation couldn't be performed for some reason. Please, copy simplewallet's log file and ask for support. Nothing was done.";
-      LOG_PRINT_L0("strange situation: balance: " << print_money_brief(balance) << ", unlocked_balance: " << print_money_brief(unlocked_balance) << " but get_bare_unspent_outputs_stats returned empty result");
-    }
-    return true;
-  }
-
-  size_t i = 0, total_bare_outs = 0;
-  uint64_t total_amount = 0;
-  std::stringstream details_ss;
-  for(auto &g : groups)
-  {
-    details_ss << std::setw(2) << i << ": ";
-    for (auto& tid: g.tids)
-    {
-      tools::transfer_details td{};
-      CHECK_AND_ASSERT_THROW_MES(m_wallet->get_transfer_info_by_index(tid, td), "get_transfer_info_by_index failed with index " << tid);
-      details_ss << tid << " (" << print_money_brief(td.m_amount) << "), ";
-      total_amount += td.m_amount;
-    }
-
-    if (g.additional_tid)
-      details_ss << "additional tid: " << g.tids.back() << "( " << print_money_brief(g.additional_tid_amount) << ")";
-    else
-      details_ss.seekp(-2, std::ios_base::end);
-
-    details_ss << ENDL;
-    ++i;
-    total_bare_outs += g.tids.size();
-  }
-
-  LOG_PRINT_L1("bare UTXO:" << ENDL << details_ss.str());
-  
-  success_msg_writer(true) << "This wallet contains " << total_bare_outs << " bare outputs with total amount of " << print_money_brief(total_amount) <<
-    ". They can be converted in " << groups.size() << " transaction" << (groups.size() > 1 ? "s" : "") << ", with total fee = " << print_money_brief(TX_DEFAULT_FEE * i) << ".";
-  if (target_address != m_wallet->get_account().get_public_address())
-    message_writer(epee::log_space::console_color_yellow, false) << print_money_brief(total_amount) << " coins will be sent to address " << get_account_address_as_str(target_address);
-
-  tools::password_container reader;
-  if (!reader.read_input("Would you like to continue? (y/yes/n/no):\n") || (reader.get_input() != "y" && reader.get_input() != "yes"))
-  {
-    success_msg_writer(false) << "Operatation terminated as requested by user.";
-    return true;
-  }
-
-  size_t total_tx_sent = 0;
-  uint64_t total_fee_spent = 0;
-  uint64_t total_amount_sent = 0;
-  auto on_tx_sent_callback = [&](size_t batch_index, const currency::transaction& tx, uint64_t amount, uint64_t fee, bool sent_ok, const std::string& err) {
-      auto mw = success_msg_writer(false);
-      mw << std::setw(2) << batch_index << ": transaction ";
-      if (!sent_ok)
-      {
-        mw << "failed  (" << err << ")";
-        return;
-      }
-      mw << get_transaction_hash(tx) << ", fee: " << print_money_brief(fee) << ", amount: " << print_money_brief(amount);
-      ++total_tx_sent;
-      total_fee_spent += fee;
-      total_amount_sent += amount;
-    };
-
-  if (!m_wallet->sweep_bare_unspent_outputs(target_address, groups, on_tx_sent_callback))
-  {
-    auto mw = fail_msg_writer();
-    mw << "Operatation failed.";
-    if (total_tx_sent > 0)
-      mw << " However, " << total_tx_sent << " transaction" << (total_tx_sent == 1 ? " was" : "s were") << " successfully sent, " << print_money_brief(total_amount_sent) << " coins transferred, and " << print_money_brief(total_fee_spent) << " was spent for fees.";
-  }
-  else
-  {
-    success_msg_writer(true) << "Operatation succeeded. " << ENDL << total_tx_sent << " transaction" << (total_tx_sent == 1 ? " was" : "s were") << " successfully sent, " << print_money_brief(total_amount_sent) << " coins transferred, and " << print_money_brief(total_fee_spent) << " was spent for fees.";
-  }
 
   SIMPLE_WALLET_CATCH_TRY_ENTRY();
   return true;
@@ -3424,7 +3087,7 @@ bool check_if_file_looks_like_a_wallet(const std::wstring& wallet_)
     return false;
   }
 
-  if (wbh.m_signature != WALLET_FILE_SIGNATURE_OLD && wbh.m_signature != WALLET_FILE_SIGNATURE_V2)
+  if (wbh.m_signature != WALLET_FILE_SIGNATURE || wbh.m_ver != WALLET_FILE_BINARY_HEADER_VERSION)
   {
     return false;
   }
@@ -3534,25 +3197,15 @@ int custom_seed_builder()
 
   account_base acc;
   acc.generate();
-  std::string pass_protected_or_not = "";
-  std::vector<unsigned char> binary_from_seed = tools::mnemonic_encoding::text2binary(seed_24);
-  if (!binary_from_seed.size())
+  const std::vector<unsigned char> binary_from_seed = tools::mnemonic_encoding::text2binary(seed_24);
+  if (binary_from_seed.size() != BRAINWALLET_DEFAULT_SEED_SIZE)
   {
-    success_msg_writer() << "The seed phrase you have provided is not correct. (Please keep in mind that seed words is not compatible with bip39 dictionary)";
+    success_msg_writer() << "Expected exactly 24 valid seed words (not BIP39).";
     return EXIT_FAILURE;
   }
-  std::vector<unsigned char> processed_binary_from_seed = binary_from_seed;
-  if (!passphrase.empty())
-  {
-    //encrypt seed phrase binary data
-    account_base::crypt_with_pass(&binary_from_seed[0], binary_from_seed.size(), &processed_binary_from_seed[0], passphrase);
-    pass_protected_or_not = "(secured with passphrase)";
-  }
-  {
-    pass_protected_or_not = "(!without passphrase!)";
-  }
-  const std::string new_seed = acc.get_seed_phrase(passphrase, processed_binary_from_seed);
-  
+  const std::string pass_protected_or_not = passphrase.empty() ? " (without passphrase)" : " (secured with passphrase)";
+  const std::string new_seed = acc.get_seed_phrase(passphrase, binary_from_seed);
+
   success_msg_writer_no_log() << "Here is your seed"  << pass_protected_or_not << "\n " << new_seed;
   return EXIT_SUCCESS;
 }
@@ -3596,44 +3249,16 @@ int seed_doctor()
     i++;
   }
 
-  if (words.size() == SEED_PHRASE_V1_WORDS_COUNT)
+  if (words.size() != SEED_PHRASE_WORDS_COUNT)
   {
-    // 24 seed words + one timestamp word = 25 total
-    success_msg_writer() << "SEED_PHRASE_V1_WORDS_COUNT, checksum is unavailable";
-    if (address.empty())
-    {
-      success_msg_writer() << "With SEED_PHRASE_V1_WORDS_COUNT and address unknown it's not enough information to recover it, sorry";
-      return EXIT_FAILURE;
-    }
-  }
-  else if (words.size() == SEED_PHRASE_V2_WORDS_COUNT)
-  {
-    // 24 seed words + one timestamp word + one flags & checksum = 26 total
-
-    success_msg_writer() << "SEED_PHRASE_V2_WORDS_COUNT, checksum is available";
-    check_summ_available = true;
-  }
-  else if (words.size() == 24)
-  {
-    //seed only with no date, add date to it
-    std::string zero_word = tools::mnemonic_encoding::word_by_num(0);  //zero_word is likely to be "like"
-    words.push_back(zero_word); //
-  }
-  else
-  {
-    success_msg_writer() << "Impossible to recover something with " << words.size() << " words only";
+    success_msg_writer() << "Seed doctor supports only 26-word unprotected native backups; do not brute-force encrypted backups.";
     return EXIT_FAILURE;
   }
-
+  check_summ_available = true;
   bool pass_protected = false;
   account_base::is_seed_password_protected(seed, pass_protected);
-  success_msg_writer() << "SECURED_SEED: " << (pass_protected ? "true" : "false");
-
   if (pass_protected)
-  {
-    success_msg_writer() << "Please enter seed passphrase(if passphrase is wrong then chances to correct seed recovery is nearly zero):";
-    std::getline(std::cin, passphrase);
-  }
+    return EXIT_FAILURE;
 
   size_t global_candidates_count = 0;
 
@@ -3803,7 +3428,6 @@ int main(int argc, char* argv[])
   command_line::add_arg(desc_params, arg_generate_new_wallet);
   command_line::add_arg(desc_params, arg_generate_new_auditable_wallet);
   command_line::add_arg(desc_params, arg_password);
-  command_line::add_arg(desc_params, arg_allow_weak_password);
   command_line::add_arg(desc_params, arg_daemon_address);
   command_line::add_arg(desc_params, arg_daemon_host);
   command_line::add_arg(desc_params, arg_daemon_port);
@@ -3827,7 +3451,6 @@ int main(int argc, char* argv[])
   command_line::add_arg(desc_params, command_line::arg_generate_rpc_autodoc); 
   command_line::add_arg(desc_params, arg_seed_doctor);
   command_line::add_arg(desc_params, arg_derive_custom_seed);
-  command_line::add_arg(desc_params, arg_no_whitelist);
   command_line::add_arg(desc_params, arg_restore_ki_in_wo_wallet);
   command_line::add_arg(desc_params, arg_no_idle_unlock_spent);
   command_line::add_arg(desc_params, command_line::arg_enable_tx_socks5_relay_proxy);
@@ -3836,7 +3459,6 @@ int main(int argc, char* argv[])
   command_line::add_arg(desc_params, command_line::arg_block_relay_url);
   command_line::add_arg(desc_params, arg_concise_mode);
   command_line::add_arg(desc_params, arg_resync_and_exit);
-  command_line::add_arg(desc_params, command_line::arg_unsecure_disable_extension_id_check);
 
 
   tools::wallet_rpc_server::init_options(desc_params);
@@ -4103,12 +3725,7 @@ int main(int argc, char* argv[])
       return EXIT_FAILURE;
     }
 
-    if(command_line::has_arg(vm, command_line::arg_unsecure_disable_extension_id_check) && command_line::get_arg(vm, command_line::arg_unsecure_disable_extension_id_check))
-    {
-#ifndef MOBILE_WALLET_BUILD
-      wrpc.get_origin_verifier().set_enabled(false);
-#endif
-    }
+
 
     tools::signal_handler::install([&wrpc/*, &wal*/ /* TODO(unassigned): use? */] {
       wrpc.send_stop_signal();

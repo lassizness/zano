@@ -404,7 +404,7 @@ namespace tools
     //----------------------------------------------------------------------------------------------------
     struct not_enough_outs_to_mix : public transfer_error
     {
-      typedef std::vector<currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount> scanty_outs_t;
+      typedef std::vector<currency::confidential_decoy_data::outs_for_amount> scanty_outs_t;
 
       explicit not_enough_outs_to_mix(std::string&& loc, const scanty_outs_t& scanty_outs, size_t mixin_count)
         : transfer_error(std::move(loc), "not enough outputs to mix")
@@ -443,18 +443,16 @@ namespace tools
       typedef std::vector<currency::tx_source_entry> sources_t;
       typedef std::vector<currency::tx_destination_entry> destinations_t;
 
-      explicit tx_not_constructed(std::string&& loc, const sources_t& sources, const destinations_t& destinations, uint64_t unlock_time, const std::unordered_map<crypto::public_key, size_t>& asset_dp)
+      explicit tx_not_constructed(std::string&& loc, const sources_t& sources, const destinations_t& destinations, const std::unordered_map<crypto::public_key, size_t>& asset_dp)
         : transfer_error(std::move(loc), "transaction was not constructed")
         , m_sources(sources)
         , m_destinations(destinations)
-        , m_unlock_time(unlock_time)
         , m_asset_decimal_point(asset_dp)
       {
       }
 
       const sources_t& sources() const { return m_sources; }
       const destinations_t& destinations() const { return m_destinations; }
-      uint64_t unlock_time() const { return m_unlock_time; }
       size_t get_decimal_point(crypto::public_key asset_id) const 
       {
         auto it = m_asset_decimal_point.find(asset_id);
@@ -473,7 +471,7 @@ namespace tools
           const currency::tx_source_entry& src = m_sources[i];
           ss << "\n  " << i << ": ";
           ss << " amount: " << std::setw(21) << currency::print_money(src.amount, get_decimal_point(src.asset_id));
-          ss << (src.is_zc() ? " ZC  " : " old ");
+          ss << " ZC  ";
           ss << " asset_id: " << src.asset_id;
            for (size_t j = 0; j < src.outputs.size(); ++j)
           {
@@ -510,7 +508,6 @@ namespace tools
           ss << " asset_id: " << dst.asset_id;
         }
 
-        ss << "\nunlock_time: " << m_unlock_time;
 
         return ss.str();
       }
@@ -518,7 +515,6 @@ namespace tools
     private:
       sources_t m_sources;
       destinations_t m_destinations;
-      uint64_t m_unlock_time;
       std::unordered_map<crypto::public_key, size_t> m_asset_decimal_point;
     };
     //----------------------------------------------------------------------------------------------------
@@ -695,13 +691,6 @@ namespace tools
       }
     };
     //----------------------------------------------------------------------------------------------------
-    struct tx_freeze_period : public wallet_rpc_error
-    {
-      explicit tx_freeze_period(std::string&& loc, const std::string& request)
-        : wallet_rpc_error(std::move(loc), "sending transactions is temporarily not allowed because a hardfork activation is coming", request)
-      {
-      }
-    };
     //----------------------------------------------------------------------------------------------------
     struct no_connection_to_daemon : public wallet_rpc_error
     {

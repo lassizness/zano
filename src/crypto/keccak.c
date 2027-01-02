@@ -99,7 +99,9 @@ int keccak(const uint8_t *in, int inlen, uint8_t *md, int mdlen)
     }
     
     // last block and padding
-    memcpy(temp, in, inlen);
+    // A caller may use nullptr for an empty byte sequence.
+    if (inlen != 0)
+        memcpy(temp, in, inlen);
     temp[inlen++] = 1;
     memset(temp + inlen, 0, rsiz - inlen);
     temp[rsiz - 1] |= 0x80;

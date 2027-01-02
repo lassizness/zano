@@ -212,38 +212,14 @@ namespace db_perf
     if (result.is_time_limit_reached())
       return;
 
-    static const uint64_t output_amounts[] =
-    {
-      0,
-      COIN / 1000,
-      COIN / 100,
-      COIN / 10,
-      COIN,
-      COIN * 10,
-      COIN * 100,
-      COIN * 1000,
-      COIN * 10000,
-      COIN * 100000,
-      COIN * 1000000
-    };
-
-    std::vector<std::pair<uint64_t, uint64_t>> output_buckets;
-    for (size_t i = 0; i != sizeof(output_amounts) / sizeof(output_amounts[0]); ++i)
-    {
-      const uint64_t outputs_count = db_outputs.get_item_size(output_amounts[i]);
-      if (outputs_count)
-        output_buckets.push_back(std::make_pair(output_amounts[i], outputs_count));
-    }
-
-    if (output_buckets.empty() || result.is_time_limit_reached())
-      return;
+    const uint64_t outputs_count = db_outputs.size();
+    if (!outputs_count || result.is_time_limit_reached()) return;
 
     TIME_MEASURE_START(outputs_read_time);
     uint64_t reads = 0;
     for (uint64_t i = 0; i != output_random_reads && !result.is_time_limit_reached(); ++i)
     {
-      const auto& bucket = output_buckets[random_index(static_cast<uint64_t>(output_buckets.size()))];
-      auto output_ptr = db_outputs.get_subitem(bucket.first, random_index(bucket.second));
+      auto output_ptr = db_outputs.get(random_index(outputs_count));
       if (output_ptr)
         result.consume(output_ptr->out_no);
       ++reads;

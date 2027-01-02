@@ -75,17 +75,6 @@ namespace view
   };
 
 
-  enum ui_last_build_displaymode
-  {
-    ui_lb_dm_actual = 0,
-    ui_lb_dm_new = 1,
-    ui_lb_dm_new_alert_calm = 2,
-    ui_lb_dm_new_alert_urgent = 3,
-    ui_lb_dm_new_alert_critical = 4
-  };
-
-
-
 
   struct block_info
   {
@@ -133,11 +122,7 @@ public:
     std::string pos_difficulty;
     std::string pow_difficulty;
     uint64_t hashrate;
-    uint64_t last_build_displaymode;
     uint64_t alias_count;
-    std::string last_build_available;
-    uint64_t downloaded_bytes;
-    uint64_t download_total_data_size;
     //std::list<block_info> last_blocks;
     bool is_pos_allowed;
     uint64_t expiration_median_timestamp;
@@ -155,12 +140,8 @@ public:
       KV_SERIALIZE(pos_difficulty)
       KV_SERIALIZE(pow_difficulty)
       KV_SERIALIZE(hashrate)
-      KV_SERIALIZE(last_build_displaymode)
-      KV_SERIALIZE(last_build_available)
       //KV_SERIALIZE(last_blocks)
       KV_SERIALIZE(alias_count)
-      KV_SERIALIZE(downloaded_bytes)
-      KV_SERIALIZE(download_total_data_size)
       KV_SERIALIZE(is_pos_allowed)
       KV_SERIALIZE(expiration_median_timestamp)
       KV_SERIALIZE(is_disconnected)
@@ -193,17 +174,13 @@ public:
 
     std::list<tools::wallet_public::asset_balance_entry> balances;
     uint64_t minied_total;
-    bool has_bare_unspent_outputs;
     uint64_t current_pos_attempts;
-    uint64_t est_iterations_per_pos_block;
 
     BEGIN_KV_SERIALIZE_MAP()
       KV_CHAIN_BASE(wallet_status_info_base)
       KV_SERIALIZE(balances)
       KV_SERIALIZE(minied_total)
-      KV_SERIALIZE(has_bare_unspent_outputs)
       KV_SERIALIZE(current_pos_attempts)
-      KV_SERIALIZE(est_iterations_per_pos_block)
     END_KV_SERIALIZE_MAP()
   };
   
@@ -687,58 +664,6 @@ public:
 
   };
 
-  struct wallet_and_contract_id_param
-  {
-    uint64_t wallet_id;
-    crypto::hash contract_id;
-
-    BEGIN_KV_SERIALIZE_MAP()
-      KV_SERIALIZE(wallet_id)
-      KV_SERIALIZE_POD_AS_HEX_STRING(contract_id)
-    END_KV_SERIALIZE_MAP()
-  };
-
-  struct release_contract_param : public wallet_and_contract_id_param
-  {
-    std::string release_type;
-
-    BEGIN_KV_SERIALIZE_MAP()
-      KV_SERIALIZE(release_type)
-      KV_CHAIN_BASE(wallet_and_contract_id_param)
-    END_KV_SERIALIZE_MAP()
-
-  };
-
-  struct contract_and_fee_param : public wallet_and_contract_id_param
-  {
-    uint64_t fee;
-
-    BEGIN_KV_SERIALIZE_MAP()
-      KV_SERIALIZE(fee)
-      KV_CHAIN_BASE(wallet_and_contract_id_param)
-    END_KV_SERIALIZE_MAP()
-
-  };
-
-  struct crequest_cancel_contract_param : public contract_and_fee_param
-  {
-    uint64_t expiration_period;
-
-    BEGIN_KV_SERIALIZE_MAP()
-      KV_SERIALIZE(expiration_period)
-      KV_CHAIN_BASE(contract_and_fee_param)
-    END_KV_SERIALIZE_MAP()
-  };
-
-  struct create_proposal_param_gui : public tools::wallet_public::create_proposal_param
-  {
-    uint64_t wallet_id;
-
-    BEGIN_KV_SERIALIZE_MAP()
-      KV_SERIALIZE(wallet_id)
-      KV_CHAIN_BASE(tools::wallet_public::create_proposal_param)
-    END_KV_SERIALIZE_MAP()
-  };
 
 
   typedef tools::wallet_public::asset_funds asset_funds;
@@ -757,19 +682,6 @@ public:
   };
 
 
-  struct gui_options
-  {
-    bool use_debug_mode = false;
-    bool disable_price_fetch = false;
-    int32_t rpc_port = 0;
-
-    BEGIN_KV_SERIALIZE_MAP()
-      KV_SERIALIZE(use_debug_mode)
-      KV_SERIALIZE(disable_price_fetch)
-      KV_SERIALIZE(rpc_port)
-    END_KV_SERIALIZE_MAP()
-
-  };
 
   struct print_log_params
   {
@@ -858,7 +770,6 @@ public:
     virtual bool init(const std::string& path){ return true; }
     virtual bool pos_block_found(const currency::block& block_found){ return true; }
     virtual bool money_transfer_cancel(const transfer_event_info& wsi){ return true; }
-    virtual bool set_options(const gui_options& opt){ return true; }
     virtual bool update_tor_status(const current_action_status & opt) { return true; }
   };
 

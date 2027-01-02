@@ -14,6 +14,8 @@
 #include <boost/filesystem/fstream.hpp>
 #include <iostream>
 #include <boost/utility/value_init.hpp>
+#include "crypto/native_aead.h"
+#include <sstream>
 #include "include_base_utils.h"
 #include "net/levin_client.h"
 #include "net/levin_socks5.h"
@@ -32,11 +34,8 @@ using namespace epee;
 
 #include "common/boost_serialization_helper.h"
 #include "crypto/crypto.h"
-#include "crypto/wallet_kdf.h"
 #include "serialization/binary_utils.h"
-#include "currency_core/bc_payments_id_service.h"
 #include "version.h"
-#include "common/encryption_filter.h"
 #include "crypto/bitcoin/sha256_helper.h"
 
 #include "storages/levin_abstract_invoke2.h"
@@ -66,7 +65,7 @@ using namespace currency;
 #define LOG_DEFAULT_CHANNEL "wallet"
 ENABLE_CHANNEL_BY_DEFAULT("wallet")
 
-using out_entry = currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry;
+using out_entry = currency::confidential_decoy_data::out_entry;
 using tx_output_entry = currency::tx_source_entry::output_entry;
 
 namespace tools
@@ -95,67 +94,8 @@ namespace tools
     // do nothing
   }
   //---------------------------------------------------------------
-  void wallet2_base_state::migrate_unconfirmed_payments_171()
-  {
-    size_t removed_count = 0;
-    for (auto it = m_payments.begin(); it != m_payments.end(); )
-    {
-      if (it->second.m_block_height == 0)
-      {
-        it = m_payments.erase(it);
-        ++removed_count;
-      }
-      else
-      {
-        ++it;
-      }
-    }
-
-    if (removed_count != 0)
-      LOG_PRINT_L0("Wallet migration: removed " << removed_count << " legacy unconfirmed payment entries");
-  }
   //---------------------------------------------------------------
-  void legacy::wallet_transfer_info_hf5::restore_fee_from_tx()
-  {
-    fee = currency::is_coinbase(tx) ? 0 : currency::get_tx_fee(tx);
-  }
   //---------------------------------------------------------------
-  uint64_t wallet2::get_max_unlock_time_from_receive_indices(const currency::transaction& tx, const wallet_public::employed_tx_entries& td)
-  {
-    uint64_t max_unlock_time = 0;
-    // etc_tx_details_expiration_time have priority over etc_tx_details_expiration_time2
-    uint64_t major_unlock_time = get_tx_x_detail<etc_tx_details_unlock_time>(tx);
-    if (major_unlock_time)
-      return major_unlock_time;
-
-    etc_tx_details_unlock_time2 ut2 = AUTO_VAL_INIT(ut2);
-    get_type_in_variant_container(tx.extra, ut2);
-    if (!ut2.unlock_time_array.size())
-      return 0;
-
-    CHECK_AND_ASSERT_THROW_MES(ut2.unlock_time_array.size() == tx.vout.size(), "Internal error: wrong tx transfer details: ut2.unlock_time_array.size()" << ut2.unlock_time_array.size() << " is not equal transaction outputs vector size=" << tx.vout.size());
-
-    // this logic reflects consensus rules where unlock_time is checked only for outputs reffered by to_key and ZC inputs (s.a. outputs_visitor::handle_output())
-    // expected to be removed entirely soon as we get rid of unlock_time whatsoever -- sowle
-    for (auto r : td.receive)
-    {
-      uint64_t ri = r.index;
-      bool update = false;
-      CHECK_AND_ASSERT_THROW_MES(ri < tx.vout.size(), "Internal error: wrong tx transfer details: reciev index=" << ri << " is greater than transaction outputs vector " << tx.vout.size());
-      VARIANT_SWITCH_BEGIN(tx.vout[ri]);
-      VARIANT_CASE_CONST(tx_out_bare, o)
-        if (o.target.type() == typeid(currency::txout_to_key))
-          update = true;
-      VARIANT_CASE_CONST(tx_out_zarcanum, o);
-        update = true;
-      VARIANT_SWITCH_END();
-      
-      //update unlock_time if needed
-      if (update && ut2.unlock_time_array[ri] > max_unlock_time)
-        max_unlock_time = ut2.unlock_time_array[ri];
-    }
-    return max_unlock_time;
-  }
 //----------------------------------------------------------------------------------------------------
 std::string wallet2::transfer_flags_to_str(uint32_t flags)
 {
@@ -164,8 +104,6 @@ std::string wallet2::transfer_flags_to_str(uint32_t flags)
     result[0] = 's';
   if (flags & WALLET_TRANSFER_DETAIL_FLAG_BLOCKED)
     result[1] = 'b';
-  if (flags & WALLET_TRANSFER_DETAIL_FLAG_ESCROW_PROPOSAL_RESERVATION)
-    result[2] = 'e';
   if (flags & WALLET_TRANSFER_DETAIL_FLAG_MINED_TRANSFER)
     result[3] = 'm';
   if (flags & WALLET_TRANSFER_DETAIL_FLAG_COLD_SIG_RESERVATION)
@@ -362,46 +300,11 @@ void wallet2::fetch_tx_global_indixes(const std::list<std::reference_wrapper<con
   }
 }
 
-bool out_is_to_key(const currency::tx_out_v& out_t)
-{
-  if (out_t.type() == typeid(currency::tx_out_bare))
-  {
-    return boost::get<currency::tx_out_bare>(out_t).target.type() == typeid(currency::txout_to_key);
-  }
-  return false;
-}
-
-bool out_is_multisig(const currency::tx_out_v& out_t)
-{
-  if (out_t.type() == typeid(currency::tx_out_bare))
-  {
-    return boost::get<currency::tx_out_bare>(out_t).target.type() == typeid(currency::txout_multisig);
-  }
-  return false;
-}
-
-bool out_is_zc(const currency::tx_out_v& out_t)
-{
-  return out_t.type() == typeid(currency::tx_out_zarcanum);
-}
 
 const crypto::public_key& wallet2::out_get_pub_key(const currency::tx_out_v& out_t)
 {
-  if (out_t.type() == typeid(tx_out_bare))
-  {
-    const currency::tx_out_bare& out = boost::get<currency::tx_out_bare>(out_t);
-    if (out.target.type() == typeid(currency::txout_to_key))
-    {
-      return boost::get<currency::txout_to_key>(out.target).key;
-    }
-    THROW_IF_FALSE_WALLET_INT_ERR_EX(false, "Unexpected out type in target wallet: " << out.target.type().name());
-    return null_pkey; //this line just to avoid warning C4715: not all control paths return a value
-  }
-  else
-  {
-    THROW_IF_FALSE_WALLET_INT_ERR_EX(out_t.type() == typeid(currency::tx_out_zarcanum), "Unexpected out type im wallet: " << out_t.type().name());
-    return boost::get<currency::tx_out_zarcanum>(out_t).stealth_address;
-  }
+  THROW_IF_FALSE_WALLET_INT_ERR_EX(out_t.type() == typeid(currency::tx_out_zarcanum), "Unexpected output type");
+  return boost::get<currency::tx_out_zarcanum>(out_t).stealth_address;
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::process_ado_in_new_transaction(const currency::asset_descriptor_operation& ado, process_transaction_context& ptc)
@@ -601,7 +504,6 @@ uint64_t wallet2::get_actual_zc_global_index()
 //----------------------------------------------------------------------------------------------------
 void wallet2::process_new_transaction(const currency::transaction& tx_from_block, uint64_t height, const currency::block& b, const std::vector<uint64_t>* pglobal_indexes)
 {
-  const bool hf6_active = is_in_hardfork_zone(ZANO_HARDFORK_06);
 
   // preserve an existing full pending copy when confirmation arrives via Compact
   // own the copy locally: process_unconfirmed erases the pending entry below
@@ -625,7 +527,7 @@ void wallet2::process_new_transaction(const currency::transaction& tx_from_block
   ptc.is_derived_from_coinbase = !ptc.is_pos_coinbase;
   ptc.height = height;
   WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(pglobal_indexes, "pglobal_indexes not set");
-//   if (this->is_in_hardfork_zone(ZANO_HARDFORK_04_ZARCANUM))
+//   if (true)
 //   {
 //     if (pglobal_indexes->size())
 //     {
@@ -637,48 +539,17 @@ void wallet2::process_new_transaction(const currency::transaction& tx_from_block
   for (auto& in : tx.vin)
   {
     VARIANT_SWITCH_BEGIN(in);
-    VARIANT_CASE_CONST(currency::txin_to_key, intk)
-    {
-      process_input_t(intk, ptc, tx);
-    }
     VARIANT_CASE_CONST(currency::txin_zc_input, in_zc)
     {
       process_input_t(in_zc, ptc, tx);
-    }
-    VARIANT_CASE_CONST(currency::txin_multisig, inms)
-    {
-      crypto::hash multisig_id = inms.multisig_out_id;
-      auto it = m_multisig_transfers.find(multisig_id);
-      if (it != m_multisig_transfers.end())
-      {
-        it->second.m_flags |= WALLET_TRANSFER_DETAIL_FLAG_SPENT;
-        it->second.m_spent_height = height;
-        WLT_LOG_L0("Spent multisig out: " << multisig_id << ", amount: " << print_money(currency::get_amount_from_variant(in)) << ", with tx: " << ptc.tx_hash() << ", at height " << height);
-        ptc.employed_entries.spent.push_back(wallet_public::employed_tx_entry{ ptc.i });
-      }
     }
     VARIANT_SWITCH_END();
     ptc.i++;
   }
 
-  //skip non-coinbase txs that carry any unlock_time
-  if (!ptc.coin_base_tx &&
-    (currency::have_type_in_variant_container<currency::etc_tx_details_unlock_time>(tx.extra) ||
-    currency::have_type_in_variant_container<currency::etc_tx_details_unlock_time2>(tx.extra)))
-  {
-    WLT_LOG_L1("Ignoring outputs of non-coinbase tx with unlock_time at height " << height << ", tx: " << ptc.tx_hash());
-    return;
-  }
-
-  /*
-  collect unlock_time from every output that transfered coins to this account and use maximum of
-  all values m_payments entry, use this strict policy is required to protect exchanges from being feeded with
-  useless outputs
-  */
-  ptc.max_out_unlock_time = 0;
 
   std::vector<wallet_out_info> outs;
-  //uint64_t sum_of_native_outs = 0;   // TODO:  @#@# correctly calculate tx_money_got_in_outs for post-HF4
+
   ptc.tx_pub_key = null_pkey;
   bool r = parse_and_validate_tx_extra(tx, ptc.tx_pub_key);
   THROW_IF_TRUE_WALLET_EX(!r, error::tx_extra_parse_error, tx);
@@ -692,21 +563,22 @@ void wallet2::process_new_transaction(const currency::transaction& tx_from_block
   {
     //good news - got money! take care about it
 
-    bool has_tx_wide_payment_id = currency::has_tx_wide_payment_id(tx);
-    bool has_intrinsic_payment_id = std::any_of(outs.begin(), outs.end(), [&]( const wallet_out_info& o ) { return o.payment_id != 0; });
-    bool is_self_directed_tx = (outs.size() == tx.vout.size());
-    if (hf6_active && ptc.spent_own_outs_in_inputs && ((is_self_directed_tx && has_tx_wide_payment_id) || has_intrinsic_payment_id))
+    if (ptc.spent_own_outs_in_inputs)
     {
-      // a self-directed tx with tx-wide payment id or with intrinsic pid in a self-directed output -- we forbid such txs since HF6 and here skip the whole transaction
-      std::stringstream ss;
-      ss << "WARNING: tx " << ptc.tx_hash() << (has_intrinsic_payment_id ? " has intrinsic payment id for a self-directed output" : " is a self-directed with tx-wide payment id") << ", such transactions are forbidden since HF6, skipping whole transaction." << ENDL
-         << "outs:" << ENDL;
-      for(auto& o : outs)
-        ss << o.amount << ", " << o.asset_id << ", " << o.payment_id << ENDL;
-      if (auto wcb = m_wcallback.lock())
-        wcb->on_message(i_wallet2_callback::ms_yellow, ss.str());
-      WLT_LOG_YELLOW(ss.str(), LOG_LEVEL_0);
-      return;
+      // Creation of self-directed payment IDs is forbidden by the wallet.
+      // An externally created but consensus-valid transaction must still
+      // be scanned: ignore the IDs on our own outputs, not the funds.
+      bool ignored_payment_id = false;
+      for (auto& out : outs)
+      {
+        if (out.payment_id != 0)
+        {
+          ignored_payment_id = true;
+          out.payment_id = 0;
+        }
+      }
+      if (ignored_payment_id)
+        WLT_LOG_YELLOW("Ignoring self-directed payment IDs in tx " << ptc.tx_hash(), LOG_LEVEL_0);
     }
 
     //create once instance of tx for all entries
@@ -741,11 +613,9 @@ void wallet2::process_new_transaction(const currency::transaction& tx_from_block
       WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(o < tx.vout.size(), "wrong out in transaction: internal index: " << o << ", tx.vout.size(): " << tx.vout.size());
       {
         const currency::tx_out_v& out_v = tx.vout[o];
-        bool out_type_zc = out_is_zc(out_v);
-        bool out_type_to_key = out_is_to_key(out_v);
-        bool out_type_multisig = out_is_multisig(out_v);
+        WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(out_v.type() == typeid(currency::tx_out_zarcanum), "Unexpected output type");
 
-        if (out_type_zc || out_type_to_key)
+
         {
           crypto::public_key out_key = out_get_pub_key(out_v);
 
@@ -821,7 +691,7 @@ void wallet2::process_new_transaction(const currency::transaction& tx_from_block
 
           uint8_t mix_attr = CURRENCY_TO_KEY_OUT_RELAXED;
           [[maybe_unused]] bool mix_attr_r = get_mix_attr_from_tx_out_v(out_v, mix_attr);
-          if (is_auditable() && (out_type_to_key || out_type_zc) && mix_attr != CURRENCY_TO_KEY_OUT_FORCED_NO_MIX)
+          if (is_auditable() && mix_attr != CURRENCY_TO_KEY_OUT_FORCED_NO_MIX)
           {
             std::stringstream ss;
             ss << "output #" << o << " from tx " << ptc.tx_hash();
@@ -871,10 +741,7 @@ void wallet2::process_new_transaction(const currency::transaction& tx_from_block
             }
           }
 
-          if (out_type_zc)
-          {
-            td.m_zc_info_ptr.reset(new transfer_details_base::ZC_out_info{ out.amount_blinding_mask, out.asset_id_blinding_mask, out.asset_id });
-          }
+          td.m_zc_info_ptr.reset(new transfer_details_base::ZC_out_info{ out.amount_blinding_mask, out.asset_id_blinding_mask, out.asset_id });
 
           size_t transfer_index = new_index;
           ptc.handle_incoming_tx_output(out, transfer_index);
@@ -886,41 +753,22 @@ void wallet2::process_new_transaction(const currency::transaction& tx_from_block
           if (is_watch_only() && is_auditable())
           {
             WLT_CHECK_AND_ASSERT_MES_NO_RET(td.m_global_output_index != WALLET_GLOBAL_OUTPUT_INDEX_UNDEFINED, "td.m_global_output_index != WALLET_GLOBAL_OUTPUT_INDEX_UNDEFINED validation failed");
-            auto amount_gindex_pair = std::make_pair(td.amount_for_global_output_index(), td.m_global_output_index);
-            WLT_CHECK_AND_ASSERT_MES_NO_RET(m_amount_gindex_to_transfer_id.count(amount_gindex_pair) == 0, "update m_amount_gindex_to_transfer_id: amount_for_global_output_index: " << td.amount_for_global_output_index() << ", gindex: " << td.m_global_output_index << " already exists");
-            m_amount_gindex_to_transfer_id[amount_gindex_pair] = transfer_index;
+            WLT_CHECK_AND_ASSERT_MES_NO_RET(m_gindex_to_transfer_id.count(td.m_global_output_index) == 0, "Duplicate global output index");
+            m_gindex_to_transfer_id[td.m_global_output_index] = transfer_index;
           }
 
-          if (ptc.max_out_unlock_time < get_tx_unlock_time(tx, o))
-            ptc.max_out_unlock_time = get_tx_unlock_time(tx, o);
-
-          if (out_type_to_key || out_type_zc)
           {
             if (td.is_native_coin())
             {
-              WLT_LOG_L0("Received native coins, transfer #" << transfer_index << ", amount: " << print_money_brief(td.amount()) << (out_type_zc ? " (hidden)" : "") << ", with tx: " << ptc.tx_hash() << ", at height " << height);
+              WLT_LOG_L0("Received native coins, transfer #" << transfer_index << ", amount: " << print_money_brief(td.amount()) << " (hidden)" << ", with tx: " << ptc.tx_hash() << ", at height " << height);
             }
             else
             {
               // TODO @#@# output asset's ticker/name
               WLT_LOG_L0("Received asset " << print16(td.get_asset_id()) << ", transfer #" << transfer_index << ", amount: " << print_money_brief(td.amount(), get_asset_decimal_point(td.get_asset_id(), CURRENCY_DISPLAY_DECIMAL_POINT)) 
-                << (out_type_zc ? " (hidden)" : "") << ", with tx: " << ptc.tx_hash() << ", at height " << height);
+                << " (hidden)" << ", with tx: " << ptc.tx_hash() << ", at height " << height);
             }
           }
-        }
-        else if (out_type_multisig)
-        {
-          crypto::hash multisig_id = currency::get_multisig_out_id(tx, o);
-          WLT_CHECK_AND_ASSERT_MES_NO_RET(m_multisig_transfers.count(multisig_id) == 0, "multisig_id = " << multisig_id << " already in multisig container");
-          transfer_details_base& tdb = m_multisig_transfers[multisig_id];
-          tdb.m_ptx_wallet_info = pwallet_info;
-          tdb.m_internal_output_index = o;
-          tdb.m_amount = outs[i_in_outs].amount;
-          WLT_LOG_L0("Received multisig, multisig out id: " << multisig_id << ", amount: " << tdb.amount() << ", with tx: " << ptc.tx_hash());
-        }
-        else
-        {
-          WLT_LOG_YELLOW("Unexpected output type: " << out_v.type().name() << ", out index: " << o << " in tx " << ptc.tx_hash(), LOG_LEVEL_0);
         }
       }
 
@@ -959,39 +807,7 @@ void wallet2::process_new_transaction(const currency::transaction& tx_from_block
     handle_money(b, ptc);
   }
 
-  /*
-  if (ptc.sum_of_own_native_inputs)
-  {//this actually is transfer transaction, notify about spend
-    if (ptc.sum_of_own_native_inputs > sum_of_native_outs)
-    {//usual transfer
-      handle_money_spent2(b, tx, ptc.sum_of_own_native_inputs - (sum_of_native_outs + get_tx_fee(tx)), ptc.mtd, recipients, remote_aliases);
-    }
-    else
-    {//strange transfer, seems that in one transaction have transfers from different wallets.
-      if (!is_coinbase(tx))
-      {
-        WLT_LOG_RED("Unusual transaction " << ptc.tx_hash() << ", sum_of_native_inputs: " << ptc.sum_of_own_native_inputs << ", sum_of_native_outs: " << sum_of_native_outs, LOG_LEVEL_0);
-      }
-      handle_money_received2(b, tx, (sum_of_native_outs - (ptc.sum_of_own_native_inputs - get_tx_fee(tx))), ptc.mtd);
-    }
-  }
-  else
-  {
-    if (sum_of_native_outs != 0)
-    {
-      handle_money_received2(b, tx, sum_of_native_outs, ptc.mtd);
-    }
-    else if (currency::is_derivation_used_to_encrypt(tx, derivation))
-    {
-      //transaction doesn't transfer actually money, but bring some information
-      handle_money_received2(b, tx, 0, ptc.mtd);
-    }
-    else if (ptc.mtd.spent_indices.size())
-    {
-      // multisig spend detected
-      handle_money_spent2(b, tx, 0, ptc.mtd, recipients, remote_aliases);
-    }
-  }*/
+
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::process_transaction_context::handle_incoming_tx_input(size_t transfer_index, const transfer_details& td, size_t input_index)
@@ -1045,508 +861,6 @@ void wallet2::resend_unconfirmed()
   WLT_LOG_GREEN("Relayed " << req.txs_as_hex.size() << " txs", LOG_LEVEL_0);
 }
 //-----------------------------------------------------------------------------------------------------
-void wallet2::accept_proposal(const crypto::hash& contract_id, uint64_t b_acceptance_fee, currency::transaction* p_acceptance_tx /* = nullptr */)
-{
-  auto contr_it = m_contracts.find(contract_id);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(contr_it != m_contracts.end(), "Unknow contract id: " << contract_id);
-
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(!contr_it->second.is_a, "contr_it->second.is_a supposed to be false, but it is " << contr_it->second.is_a);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(contr_it->second.state == tools::wallet_public::escrow_contract_details_basic::proposal_sent, "contr_it->second.state supposed to be proposal_sent(" << tools::wallet_public::escrow_contract_details_basic::proposal_sent << ") but it is: " << tools::wallet_public::get_escrow_contract_state_name(contr_it->second.state));
-
-  construct_tx_param construct_param = AUTO_VAL_INIT(construct_param);
-  construct_param.fee = b_acceptance_fee;
-  mode_separate_context msc = AUTO_VAL_INIT(msc);
-  msc.escrow = true;
-  msc.tx_for_mode_separate = contr_it->second.proposal.tx_template;
-  currency::transaction& tx = msc.tx_for_mode_separate;
-  crypto::secret_key one_time_key = contr_it->second.proposal.tx_onetime_secret_key;
-  construct_param.crypt_address = m_account.get_public_address();
-  construct_param.flags = TX_FLAG_SIGNATURE_MODE_SEPARATE;
-  construct_param.mark_tx_as_complete = true;
-  construct_param.split_strategy_id = get_current_split_strategy();
-
-  //little hack for now, we add multisig_entry before transaction actually get to blockchain
-  //to let prepare_transaction (which is called from build_escrow_release_templates) work correct 
-  //this code definitely need to be rewritten later (very bad design)
-  size_t n = get_multisig_out_index(tx.vout);
-  THROW_IF_FALSE_WALLET_EX(n != tx.vout.size(), error::wallet_internal_error, "Multisig out not found in tx template in proposal");
-
-  transfer_details_base& tdb = m_multisig_transfers[contract_id];
-  //create once instance of tx for all entries
-  std::shared_ptr<transaction_wallet_info> pwallet_info(new transaction_wallet_info());
-  pwallet_info->m_tx = tx;
-  pwallet_info->m_block_height = 0;
-  pwallet_info->m_block_timestamp = 0;
-  tdb.m_ptx_wallet_info = pwallet_info;
-  tdb.m_internal_output_index = n;
-  tdb.m_flags &= ~(WALLET_TRANSFER_DETAIL_FLAG_SPENT);
-  //---------------------------------
-  //@#@ todo: proper handling with zarcanum_based stuff
-  //figure out fee that was left for release contract 
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(tx.vout[n].type() == typeid(tx_out_bare), "Unexpected output type in accept proposal");
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(boost::get<tx_out_bare>(tx.vout[n]).amount > (contr_it->second.private_detailes.amount_to_pay +
-    contr_it->second.private_detailes.amount_b_pledge +
-    contr_it->second.private_detailes.amount_a_pledge), "THere is no left money for fee, contract_id: " << contract_id);
-  uint64_t left_for_fee_in_multisig = boost::get<tx_out_bare>(tx.vout[n]).amount - (contr_it->second.private_detailes.amount_to_pay +
-    contr_it->second.private_detailes.amount_b_pledge +
-    contr_it->second.private_detailes.amount_a_pledge);
-
-  //prepare templates to let buyer release or burn escrow
-  bc_services::escrow_relese_templates_body artb = AUTO_VAL_INIT(artb);
-  build_escrow_release_templates(contract_id,
-    left_for_fee_in_multisig,
-    artb.tx_normal_template,
-    artb.tx_burn_template,
-    contr_it->second.private_detailes);
-
-
-  //---second part of bad design ---
-  auto it = m_multisig_transfers.find(contract_id);
-  THROW_IF_FALSE_WALLET_EX(it != m_multisig_transfers.end(), error::wallet_internal_error, "Internal error");
-  m_multisig_transfers.erase(it);
-  //---------------------------------
-
-  tx_service_attachment tsa = AUTO_VAL_INIT(tsa);
-  bc_services::pack_attachment_as_gzipped_bin(artb, tsa);
-  tsa.service_id = BC_ESCROW_SERVICE_ID;
-  tsa.instruction = BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_TEMPLATES;
-  tsa.flags |= TX_SERVICE_ATTACHMENT_ENCRYPT_BODY;
-  construct_param.extra.push_back(tsa);
-
-  //build transaction
-  currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
-  ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
-  prepare_transaction(construct_param, ftp, msc);
-  mark_transfers_as_spent(ftp.selected_transfers, std::string("contract <") + epee::string_tools::pod_to_hex(contract_id) + "> has been accepted with tx <" + epee::string_tools::pod_to_hex(get_transaction_hash(tx)) + ">");
-
-  try
-  {
-    finalize_transaction(ftp, tx, one_time_key, true);
-  }
-  catch (...)
-  {
-    clear_transfers_from_flag(ftp.selected_transfers, WALLET_TRANSFER_DETAIL_FLAG_SPENT, std::string("exception in finalize_transaction, tx: ") + epee::string_tools::pod_to_hex(get_transaction_hash(tx)));
-    throw;
-  }
-
-  print_tx_sent_message(tx, "contract <" + epee::string_tools::pod_to_hex(contract_id) + ">", true, construct_param.fee);
-
-  if (p_acceptance_tx != nullptr)
-    *p_acceptance_tx = tx;
-}
-//---------------------------------------------------------------------------------
-uint64_t wallet2::get_current_tx_version_and_hardfork_id(size_t& tx_hardfork_id)
-{
-  uint64_t tx_expected_block_height = get_top_block_height() + 1;
-  return currency::get_tx_version_and_hardfork_id(tx_expected_block_height, this->m_core_runtime_config.hard_forks, tx_hardfork_id);
-}
-//---------------------------------------------------------------------------------
-void wallet2::finish_contract(const crypto::hash& contract_id, const std::string& release_type, currency::transaction* p_release_tx /* = nullptr */)
-{
-  auto contr_it = m_contracts.find(contract_id);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(contr_it != m_contracts.end(), "Unknow contract id: " << contract_id);
-
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(contr_it->second.is_a, "contr_it->second.is_a is supposed to be true, but it is " << contr_it->second.is_a);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(contr_it->second.state == tools::wallet_public::escrow_contract_details_basic::contract_accepted
-    || contr_it->second.state == tools::wallet_public::escrow_contract_details_basic::contract_cancel_proposal_sent,
-    "incorrect contract state at finish_contract(): (" << contr_it->second.state << "), expected states: contract_accepted (" << tools::wallet_public::escrow_contract_details_basic::contract_accepted << "), " <<
-    "contract_cancel_proposal_sent (" << tools::wallet_public::escrow_contract_details_basic::contract_cancel_proposal_sent << ")");
-
-  auto multisig_it = m_multisig_transfers.find(contract_id);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(multisig_it != m_multisig_transfers.end(), "Unknow multisig id: " << contract_id);
-
-  transaction tx = AUTO_VAL_INIT(tx);
-  if (release_type == BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_NORMAL)
-  {
-    tx = contr_it->second.release_body.tx_normal_template;
-  }
-  else if (release_type == BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_BURN)
-  {
-    tx = contr_it->second.release_body.tx_burn_template;
-  }
-  else
-  {
-    THROW_IF_FALSE_WALLET_INT_ERR_EX(false, "Unknow release_type = " << release_type);
-  }
-
-  bool is_input_fully_signed = false;
-  bool r = sign_multisig_input_in_tx(tx, 0, m_account.get_keys(), multisig_it->second.m_ptx_wallet_info->m_tx, &is_input_fully_signed);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(r, "sign_multisig_input_in_tx failed");
-  // There's a two-party multisig input in tx and B-party had to already sign it upon template creation, so adding A-party sign here should make the tx fully signed. Make sure it does:
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(is_input_fully_signed, "sign_multisig_input_in_tx returned is_input_fully_signed == false");
-
-  send_transaction_to_network(tx);
-
-  if (p_release_tx != nullptr)
-    *p_release_tx = tx;
-}
-//-----------------------------------------------------------------------------------------------------
-void wallet2::accept_cancel_contract(const crypto::hash& contract_id, currency::transaction* p_cancellation_acceptance_tx /* = nullptr */)
-{
-  TIME_MEASURE_START_MS(timing1);
-  auto contr_it = m_contracts.find(contract_id);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(contr_it != m_contracts.end(), "Unknow contract id");
-  TIME_MEASURE_FINISH_MS(timing1);
-
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(!contr_it->second.is_a, "contr_it->second.is_a is supposed to be false, but it is " << contr_it->second.is_a);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(contr_it->second.state == tools::wallet_public::escrow_contract_details_basic::contract_cancel_proposal_sent,
-    "incorrect contract state: (" << contr_it->second.state << "), expected state: contract_cancel_proposal_sent (" << tools::wallet_public::escrow_contract_details_basic::contract_cancel_proposal_sent << ")");
-
-  TIME_MEASURE_START_MS(timing2);
-  auto multisig_it = m_multisig_transfers.find(contract_id);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(multisig_it != m_multisig_transfers.end(), "Can't find multisig transfer by id: " << contract_id);
-  TIME_MEASURE_FINISH_MS(timing2);
-
-  transaction tx = contr_it->second.cancel_body.tx_cancel_template;
-
-  TIME_MEASURE_START_MS(timing3);
-  bool is_input_fully_signed = false;
-  bool r = sign_multisig_input_in_tx(tx, 0, m_account.get_keys(), multisig_it->second.m_ptx_wallet_info->m_tx, &is_input_fully_signed);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(r, "sign_multisig_input_in_tx failed");
-  // There's a two-party multisig input in tx and A-party had to already sign it upon template creation, so adding B-party sign here should make the tx fully signed. Make sure it does:
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(is_input_fully_signed, "sign_multisig_input_in_tx returned is_input_fully_signed == false");
-
-  send_transaction_to_network(tx);
-  TIME_MEASURE_FINISH_MS(timing3);
-  if (timing1 + timing2 + timing1 > 500)
-    WLT_LOG_RED("[wallet2::accept_cancel_contract] LOW PERFORMANCE: " << timing1 << "," << timing2 << "," << timing1, LOG_LEVEL_0);
-
-  if (p_cancellation_acceptance_tx != nullptr)
-    *p_cancellation_acceptance_tx = tx;
-}
-//-----------------------------------------------------------------------------------------------------
-void wallet2::request_cancel_contract(const crypto::hash& contract_id, uint64_t fee, uint64_t expiration_period, currency::transaction* p_cancellation_proposal_tx /* = nullptr */)
-{
-  auto contr_it = m_contracts.find(contract_id);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(contr_it != m_contracts.end(), "Unknow contract id: " << contract_id);
-
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(contr_it->second.is_a, "contr_it->second.is_a supposed to be true at request_cancel_contract");
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(contr_it->second.state == tools::wallet_public::escrow_contract_details_basic::contract_accepted
-    || contr_it->second.state == tools::wallet_public::escrow_contract_details_basic::contract_cancel_proposal_sent,
-    "incorrect contract state at request_cancel_contract(): " << tools::wallet_public::get_escrow_contract_state_name(contr_it->second.state) << ", expected states: contract_accepted (" << tools::wallet_public::escrow_contract_details_basic::contract_accepted << "), " <<
-    "contract_cancel_proposal_sent (" << tools::wallet_public::escrow_contract_details_basic::contract_cancel_proposal_sent << ")");
-
-  auto multisig_it = m_multisig_transfers.find(contract_id);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(multisig_it != m_multisig_transfers.end(), "Unknow multisig id: " << contract_id);
-
-
-  //////////////////////////////////////////////////////////////////////////
-  construct_tx_param construct_param = AUTO_VAL_INIT(construct_param);
-  construct_param.fee = fee;
-
-  //-------
-  //prepare templates to let seller cancel escrow
-  bc_services::escrow_cancel_templates_body ectb = AUTO_VAL_INIT(ectb);
-  build_escrow_cancel_template(contract_id,
-    expiration_period,
-    ectb.tx_cancel_template,
-    contr_it->second.private_detailes);
-
-  tx_service_attachment tsa = AUTO_VAL_INIT(tsa);
-  bc_services::pack_attachment_as_gzipped_bin(ectb, tsa);
-  tsa.service_id = BC_ESCROW_SERVICE_ID;
-  tsa.instruction = BC_ESCROW_SERVICE_INSTRUCTION_CANCEL_PROPOSAL;
-  tsa.flags |= TX_SERVICE_ATTACHMENT_ENCRYPT_BODY;
-  construct_param.extra.push_back(tsa);
-  construct_param.crypt_address = contr_it->second.private_detailes.b_addr;
-  construct_param.split_strategy_id = get_current_split_strategy();
-
-  currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
-  ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
-  prepare_transaction(construct_param, ftp);
-  currency::transaction tx = AUTO_VAL_INIT(tx);
-  crypto::secret_key sk = AUTO_VAL_INIT(sk);
-  mark_transfers_as_spent(ftp.selected_transfers, std::string("contract <") + epee::string_tools::pod_to_hex(contract_id) + "> has been requested for cancellaton with tx <" + epee::string_tools::pod_to_hex(get_transaction_hash(tx)) + ">");
-
-  try
-  {
-    finalize_transaction(ftp, tx, sk, true);
-  }
-  catch (...)
-  {
-    clear_transfers_from_flag(ftp.selected_transfers, WALLET_TRANSFER_DETAIL_FLAG_SPENT, std::string("exception in finalize_transaction, tx: ") + epee::string_tools::pod_to_hex(get_transaction_hash(tx)));
-    throw;
-  }
-
-  print_tx_sent_message(tx, "transport for cancel proposal", true, fee);
-
-  if (p_cancellation_proposal_tx != nullptr)
-    *p_cancellation_proposal_tx = tx;
-}
-//-----------------------------------------------------------------------------------------------------
-void wallet2::scan_tx_to_key_inputs(std::vector<uint64_t>& found_transfers, const currency::transaction& tx)
-{
-  for (auto& in : tx.vin)
-  {
-    if (in.type() == typeid(currency::txin_to_key))
-    {
-
-      auto it = m_key_images.find(boost::get<currency::txin_to_key>(in).k_image);
-      if (it != m_key_images.end())
-        found_transfers.push_back(it->second);
-    }
-  }
-}
-//-----------------------------------------------------------------------------------------------------
-void wallet2::change_contract_state(wallet_public::escrow_contract_details_basic& contract, uint32_t new_state, const crypto::hash& contract_id, const wallet_public::wallet_transfer_info& wti) const
-{
-  WLT_LOG_YELLOW("escrow contract STATE CHANGE (" << (contract.is_a ? "A," : "B,") << contract_id << " via tx " << get_transaction_hash(wti.tx) << ", height: " << wti.height << ") : "
-    << wallet_public::get_escrow_contract_state_name(contract.state) << " -> " << wallet_public::get_escrow_contract_state_name(new_state), LOG_LEVEL_1);
-
-  contract.state = new_state;
-  contract.height = wti.height; // update height of last state change
-}
-//-----------------------------------------------------------------------------------------------------
-void wallet2::change_contract_state(wallet_public::escrow_contract_details_basic& contract, uint32_t new_state, const crypto::hash& contract_id, const std::string& reason /*= "internal intention"*/) const
-{
-  WLT_LOG_YELLOW("escrow contract STATE CHANGE (" << (contract.is_a ? "A," : "B,") << contract_id << " " << reason << ") : "
-    << wallet_public::get_escrow_contract_state_name(contract.state) << " -> " << wallet_public::get_escrow_contract_state_name(new_state), LOG_LEVEL_1);
-
-  contract.state = new_state;
-}
-//-----------------------------------------------------------------------------------------------------
-void from_outs_to_received_items(const std::vector<currency::wallet_out_info>& outs, std::vector<tools::payment_details_subtransfer>& received, const currency::transaction& tx)
-{
-  for (const auto& item : outs)
-  {
-    if (!out_is_multisig(tx.vout[item.index]))
-      received.push_back(tools::payment_details_subtransfer{ item.asset_id, item.amount });
-  }
-}
-//-----------------------------------------------------------------------------------------------------
-bool wallet2::handle_proposal(wallet_public::wallet_transfer_info& wti, const bc_services::proposal_body& prop)
-{
-  PROFILE_FUNC("wallet2::handle_proposal");
-  crypto::hash ms_id = AUTO_VAL_INIT(ms_id);
-  bc_services::contract_private_details cpd = AUTO_VAL_INIT(cpd);
-  std::vector<payload_items_v> decrypted_items;
-  if (!validate_escrow_proposal(wti, prop, decrypted_items, ms_id, cpd))
-    return false;
-
-  wallet_public::escrow_contract_details_basic& ed = epee::misc_utils::get_or_insert_value_initialized(m_contracts, ms_id);
-  ed.expiration_time = currency::get_tx_expiration_time(prop.tx_template);
-  ed.timestamp = wti.timestamp;
-  ed.is_a = cpd.a_addr.spend_public_key == m_account.get_keys().account_address.spend_public_key;
-  change_contract_state(ed, wallet_public::escrow_contract_details_basic::proposal_sent, ms_id, wti);
-  ed.private_detailes = cpd;
-  currency::get_tx_wide_payment_id_from_decrypted_container(decrypted_items, ed.payment_id);
-  ed.proposal = prop;
-  ed.height = wti.height;
-  wti.contract.resize(1);
-  static_cast<wallet_public::escrow_contract_details_basic&>(wti.contract.back()) = ed;
-  wti.contract.back().contract_id = ms_id;
-
-  //correct fee in case if it "B", cz fee is paid by "A"
-  if (!ed.is_a)
-    wti.fee = 0;
-  else
-  {
-    //if it's A' then mark proposal template's inputs as spent and add to expiration list
-    std::vector<uint64_t> found_transfers;
-    scan_tx_to_key_inputs(found_transfers, prop.tx_template);
-    //scan outputs to figure out amount of change in escrow
-    crypto::key_derivation derivation = AUTO_VAL_INIT(derivation);
-    std::vector<wallet_out_info> outs;
-    bool r = lookup_acc_outs(m_account.get_keys(), prop.tx_template, outs, derivation);
-    THROW_IF_FALSE_WALLET_INT_ERR_EX(r, "Failed to lookup_acc_outs for tx: " << get_transaction_hash(prop.tx_template));
-    std::vector<payment_details_subtransfer> received;
-    from_outs_to_received_items(outs, received, prop.tx_template);
-    add_transfers_to_expiration_list(found_transfers, received, ed.expiration_time, wti.tx_hash);
-    WLT_LOG_GREEN("Locked " << found_transfers.size() << " transfers due to proposal " << ms_id, LOG_LEVEL_0);
-  }
-
-
-  return true;
-}
-//-----------------------------------------------------------------------------------------------------
-bool wallet2::handle_release_contract(wallet_public::wallet_transfer_info& wti, const std::string& release_instruction)
-{
-  PROFILE_FUNC("wallet2::handle_release_contract");
-  size_t n = get_multisig_in_index(wti.tx.vin);
-  WLT_CHECK_AND_ASSERT_MES(n != wti.tx.vin.size(), false, "Multisig out not found in tx template in proposal");
-  crypto::hash ms_id = boost::get<txin_multisig>(wti.tx.vin[n]).multisig_out_id;
-  WLT_CHECK_AND_ASSERT_MES(ms_id != null_hash, false, "Multisig out not found in tx template in proposal");
-  auto it = m_contracts.find(ms_id);
-  WLT_CHECK_AND_ASSERT_MES(it != m_contracts.end(), false, "Multisig out not found in tx template in proposal");
-
-  if (release_instruction == BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_NORMAL)
-    change_contract_state(it->second, wallet_public::escrow_contract_details_basic::contract_released_normal, ms_id, wti);
-  else if (release_instruction == BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_CANCEL)
-    change_contract_state(it->second, wallet_public::escrow_contract_details_basic::contract_released_cancelled, ms_id, wti);
-  else if (release_instruction == BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_BURN)
-  {
-    change_contract_state(it->second, wallet_public::escrow_contract_details_basic::contract_released_burned, ms_id, wti);
-    wallet_public::wallet_sub_transfer_info* subptr = nullptr;
-    for (auto& s : wti.access_subtransfers_default_pid())
-    {
-      if (s.asset_id == currency::native_coin_asset_id)
-        subptr = &s;
-    }
-    if (subptr == nullptr)
-    {
-      wti.access_subtransfers_default_pid().push_back(wallet_public::wallet_sub_transfer_info());
-      subptr = &wti.access_subtransfers_default_pid().back();
-    }
-
-    subptr->amount = it->second.private_detailes.amount_to_pay + it->second.private_detailes.amount_a_pledge + it->second.private_detailes.amount_b_pledge;
-    if (!it->second.is_a)
-    {
-      wti.fee = currency::get_tx_fee(wti.tx);
-    }
-    else
-    {
-      wti.fee = 0;
-    }
-  }
-  else
-  {
-    WLT_LOG_ERROR("wrong release_instruction: " << release_instruction);
-    return false;
-  }
-
-  wti.contract.resize(1);
-  static_cast<wallet_public::escrow_contract_details_basic&>(wti.contract.back()) = it->second;
-  wti.contract.back().contract_id = ms_id;
-
-  //if it's A(buyer) then fee paid by B(seller)
-  if (it->second.is_a)
-  {
-    wti.fee = 0;
-  }
-  return true;
-}
-
-//-----------------------------------------------------------------------------------------------------
-bool wallet2::handle_contract(wallet_public::wallet_transfer_info& wti, const bc_services::contract_private_details& cntr, const std::vector<currency::payload_items_v>& decrypted_attach)
-{
-  PROFILE_FUNC("wallet2::handle_contract");
-  bool is_a = cntr.a_addr == m_account.get_public_address();
-  crypto::hash ms_id = AUTO_VAL_INIT(ms_id);
-  bc_services::escrow_relese_templates_body rel = AUTO_VAL_INIT(rel);
-  if (!validate_escrow_contract(wti, cntr, is_a, decrypted_attach, ms_id, rel))
-    return false;
-
-  wallet_public::escrow_contract_details_basic& ed = epee::misc_utils::get_or_insert_value_initialized(m_contracts, ms_id);
-  ed.is_a = is_a;
-  ed.expiration_time = currency::get_tx_expiration_time(wti.tx);
-  if (wti.timestamp)
-    ed.timestamp = wti.timestamp;
-  ed.height = wti.height;
-  ed.payment_id = wti.tx_wide_payment_id;
-  change_contract_state(ed, wallet_public::escrow_contract_details_basic::contract_accepted, ms_id, wti);
-  ed.private_detailes = cntr;
-  ed.release_body = rel;
-
-  wti.contract.resize(1);
-  static_cast<wallet_public::escrow_contract_details_basic&>(wti.contract.back()) = ed;
-  wti.contract.back().contract_id = ms_id;
-
-  //fee workaround: in consolidating transactions impossible no figure out which part of participants paid fee for tx, so we correct it 
-  //in code which know escrow protocol, and we know that fee paid by B(seller)
-  if (ed.is_a)
-  {
-    WLT_CHECK_AND_ASSERT_MES(wti.access_subtransfers_default_pid().size(), false, "Unexpected subtransfers size"); //TODO: subject for refactoring
-    wti.access_subtransfers_default_pid().back().amount += wti.fee;
-    wti.fee = 0;
-  }
-
-
-  return true;
-}
-//-----------------------------------------------------------------------------------------------------
-bool wallet2::handle_cancel_proposal(wallet_public::wallet_transfer_info& wti, const bc_services::escrow_cancel_templates_body& ectb, const std::vector<currency::payload_items_v>& decrypted_attach)
-{
-  PROFILE_FUNC("wallet2::handle_cancel_proposal");
-  //validate cancel proposal 
-  WLT_CHECK_AND_ASSERT_MES(ectb.tx_cancel_template.vin.size() && ectb.tx_cancel_template.vin[0].type() == typeid(currency::txin_multisig), false, "Wrong cancel ecrow proposal");
-  crypto::hash contract_id = boost::get<currency::txin_multisig>(ectb.tx_cancel_template.vin[0]).multisig_out_id;
-  auto it = m_contracts.find(contract_id);
-  WLT_CHECK_AND_ASSERT_MES(it != m_contracts.end(), false, "Multisig out not found in tx template in proposal");
-
-  bool r = validate_escrow_cancel_proposal(wti, ectb, decrypted_attach, contract_id, it->second.private_detailes, it->second.proposal.tx_template);
-  WLT_CHECK_AND_ASSERT_MES(r, false, "failed to validate escrow cancel request, contract id: " << contract_id);
-
-  uint32_t contract_state = it->second.state;
-  switch (contract_state)
-  {
-  case wallet_public::escrow_contract_details::contract_accepted:
-    change_contract_state(it->second, wallet_public::escrow_contract_details_basic::contract_cancel_proposal_sent, contract_id, wti); BOOST_FALLTHROUGH;
-    // pass through
-  case wallet_public::escrow_contract_details::contract_cancel_proposal_sent: // update contract info even if already in that state
-    it->second.cancel_body.tx_cancel_template = ectb.tx_cancel_template;
-    it->second.cancel_expiration_time = currency::get_tx_expiration_time(ectb.tx_cancel_template);
-    //update wti info to let GUI know
-    wti.contract.resize(1);
-    static_cast<wallet_public::escrow_contract_details_basic&>(wti.contract.back()) = it->second;
-    wti.contract.back().contract_id = contract_id;
-    return true;
-  default:
-    WLT_LOG_RED("handle_cancel_proposal for contract (" << (it->second.is_a ? "A," : "B,") << contract_id << " via tx " << get_transaction_hash(wti.tx) << ", height: " << wti.height << ") : " << ENDL <<
-      "incorrect state " << wallet_public::get_escrow_contract_state_name(it->second.state) << ", while 'contract_accepted' or 'contract_cancel_proposal_sent' was expected -- decline cancel proposal", LOG_LEVEL_1);
-  }
-
-  return false;
-}
-//-----------------------------------------------------------------------------------------------------
-bool wallet2::process_contract_info(wallet_public::wallet_transfer_info& wti, const std::vector<currency::payload_items_v>& decrypted_attach)
-{
-  PROFILE_FUNC("wallet2::process_contract_info");
-  for (const auto& v : decrypted_attach)
-  {
-    if (v.type() == typeid(tx_service_attachment))
-    {
-      const tx_service_attachment& sa = boost::get<tx_service_attachment>(v);
-      if (sa.service_id == BC_ESCROW_SERVICE_ID)
-      {
-        if (sa.instruction == BC_ESCROW_SERVICE_INSTRUCTION_PROPOSAL)
-        {
-          bc_services::proposal_body prop = AUTO_VAL_INIT(prop);
-          if (!t_unserializable_object_from_blob(prop, sa.body))
-          {
-            WLT_LOG_ERROR("Failed to unpack attachment for tx: " << wti.tx_hash);
-            return false;
-          }
-          handle_proposal(wti, prop);
-        }
-        else if (sa.instruction == BC_ESCROW_SERVICE_INSTRUCTION_PRIVATE_DETAILS)
-        {
-          //means some related contract appeared in blockchain
-          bc_services::contract_private_details cntr = AUTO_VAL_INIT(cntr);
-          if (!epee::serialization::load_t_from_json(cntr, sa.body))
-          {
-            WLT_LOG_ERROR("Failed to unpack attachment for tx: " << wti.tx_hash);
-            return false;
-          }
-          handle_contract(wti, cntr, decrypted_attach);
-
-        }
-        else if (
-          sa.instruction == BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_NORMAL ||
-          sa.instruction == BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_CANCEL ||
-          sa.instruction == BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_BURN
-          )
-        {
-          handle_release_contract(wti, sa.instruction);
-        }
-        else if (sa.instruction == BC_ESCROW_SERVICE_INSTRUCTION_CANCEL_PROPOSAL)
-        {
-          //means some related contract appeared in blockchain
-          bc_services::escrow_cancel_templates_body cpb = AUTO_VAL_INIT(cpb);
-          if (!t_unserializable_object_from_blob(cpb, sa.body))
-          {
-            WLT_LOG_ERROR("Failed to unpack attachment for tx: " << wti.tx_hash);
-            return false;
-          }
-          handle_cancel_proposal(wti, cpb, decrypted_attach);
-
-        }
-      }
-    }
-  }
-
-  return true;
-}
-//-----------------------------------------------------------------------------------------------------
 void wallet2::prepare_wti(wallet_public::wallet_transfer_info& wti, const process_transaction_context& tx_process_context)
 {
   PROFILE_FUNC("wallet2::prepare_wti");
@@ -1558,120 +872,43 @@ void wallet2::prepare_wti(wallet_public::wallet_transfer_info& wti, const proces
 
   wti.height = tx_process_context.height;
   wti.employed_entries = tx_process_context.employed_entries;
-  wti.unlock_time = get_max_unlock_time_from_receive_indices(tx_process_context.tx, tx_process_context.employed_entries);
   wti.timestamp = tx_process_context.timestamp;
   wti.tx_blob_size = static_cast<uint32_t>(currency::get_tx_real_blobsize(wti.tx));
   wti.tx_hash = tx_process_context.tx_hash();
   load_wallet_transfer_info_flags(wti);
   bc_services::extract_market_instructions(wti.marketplace_entries, wti.tx.attachment);
 
-  // escrow transactions, which are built with TX_FLAG_SIGNATURE_MODE_SEPARATE flag actually encrypt attachments 
-  // with buyer as a sender, and seller as receiver, despite the fact that for both sides transaction seen as outgoing.
-  // so here to decrypt tx properly we need to figure out, if this transaction is actually escrow acceptance. 
-  //we check if spent_indices have zero then input do not belong to this account, which means that we are seller for this 
-  //escrow, and decryption should be processed as income flag
-
   //let's assume that the one who pays for tx fee is sender of tx
   bool decrypt_attachment_as_income = !(tx_process_context.total_balance_change.count(currency::native_coin_asset_id) && tx_process_context.total_balance_change.at(currency::native_coin_asset_id) < 0);
-  bool has_zero_input_as_spent = false;
-  for (const auto& item : tx_process_context.employed_entries.spent)
-  {
-    if (item.index == 0)
-    {
-      has_zero_input_as_spent = true;
-      break;
-    }
-  }
-
-  if (wti.tx_type == GUI_TX_TYPE_ESCROW_TRANSFER && !has_zero_input_as_spent)
-    decrypt_attachment_as_income = true;
-
 
   std::vector<currency::payload_items_v> decrypted_att;
   decrypt_payload_items(decrypt_attachment_as_income, wti.tx, m_account.get_keys(), decrypted_att);
-  if ((is_watch_only() && !decrypt_attachment_as_income) || (wti.height > 638000 && !have_type_in_variant_container<etc_tx_flags16_t>(decrypted_att)))
-  {
-    remove_field_of_type_from_extra<tx_receiver_old>(decrypted_att);
-    remove_field_of_type_from_extra<tx_payer_old>(decrypted_att);
-  }
   if (is_watch_only() && !decrypt_attachment_as_income)
   {
     remove_field_of_type_from_extra<tx_comment>(decrypted_att);
   }
-  process_payment_id_for_wti_and_populate_subtransfers(wti, tx_process_context, decrypted_att);
+  process_payment_id_for_wti_and_populate_subtransfers(wti, tx_process_context);
   currency::prepare_wti_decrypted_attachments(wti, decrypted_att); // should be called after wti subtransfer are populated
-  process_contract_info(wti, decrypted_att); // should be called after attachments are decrypted
 
 }
 //----------------------------------------------------------------------------------------------------
-bool wallet2::process_payment_id_for_wti_and_populate_subtransfers(wallet_public::wallet_transfer_info& wti, const process_transaction_context& ptc, const std::vector<currency::payload_items_v>& decrypted_items)
+bool wallet2::process_payment_id_for_wti_and_populate_subtransfers(wallet_public::wallet_transfer_info& wti, const process_transaction_context& ptc)
 {
-  if (!wti.tx_wide_payment_id.empty())
-    WLT_LOG_RED("wti.tx_wide_payment_id is expected to be empty. Go ahead.", LOG_LEVEL_0);
-  get_tx_wide_payment_id_from_decrypted_container(decrypted_items, wti.tx_wide_payment_id);
-
-  if (wti.tx_wide_payment_id.empty())
+  for(const auto& [intrinsic_payment_id, aid_to_balance_change] : ptc.total_balance_change_per_payment_id)
   {
-    // no legacy tx-wide payment id specified -- handle intrinsic payment ids
-    for(const auto& [intrinsic_payment_id, aid_to_balance_change] : ptc.total_balance_change_per_payment_id)
-    {
-      bool has_balance_increase = false;
-      payment_details pd{};
-      for(const auto& [asset_id, balance_change] : aid_to_balance_change)
-      {
-        wallet_public::wallet_sub_transfer_info wsti{};
-        if (balance_change > 0)
-        {
-          has_balance_increase = true;
-          if (asset_id == currency::native_coin_asset_id)
-            pd.m_amount = static_cast<uint64_t>(balance_change);
-          else
-            pd.subtransfers.push_back(payment_details_subtransfer{ asset_id, static_cast<uint64_t>(balance_change) });
-
-          wsti.is_income = true;
-          wsti.amount = static_cast<uint64_t>(balance_change);
-        }
-        else if (balance_change < 0)
-        {
-          wsti.is_income = false;
-          wsti.amount = static_cast<uint64_t>(-balance_change);
-        }
-
-        if (wsti.amount != 0)
-        {
-          wsti.asset_id = asset_id;
-
-          wallet_public::wallet_sub_transfers_by_pid_info& wstbp = wti.get_or_add_subtransfers_by_pid(convert_payment_id(intrinsic_payment_id));
-          wstbp.subtransfers.push_back(wsti);
-        }
-      }
-      if (intrinsic_payment_id != 0 && has_balance_increase && wti.height != 0)
-      {
-        pd.m_tx_hash = wti.tx_hash;
-        pd.m_block_height = wti.height;
-        pd.m_unlock_time = ptc.max_out_unlock_time;
-        payment_id_t pid = convert_payment_id(intrinsic_payment_id);
-        m_payments.emplace(pid, pd);
-        WLT_LOG_L2("Payment added, id (hex): " << epee::string_tools::buff_to_hex_nodelimer(pid) << ", tx: " << pd.m_tx_hash << ", native coins: " << print_money_brief(pd.m_amount) << ", subtransfers: " << pd.subtransfers.size());
-      }
-    }
-  }
-  else
-  {
-    // tx-wide payment id is specified -- use legacy approach and ignore intrinsic payment ids (they shouldn't be present, but anyway)
-    payment_details payment{};
-
     bool has_balance_increase = false;
-    for (const auto& [asset_id, balance_change] : ptc.total_balance_change)
+    payment_details pd{};
+    for(const auto& [asset_id, balance_change] : aid_to_balance_change)
     {
       wallet_public::wallet_sub_transfer_info wsti{};
       if (balance_change > 0)
       {
         has_balance_increase = true;
         if (asset_id == currency::native_coin_asset_id)
-          payment.m_amount = static_cast<uint64_t>(balance_change);
+          pd.m_amount = static_cast<uint64_t>(balance_change);
         else
-          payment.subtransfers.push_back(payment_details_subtransfer{ asset_id, static_cast<uint64_t>(balance_change) });
+          pd.subtransfers.push_back(payment_details_subtransfer{ asset_id, static_cast<uint64_t>(balance_change) });
+
         wsti.is_income = true;
         wsti.amount = static_cast<uint64_t>(balance_change);
       }
@@ -1685,17 +922,17 @@ bool wallet2::process_payment_id_for_wti_and_populate_subtransfers(wallet_public
       {
         wsti.asset_id = asset_id;
 
-        wallet_public::wallet_sub_transfers_by_pid_info& wstbp = wti.get_or_add_subtransfers_by_pid(wti.tx_wide_payment_id);
+        wallet_public::wallet_sub_transfers_by_pid_info& wstbp = wti.get_or_add_subtransfers_by_pid(convert_payment_id(intrinsic_payment_id));
         wstbp.subtransfers.push_back(wsti);
       }
     }
-    if (!wti.tx_wide_payment_id.empty() && has_balance_increase && wti.height != 0)
+    if (intrinsic_payment_id != 0 && has_balance_increase && wti.height != 0)
     {
-      payment.m_tx_hash = wti.tx_hash;
-      payment.m_block_height = wti.height;
-      payment.m_unlock_time = ptc.max_out_unlock_time;
-      m_payments.emplace(wti.tx_wide_payment_id, payment);
-      WLT_LOG_L2("Payment found, id (hex): " << epee::string_tools::buff_to_hex_nodelimer(wti.tx_wide_payment_id) << ", tx: " << payment.m_tx_hash << ", amount: " << print_money_brief(payment.m_amount) << "subtransfers = " << payment.subtransfers.size());
+      pd.m_tx_hash = wti.tx_hash;
+      pd.m_block_height = wti.height;
+      payment_id_t pid = convert_payment_id(intrinsic_payment_id);
+      m_payments.emplace(pid, pd);
+      WLT_LOG_L2("Payment added, id (hex): " << epee::string_tools::buff_to_hex_nodelimer(pid) << ", tx: " << pd.m_tx_hash << ", native coins: " << print_money_brief(pd.m_amount) << ", subtransfers: " << pd.subtransfers.size());
     }
   }
 
@@ -1845,20 +1082,24 @@ uint64_t wallet2::get_wallet_minimum_height()
 //----------------------------------------------------------------------------------------------------
 void wallet2::pull_blocks(size_t& blocks_added, std::atomic<bool>& stop, bool& full_reset_needed)
 {
-#ifdef FORK_DEVNET
   THROW_IF_TRUE_WALLET_EX(!FORK_DEVNET_HAS_GENESIS, error::wallet_internal_error, "Devnet genesis report required");
-  THROW_IF_TRUE_WALLET_EX(m_chain.get_genesis() != gdefault_genesis &&
-    (m_chain.get_genesis() != null_hash || get_blockchain_current_size() > 1),
+  // Preparation wallets have no genesis yet. Bind only an empty wallet
+  // to the locally compiled genesis and scan from height zero.
+  if (m_chain.get_genesis() == null_hash && get_blockchain_current_size() == 1 &&
+      m_transfers.empty() && m_key_images.empty())
+  {
+    m_chain.set_genesis(gdefault_genesis);
+    m_minimum_height = 0;
+  }
+  THROW_IF_TRUE_WALLET_EX(m_chain.get_genesis() != gdefault_genesis,
     error::wallet_internal_error, "Wallet belongs to another devnet genesis");
-#endif
   blocks_added = 0;
   currency::COMMAND_RPC_GET_BLOCKS_DIRECT::request req = AUTO_VAL_INIT(req);
   currency::COMMAND_RPC_GET_BLOCKS_DIRECT::response res = AUTO_VAL_INIT(res);
 
-  req.m_client_version = PROJECT_VERSION_LONG;
   req.minimum_height = get_wallet_minimum_height();
-  req.m_return_compact = true;
-  req.m_return_legacy_full = !m_compact_sync;
+  req.protocol_version = CURRENT_TRANSACTION_VERSION;
+  req.include_proofs = !m_compact_sync;
   if (req.minimum_height > m_height_of_start_sync)
     m_height_of_start_sync = req.minimum_height;
 
@@ -1867,44 +1108,20 @@ void wallet2::pull_blocks(size_t& blocks_added, std::atomic<bool>& stop, bool& f
   if (!r)
     throw error::no_connection_to_daemon(LOCATION_STR, "getblocks.bin");
 
-  // check if wallet are "on the same hardfork" with daemon with latest height of daemon
-  if(res.current_hardfork != 0 && res.current_hardfork != get_core_runtime_config().hard_forks.get_the_most_recent_hardfork_id_for_height(res.current_height))
+  // Require the native protocol version.
+  if(res.protocol_version != CURRENT_TRANSACTION_VERSION)
   {
-    LOG_ERROR("Daemon currently on the hardfork (" << res.current_hardfork
-                                                   << ") at heigh (" << res.current_height << "), while wallet think it's hardfork (" << get_core_runtime_config().hard_forks.get_the_most_recent_hardfork_id_for_height(res.current_height) << ") at a given height");
-    m_debug_events_dispatcher.RAISE_DEBUG_EVENT(wde_pulling_hardforks_missmatch);
+    LOG_ERROR("Daemon protocol version (" << res.protocol_version
+                                                   << ") at height (" << res.current_height << "), while wallet requires protocol version (" << CURRENT_TRANSACTION_VERSION << ") at a given height");
+    m_debug_events_dispatcher.RAISE_DEBUG_EVENT(wde_protocol_version_mismatch);
     m_core_proxy->set_incompatible_server_flag(true);
-    THROW_IF_TRUE_WALLET_EX(true, error::wallet_internal_error, "Daemon and wallet ver validation failed, hardforks missmatch");
+    THROW_IF_TRUE_WALLET_EX(true, error::wallet_internal_error, "Daemon and wallet protocol versions do not match");
   }
 
 
-  if (res.status == API_RETURN_CODE_GENESIS_MISMATCH)
-  {
-    WLT_LOG_MAGENTA("Reseting genesis block...", LOG_LEVEL_0);
-    COMMAND_RPC_GET_BLOCKS_DETAILS::request gbd_req = AUTO_VAL_INIT(gbd_req);
-    COMMAND_RPC_GET_BLOCKS_DETAILS::response gbd_res = AUTO_VAL_INIT(gbd_res);
-    gbd_req.height_start = 0;
-    gbd_req.count = 1;
-    gbd_req.ignore_transactions = true;
-    r = m_core_proxy->call_COMMAND_RPC_GET_BLOCKS_DETAILS(gbd_req, gbd_res);
-    THROW_IF_TRUE_WALLET_EX(!r, error::no_connection_to_daemon, "get_blocks_details");
-    THROW_IF_TRUE_WALLET_EX(gbd_res.status != API_RETURN_CODE_OK, error::get_blocks_error, gbd_res.status);
-    THROW_IF_TRUE_WALLET_EX(gbd_res.blocks.size() == 0, error::get_blocks_error, gbd_res.status);
-    crypto::hash new_genesis_id = null_hash;
-    r = string_tools::parse_tpod_from_hex_string(gbd_res.blocks.back().id, new_genesis_id);
-    THROW_IF_TRUE_WALLET_EX(!r, error::no_connection_to_daemon, "get_blocks_details");
-#ifdef FORK_DEVNET
-    THROW_IF_TRUE_WALLET_EX(new_genesis_id != gdefault_genesis, error::wallet_internal_error, "Wrong devnet genesis");
-#endif
-    reset_all();
-    m_minimum_height = req.minimum_height;
-    m_chain.set_genesis(new_genesis_id);
-    WLT_LOG_MAGENTA("New genesis set for wallet: " << new_genesis_id, LOG_LEVEL_0);
-    m_chain.get_short_chain_history(req.block_ids);
-    //req.block_ids.push_back(new_genesis_id);
-    bool r = m_core_proxy->call_COMMAND_RPC_GET_BLOCKS_DIRECT(req, res);
-    THROW_IF_TRUE_WALLET_EX(!r, error::no_connection_to_daemon, "getblocks.bin");
-  }
+  // The genesis is pinned locally; never reset to a daemon-supplied genesis.
+  THROW_IF_TRUE_WALLET_EX(res.status == API_RETURN_CODE_GENESIS_MISMATCH,
+    error::wallet_internal_error, "Daemon belongs to another devnet genesis");
   if (res.status == API_RETURN_CODE_BUSY)
   {
     WLT_LOG_L1("Core is busy, pull cancelled");
@@ -1917,20 +1134,6 @@ void wallet2::pull_blocks(size_t& blocks_added, std::atomic<bool>& stop, bool& f
   THROW_IF_TRUE_WALLET_EX(get_blockchain_current_size() && get_blockchain_current_size() <= res.start_height && res.start_height != m_minimum_height, error::wallet_internal_error,
     "wrong daemon response: m_start_height=" + std::to_string(res.start_height) +
     " not less than local blockchain size=" + std::to_string(get_blockchain_current_size()));
-
-  //check if wallet are "on the same hardfork" with daemon with latest height of daemon
-  //we have two entries of the same code for now, after all daemons would be updated to lates version we can get rid of this
-  //one, as older version doesn't fill current_hardfork if genesis missmatch
-  if (res.current_hardfork != 0 && res.current_hardfork != get_core_runtime_config().hard_forks.get_the_most_recent_hardfork_id_for_height(res.current_height))
-  {    
-    LOG_ERROR("Daemon currently on the hardfork (" << res.current_hardfork 
-      << ") at heigh (" << res.current_height << "), while wallet think it's hardfork (" << get_core_runtime_config().hard_forks.get_the_most_recent_hardfork_id_for_height(res.current_height)  << ") at a given height");
-    m_debug_events_dispatcher.RAISE_DEBUG_EVENT(wde_pulling_hardforks_missmatch);
-    m_core_proxy->set_incompatible_server_flag(true);
-    THROW_IF_TRUE_WALLET_EX(true, error::wallet_internal_error, "Daemon and wallet ver validation failed, hardforks missmatch");
-  }
-  
-
 
   try
   {
@@ -2130,7 +1333,7 @@ void wallet2::transfer(uint64_t amount, const currency::account_public_address& 
   dst.back().addr.push_back(acc);
   dst.back().amount = amount;
   dst.back().asset_id = asset_id;
-  this->transfer(dst, 0, 0, TX_DEFAULT_FEE, extra, attachments, get_current_split_strategy(), tools::tx_dust_policy(DEFAULT_DUST_THRESHOLD), result_tx);
+  this->transfer(dst, 0, TX_DEFAULT_FEE, extra, attachments, get_current_split_strategy(), tools::tx_dust_policy(DEFAULT_DUST_THRESHOLD), result_tx);
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::transfer(uint64_t amount, size_t fake_outs_count, const currency::account_public_address& acc, uint64_t fee /* = TX_DEFAULT_FEE*/,
@@ -2145,7 +1348,7 @@ void wallet2::transfer(uint64_t amount, size_t fake_outs_count, const currency::
   dst.back().addr.push_back(acc);
   dst.back().amount = amount;
   dst.back().asset_id = asset_id;
-  this->transfer(dst, fake_outs_count, 0, fee, extra, attachments, get_current_split_strategy(), tools::tx_dust_policy(DEFAULT_DUST_THRESHOLD), result_tx);
+  this->transfer(dst, fake_outs_count, fee, extra, attachments, get_current_split_strategy(), tools::tx_dust_policy(DEFAULT_DUST_THRESHOLD), result_tx);
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::transfer(uint64_t amount, const currency::account_public_address& acc, const crypto::public_key& asset_id /* = currency::native_coin_asset_id */)
@@ -2185,209 +1388,13 @@ bool wallet2::has_related_alias_entry_unconfirmed(const currency::transaction& t
   return false;
 }
 //----------------------------------------------------------------------------------------------------
-bool wallet2::has_bare_unspent_outputs() const
-{
-#ifdef FORK_DEVNET
-  // CryptoPlatform has legacy-format genesis outputs even for newly created wallets.
-  // Recompute from actual wallet outputs, without Zano's historical HF4 date.
-  balance();
-#else
-  if (m_account.get_createtime_precise() > ZANO_HARDFORK_04_TIMESTAMP_ACTUAL)
-    return false;
-
-  [[maybe_unused]] uint64_t bal = 0;
-  if (!m_has_bare_unspent_outputs.has_value())
-    bal = balance();
-#endif
-
-  WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(m_has_bare_unspent_outputs.has_value(), "m_has_bare_unspent_outputs has no value after balance()");
-
-  return m_has_bare_unspent_outputs.value();
-}
-//----------------------------------------------------------------------------------------------------
-#define MAX_INPUTS_FOR_SIMPLE_TX_EURISTIC 20
-bool wallet2::get_bare_unspent_outputs_stats(std::vector<batch_of_bare_unspent_outs>& tids_grouped_by_txs) const
-{
-  tids_grouped_by_txs.clear();
-
-  // 1/3. Populate a list of bare unspent outputs
-  std::unordered_map<crypto::hash, std::vector<size_t>> buo_ids; // tx hash -> Bare Unspent Outs list
-  for (const auto& tr : m_transfers)
-  {
-    uint64_t tid = tr.first;
-    const auto& td = m_transfers.at(tid);
-    if (!td.is_zc() && td.is_spendable())
-    {
-      buo_ids[td.tx_hash()].push_back(tid);
-    }
-  }
-
-  if (buo_ids.empty())
-    return true;
-
-  // 2/3. Split them into groups
-  tids_grouped_by_txs.emplace_back();
-  for (auto& buo_el : buo_ids)
-  {
-    if (tids_grouped_by_txs.back().tids.size() + buo_el.second.size() > MAX_INPUTS_FOR_SIMPLE_TX_EURISTIC)
-      tids_grouped_by_txs.emplace_back();
-
-    for (auto& tid : buo_el.second)
-    {
-      if (tids_grouped_by_txs.back().tids.size() >= MAX_INPUTS_FOR_SIMPLE_TX_EURISTIC)
-        tids_grouped_by_txs.emplace_back();
-      tids_grouped_by_txs.back().tids.push_back((uint64_t)tid);
-      tids_grouped_by_txs.back().total_amount += m_transfers.at(tid).m_amount;
-    }
-  }
-
-
-  // 3/3. Iterate through groups and check whether total amount is big enough to cover min fee.
-  // Add additional zc output if not.
-  std::multimap<uint64_t, size_t> usable_zc_outs_tids; // grouped by amount
-  bool usable_zc_outs_tids_precalculated = false;
-  auto precalculate_usable_zc_outs_if_needed = [&]() {
-    if (usable_zc_outs_tids_precalculated)
-      return;
-    size_t decoys = is_auditable() ? 0 : m_core_runtime_config.hf4_minimum_mixins;
-    for (const auto& tr : m_transfers)
-    {
-      uint64_t tid = tr.first;
-      auto& td = m_transfers.at(tid);
-      if (td.is_zc() && td.is_native_coin() && is_transfer_ready_to_go(td, decoys))
-        usable_zc_outs_tids.insert(std::make_pair(td.m_amount, tid));
-    }
-    usable_zc_outs_tids_precalculated = true;
-    };
-
-  std::unordered_set<size_t> used_zc_outs;
-  for (auto it = tids_grouped_by_txs.begin(); it != tids_grouped_by_txs.end(); )
-  {
-    auto& group = *it;
-    if (group.total_amount < TX_MINIMUM_FEE)
-    {
-      precalculate_usable_zc_outs_if_needed();
-
-      uint64_t min_required_amount = TX_MINIMUM_FEE - group.total_amount;
-      auto jt = usable_zc_outs_tids.lower_bound(min_required_amount);
-      bool found = false;
-      while (jt != usable_zc_outs_tids.end())
-      {
-        WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(jt->first >= min_required_amount, "jt->first=" << jt->first << ", min_required_amount=" << min_required_amount);
-        if (used_zc_outs.count(jt->second) == 0)
-        {
-          group.tids.push_back((uint64_t)jt->second);
-          used_zc_outs.insert(jt->second);
-          group.additional_tid = true;
-          group.additional_tid_amount = jt->first;
-          found = true;
-          break;
-        }
-        ++jt;
-      }
-
-      if (!found)
-      {
-        // no usable outs for required amount, remove this group and go to the next
-        it = tids_grouped_by_txs.erase(it);
-        continue;
-      }
-    }
-
-    ++it;
-  }
-
-  return true;
-}
-//----------------------------------------------------------------------------------------------------
-bool wallet2::sweep_bare_unspent_outputs(const currency::account_public_address& target_address, const std::vector<batch_of_bare_unspent_outs>& tids_grouped_by_txs,
-  std::function<void(size_t batch_index, const currency::transaction& tx, uint64_t amount, uint64_t fee, bool sent_ok, const std::string& err)> on_tx_sent)
-{
-  if (m_watch_only)
-    return false;
-
-  size_t decoys_count = is_auditable() ? 0 : CURRENCY_DEFAULT_DECOY_SET_SIZE;
-
-  bool send_to_network = true;
-
-  size_t batch_index = 0;
-  for (const batch_of_bare_unspent_outs& group : tids_grouped_by_txs)
-  {
-    currency::finalized_tx ftx{};
-    currency::finalize_tx_param ftp{};
-    ftp.pevents_dispatcher = &m_debug_events_dispatcher;
-    ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
-
-    if (!prepare_tx_sources(decoys_count, /*use_all_decoys_if_found_less_than_required*/ true, ftp.sources, group.tids))
-    {
-      on_tx_sent(batch_index, transaction{}, 0, 0, false, "sources for tx couldn't be prepared");
-      LOG_PRINT_L0("prepare_tx_sources failed, batch_index = " << batch_index);
-      return false;
-    }
-    uint64_t fee = TX_DEFAULT_FEE;
-    std::vector<tx_destination_entry> destinations{ tx_destination_entry(group.total_amount + group.additional_tid_amount - fee, target_address) };
-    assets_selection_context needed_money_map{ std::make_pair(native_coin_asset_id, selection_for_amount{group.total_amount + group.additional_tid_amount, group.total_amount + group.additional_tid_amount, group.total_amount + group.additional_tid_amount}) };
-    try
-    {
-      prepare_tx_destinations(needed_money_map, get_current_split_strategy(), tx_dust_policy{}, CURRENCY_TX_MIN_ALLOWED_OUTS, destinations, 0 /* tx_flags */, ftp.prepared_destinations);
-    }
-    catch (...)
-    {
-      on_tx_sent(batch_index, transaction{}, 0, 0, false, "destinations for tx couldn't be prepared");
-      LOG_PRINT_L0("prepare_tx_destinations failed, batch_index = " << batch_index);
-      return false;
-    }
-
-    mark_transfers_as_spent(ftp.selected_transfers, std::string("sweep bare UTXO, tx: ") + epee::string_tools::pod_to_hex(get_transaction_hash(ftx.tx)));
-    try
-    {
-      finalize_transaction(ftp, ftx, send_to_network);
-      on_tx_sent(batch_index, ftx.tx, group.total_amount + group.additional_tid_amount, fee, true, std::string());
-    }
-    catch (std::exception& e)
-    {
-      clear_transfers_from_flag(ftp.selected_transfers, WALLET_TRANSFER_DETAIL_FLAG_SPENT, std::string("exception on sweep bare UTXO, tx: ") + epee::string_tools::pod_to_hex(get_transaction_hash(ftx.tx)));
-      on_tx_sent(batch_index, transaction{}, 0, 0, false, e.what());
-      return false;
-    }
-
-    ++batch_index;
-  }
-
-  return true;
-}
-//----------------------------------------------------------------------------------------------------
-bool wallet2::sweep_bare_unspent_outputs(const currency::account_public_address& target_address, const std::vector<batch_of_bare_unspent_outs>& tids_grouped_by_txs,
-  size_t& total_txs_sent, uint64_t& total_amount_sent, uint64_t& total_fee_spent, uint64_t& total_bare_outs_sent)
-{
-  total_txs_sent = 0;
-  total_amount_sent = 0;
-  total_fee_spent = 0;
-  total_bare_outs_sent = 0;
-  auto on_tx_sent_callback = [&](size_t batch_index, const currency::transaction& tx, uint64_t amount, uint64_t fee, bool sent_ok, const std::string& err) {
-    if (sent_ok)
-    {
-      total_bare_outs_sent += count_type_in_variant_container<txin_to_key>(tx.vin);
-      ++total_txs_sent;
-      total_fee_spent += fee;
-      total_amount_sent += amount;
-    }
-    };
-
-  return sweep_bare_unspent_outputs(target_address, tids_grouped_by_txs, on_tx_sent_callback);
-}
-//----------------------------------------------------------------------------------------------------
-uint64_t wallet2::get_directly_spent_transfer_index_by_input_in_tracking_wallet(const currency::txin_to_key& intk)
-{
-  return get_directly_spent_transfer_index_by_input_in_tracking_wallet(intk.amount, intk.key_offsets);
-}
 //----------------------------------------------------------------------------------------------------
 uint64_t wallet2::get_directly_spent_transfer_index_by_input_in_tracking_wallet(const currency::txin_zc_input& inzc)
 {
-  return get_directly_spent_transfer_index_by_input_in_tracking_wallet(0, inzc.key_offsets);
+  return get_directly_spent_transfer_index_by_input_in_tracking_wallet(inzc.key_offsets);
 }
 //----------------------------------------------------------------------------------------------------
-uint64_t wallet2::get_directly_spent_transfer_index_by_input_in_tracking_wallet(uint64_t amount, const std::vector<currency::txout_ref_v>& key_offsets)
+uint64_t wallet2::get_directly_spent_transfer_index_by_input_in_tracking_wallet(const std::vector<currency::txout_ref_v>& key_offsets)
 {
   WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(is_auditable() && is_watch_only(), "this is not an auditable-watch-only (tracking) wallet");
 
@@ -2395,16 +1402,14 @@ uint64_t wallet2::get_directly_spent_transfer_index_by_input_in_tracking_wallet(
 
   // try to find a reference among own UTXOs
   std::vector<txout_ref_v> abs_key_offsets = relative_output_offsets_to_absolute(key_offsets); // potential speed-up: don't convert to abs offsets as we interested only in direct spends for auditable wallets. Now it's kind a bit paranoid.
-  for (auto v : abs_key_offsets)
+  for (const auto& v : abs_key_offsets)
   {
-    if (v.type() != typeid(uint64_t))
-      continue;
     uint64_t gindex = boost::get<uint64_t>(v);
-    auto it = m_amount_gindex_to_transfer_id.find(std::make_pair(amount, gindex));
-    if (it != m_amount_gindex_to_transfer_id.end())
+    auto it = m_gindex_to_transfer_id.find(gindex);
+    if (it != m_gindex_to_transfer_id.end())
     {
       tid = it->second;
-      //WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(tid < m_transfers.size(), "invalid tid: " << tid << ", ref from input with amount: " << amount << ", gindex: " << gindex);
+      //WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(tid < m_transfers.size(), "invalid tid: " << tid << ", ref from input with gindex: " << gindex);
       auto& td = m_transfers.at(it->second);
       if (key_offsets.size() != 1)
       {
@@ -2412,7 +1417,7 @@ uint64_t wallet2::get_directly_spent_transfer_index_by_input_in_tracking_wallet(
         // the core should not allow this to happen, the only way it may happen - mixing in own output that was sent without mix_attr == 1
         // log strange situation
         std::stringstream ss;
-        ss << "own transfer tid=" << tid << " tx=" << td.tx_hash() << " mix_attr=" << td.mix_attr() << ", is referenced by a transaction with mixins, ref from input with amount: " << amount << ", gindex: " << gindex;
+        ss << "own transfer tid=" << tid << " tx=" << td.tx_hash() << " mix_attr=" << td.mix_attr() << ", is referenced by a transaction with mixins, ref from input with gindex: " << gindex;
         WLT_LOG_YELLOW(ss.str(), LOG_LEVEL_0);
         if (auto wcb = m_wcallback.lock())
           wcb->on_message(i_wallet2_callback::ms_yellow, ss.str());
@@ -2422,7 +1427,7 @@ uint64_t wallet2::get_directly_spent_transfer_index_by_input_in_tracking_wallet(
         tid = UINT64_MAX;
         continue;
       }
-      WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(td.m_spent_height == 0, "transfer is spent in blockchain, tid: " << tid << ", ref from input with amount: " << amount << ", gindex: " << gindex);
+      WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(td.m_spent_height == 0, "transfer is spent in blockchain, tid: " << tid << ", ref from input with gindex: " << gindex);
       // okay, own output is being spent, return  it
       break;
     }
@@ -2448,14 +1453,10 @@ void wallet2::handle_unconfirmed_tx(process_transaction_context& ptc)
   //collect incomes
   for (auto& o : outs)
   {
-    if (out_is_multisig(tx.vout[o.index]))
-      continue;
-
     ptc.handle_incoming_tx_output(o);
   }
 
 
-  bool new_multisig_spend_detected = false;
   //check if we have spendings
   //uint64_t sum_of_spent_native_coin = 0;
   std::list<size_t> spend_transfers;
@@ -2463,38 +1464,7 @@ void wallet2::handle_unconfirmed_tx(process_transaction_context& ptc)
   for (size_t i = 0; i != tx.vin.size(); i++)
   {
     auto& in = tx.vin[i];
-    if (in.type() == typeid(currency::txin_to_key))
-    {
-      const currency::txin_to_key& intk = boost::get<currency::txin_to_key>(in);
-      uint64_t tid = UINT64_MAX;
-      if (is_auditable() && is_watch_only())
-      {
-        // tracking wallet, assuming all outputs are spent directly because of mix_attr = 1
-        tid = get_directly_spent_transfer_index_by_input_in_tracking_wallet(intk.amount, intk.key_offsets);
-      }
-      else
-      {
-        // wallet with spend secret key -- we can calculate own key images and then search among them
-        auto it = m_key_images.find(intk.k_image);
-        if (it != m_key_images.end())
-        {
-          tid = it->second;
-        }
-      }
-
-      if (tid != UINT64_MAX)
-      {
-        // own output is being spent by this input
-        //sum_of_spent_native_coin += intk.amount;
-        auto& td = m_transfers.at(tid);
-        //ptc.employed_entries.spent.push_back(wallet_public::employed_tx_entry{ i, td.amount(), td.get_asset_id(), td.m_payment_id });
-        spend_transfers.push_back(tid);
-        //ptc.total_balance_change[currency::native_coin_asset_id] -= td.amount();
-        ptc.handle_incoming_tx_input(tid, td, i);
-        CHECK_AND_ASSERT_THROW_MES(td.get_asset_id() == currency::native_coin_asset_id, "Unexpected asset id for native txin_to_key");
-      }
-    }
-    else if (in.type() == typeid(currency::txin_zc_input))
+    if (in.type() == typeid(currency::txin_zc_input))
     {
       // bad design -- remove redundancy like using wallet2::process_input_t()
       const currency::txin_zc_input& zc = boost::get<currency::txin_zc_input>(in);
@@ -2523,34 +1493,6 @@ void wallet2::handle_unconfirmed_tx(process_transaction_context& ptc)
         ptc.handle_incoming_tx_input(tid, td, i);
       }
     }
-    else if (in.type() == typeid(currency::txin_multisig))
-    {
-      crypto::hash multisig_id = boost::get<currency::txin_multisig>(in).multisig_out_id;
-      auto it = m_multisig_transfers.find(multisig_id);
-      if (it != m_multisig_transfers.end())
-      {
-        //ptc.employed_entries.spent_indices.push_back(i);
-        ptc.employed_entries.spent.push_back(wallet_public::employed_tx_entry{ i });
-        if (ptc.pmultisig_entries)
-        {
-          r = ptc.pmultisig_entries->insert(std::make_pair(multisig_id, std::make_pair(tx, ptc.employed_entries))).second;
-          if (!r)
-          {
-            WLT_LOG_RED("Warning: Receiving the same multisig out id from tx pool more then once: " << multisig_id, LOG_LEVEL_0);
-          }
-        }
-        if (m_unconfirmed_multisig_transfers.count(multisig_id) == 0)
-        {
-          // new unconfirmed multisig (see also comments on multisig tranafers handling below)
-          uint32_t flags_before = it->second.m_flags;
-          it->second.m_flags |= WALLET_TRANSFER_DETAIL_FLAG_SPENT;      // mark as spent
-          it->second.m_spent_height = 0;  // height 0 means unconfirmed
-          WLT_LOG_L0("From tx pool got new unconfirmed multisig out with id: " << multisig_id << " tx: " << get_transaction_hash(tx) << " Marked as SPENT, flags: " << flags_before << " -> " << it->second.m_flags);
-          new_multisig_spend_detected = true;
-        }
-
-      }
-    }
   }
 
   //do final calculations
@@ -2567,7 +1509,7 @@ void wallet2::handle_unconfirmed_tx(process_transaction_context& ptc)
       has_out_transfers = true;
     }
   }
-  if (!is_tx_expired(tx, ptc.tx_expiration_ts_median) && (new_multisig_spend_detected || has_in_transfers || has_out_transfers || (currency::is_derivation_used_to_encrypt(tx, derivation))))
+  if (!is_tx_expired(tx, ptc.tx_expiration_ts_median) && (has_in_transfers || has_out_transfers || (currency::is_derivation_used_to_encrypt(tx, derivation))))
   {
     m_unconfirmed_in_transfers[ptc.tx_hash()] = tx;
     if (m_unconfirmed_txs.count(ptc.tx_hash()))
@@ -2633,7 +1575,6 @@ void wallet2::scan_tx_pool(bool& has_related_alias_in_unconfirmed)
   //- @#@ ----- debug 
 
   std::unordered_map<crypto::hash, currency::transaction> unconfirmed_in_transfers_local(std::move(m_unconfirmed_in_transfers));
-  multisig_entries_map unconfirmed_multisig_transfers_from_tx_pool;
 
   has_related_alias_in_unconfirmed = false;
   uint64_t tx_expiration_ts_median = res.tx_expiration_ts_median; //get_tx_expiration_median();
@@ -2643,7 +1584,6 @@ void wallet2::scan_tx_pool(bool& has_related_alias_in_unconfirmed)
     //money_transfer2_details td;
     process_transaction_context ptc(tx);
     ptc.tx_expiration_ts_median = tx_expiration_ts_median;
-    ptc.pmultisig_entries = &unconfirmed_multisig_transfers_from_tx_pool;
     bool r = parse_and_validate_tx_from_blob(tx_blob, tx);
     THROW_IF_TRUE_WALLET_EX(!r, error::tx_parse_error, tx_blob);
     has_related_alias_in_unconfirmed |= has_related_alias_entry_unconfirmed(tx);
@@ -2659,45 +1599,6 @@ void wallet2::scan_tx_pool(bool& has_related_alias_in_unconfirmed)
     handle_unconfirmed_tx(ptc);
   }
 
-  // Compare unconfirmed multisigs containers
-  // IF     EXISTS IN unconfirmed_multisig_transfers_in_tx_pool AND     EXISTS IN m_unconfirmed_multisig_transfers  =>  already processed, do nothing
-  // IF     EXISTS IN unconfirmed_multisig_transfers_in_tx_pool AND NOT EXISTS IN m_unconfirmed_multisig_transfers  =>  new unconfirmed, add to m_, mark as spent and nofity (see code above)
-  // IF NOT EXISTS IN unconfirmed_multisig_transfers_in_tx_pool AND     EXISTS IN m_unconfirmed_multisig_transfers  =>  EITHER became confirmed (added to the blockchain) OR removed from the pool for some other reason (clear spent flag if there's spent height == 0, means wasn't added to the blockchain)
-
-  std::unordered_set<crypto::hash> unconfirmed_in_multisig_transfers;
-  for (auto& el : m_unconfirmed_in_transfers)
-    for (auto& in : el.second.vin)
-      if (in.type() == typeid(txin_multisig))
-        unconfirmed_in_multisig_transfers.insert(boost::get<txin_multisig>(in).multisig_out_id);
-
-  for (auto& multisig_id : m_unconfirmed_multisig_transfers)
-  {
-    if (unconfirmed_multisig_transfers_from_tx_pool.count(multisig_id) != 0)
-      continue;
-
-    if (unconfirmed_in_multisig_transfers.count(multisig_id) != 0)
-      continue;
-
-    // Process unconfirmed tx dissapeared from the pool
-    auto it = m_multisig_transfers.find(multisig_id);
-    if (it != m_multisig_transfers.end() && it->second.m_flags & WALLET_TRANSFER_DETAIL_FLAG_SPENT)
-    {
-      if (it->second.m_spent_height == 0)
-      {
-        // Looks like this tx didn't get into the blockchain, just removed from the pool for some reason.
-        // So, clear spent flag.
-        uint32_t flags_before = it->second.m_flags;
-        it->second.m_flags &= ~(WALLET_TRANSFER_DETAIL_FLAG_SPENT);
-        WLT_LOG_L0("Unconfirmed multisig out with id: " << multisig_id << " was presiously marked as spent and now seems to be removed from the pool, while still not added to the blockchain. Marked as NOT SPENT" << ENDL
-          << "ms source tx: " << (it->second.m_ptx_wallet_info != nullptr ? get_transaction_hash(it->second.m_ptx_wallet_info->m_tx) : null_hash) << " flags: " << flags_before << " -> " << it->second.m_flags);
-      }
-    }
-  }
-
-  // Populate updated unconfirmed list of multisign transfers
-  m_unconfirmed_multisig_transfers.clear();
-  for (auto& p : unconfirmed_multisig_transfers_from_tx_pool)
-    m_unconfirmed_multisig_transfers.insert(p.first);
 }
 //----------------------------------------------------------------------------------------------------
 bool wallet2::on_idle()
@@ -2724,11 +1625,6 @@ bool wallet2::scan_not_compliant_unconfirmed_txs()
       remove_this_tx = true;
       reason_ss << "expired, ";
     }
-    if (is_in_hardfork_zone(ZANO_HARDFORK_04_ZARCANUM) && it->second.tx.version < TRANSACTION_VERSION_POST_HF4)
-    {
-      remove_this_tx = true;
-      reason_ss << "not compliant with HF4, ";
-    }
 
     if (remove_this_tx)
     {
@@ -2744,7 +1640,7 @@ bool wallet2::scan_not_compliant_unconfirmed_txs()
         if (!m_transfers.at(i).m_spent_height)
         {
           uint32_t flags_before = m_transfers.at(i).m_flags;
-          m_transfers.at(i).m_flags &= ~(WALLET_TRANSFER_DETAIL_FLAG_SPENT);  // TODO: consider removing other blocking flags (e.g. for escrow tx) -- sowle
+          m_transfers.at(i).m_flags &= ~(WALLET_TRANSFER_DETAIL_FLAG_SPENT);
           WLT_LOG_BLUE("mark transfer #" << i << " as unspent, flags: " << flags_before << " -> " << m_transfers.at(i).m_flags << ", reason: removing unconfirmed tx " << it->second.tx_hash, LOG_LEVEL_0);
         }
       }
@@ -2781,7 +1677,7 @@ bool wallet2::scan_not_compliant_unconfirmed_txs()
       uint64_t i = tr.first;
       auto& t = tr.second;
 
-      if (t.m_flags & WALLET_TRANSFER_DETAIL_FLAG_SPENT && !t.m_spent_height && !static_cast<bool>(t.m_flags & WALLET_TRANSFER_DETAIL_FLAG_ESCROW_PROPOSAL_RESERVATION))
+      if (t.m_flags & WALLET_TRANSFER_DETAIL_FLAG_SPENT && !t.m_spent_height)
       {
         //check if there is unconfirmed for this transfer is no longer exist?
         if (!ki_in_unconfirmed.count((t.m_key_image)))
@@ -2799,7 +1695,6 @@ bool wallet2::scan_not_compliant_unconfirmed_txs()
 //----------------------------------------------------------------------------------------------------
 void wallet2::refresh(size_t& blocks_fetched, bool& received_money, std::atomic<bool>& stop)
 {
-  load_whitelisted_tokens_if_not_loaded();
 
   bool had_full_reset = false;
   received_money = false;
@@ -2862,9 +1757,6 @@ void wallet2::refresh(size_t& blocks_fetched, bool& received_money, std::atomic<
   {
     on_idle();
 
-    uint64_t tx_expiration_ts_median = get_tx_expiration_median();
-    handle_expiration_list(tx_expiration_ts_median);
-    handle_contract_expirations(tx_expiration_ts_median);
     m_found_free_amounts.clear();
     truncate_wallet();
   }
@@ -2876,56 +1768,6 @@ void wallet2::refresh(size_t& blocks_fetched, bool& received_money, std::atomic<
 
 
   WLT_LOG("Refresh done, blocks received: " << blocks_fetched, blocks_fetched > 0 ? LOG_LEVEL_1 : LOG_LEVEL_2);
-}
-//----------------------------------------------------------------------------------------------------
-bool wallet2::handle_expiration_list(uint64_t tx_expiration_ts_median)
-{
-  for (auto it = m_money_expirations.begin(); it != m_money_expirations.end(); )
-  {
-    if (it->expiration_time < TX_EXPIRATION_MEDIAN_SHIFT || tx_expiration_ts_median > it->expiration_time - TX_EXPIRATION_MEDIAN_SHIFT)
-    {
-      for (auto tr_ind : it->selected_transfers)
-      {
-        auto& transfer = m_transfers.at(tr_ind);
-        if (!transfer.m_spent_height)
-        {
-          // Clear WALLET_TRANSFER_DETAIL_FLAG_BLOCKED and WALLET_TRANSFER_DETAIL_FLAG_ESCROW_PROPOSAL_RESERVATION flags only.
-          // Note: transfer may still be marked as spent
-          uint32_t flags_before = transfer.m_flags;
-          transfer.m_flags &= ~(WALLET_TRANSFER_DETAIL_FLAG_BLOCKED);
-          transfer.m_flags &= ~(WALLET_TRANSFER_DETAIL_FLAG_ESCROW_PROPOSAL_RESERVATION);
-          WLT_LOG_GREEN("Unlocked money from expiration_list: transfer #" << tr_ind << ", flags: " << flags_before << " -> " << transfer.m_flags << ", amount: " << print_money(transfer.amount(), get_asset_decimal_point(transfer.get_asset_id(), CURRENCY_DISPLAY_DECIMAL_POINT)) << ", tx: " <<
-            (transfer.m_ptx_wallet_info != nullptr ? get_transaction_hash(transfer.m_ptx_wallet_info->m_tx) : null_hash), LOG_LEVEL_0);
-        }
-
-      }
-      WLT_LOG_GREEN("expiration_list entry removed by median: " << tx_expiration_ts_median << ",  expiration time: " << it->expiration_time << ", related tx: " << it->related_tx_id, LOG_LEVEL_0);
-      it = m_money_expirations.erase(it);
-    }
-    else
-    {
-      it++;
-    }
-  }
-  return true;
-}
-//----------------------------------------------------------------------------------------------------
-void wallet2::handle_contract_expirations(uint64_t tx_expiration_ts_median)
-{
-  for (auto& contract : m_contracts)
-  {
-    switch (contract.second.state)
-    {
-    case tools::wallet_public::escrow_contract_details_basic::contract_cancel_proposal_sent:
-      if (is_tx_expired(contract.second.cancel_body.tx_cancel_template, tx_expiration_ts_median))
-        change_contract_state(contract.second, tools::wallet_public::escrow_contract_details_basic::contract_accepted, contract.first, "cancel proposal expiration");
-      break;
-    case tools::wallet_public::escrow_contract_details_basic::contract_released_cancelled:
-      if (contract.second.height == 0 && is_tx_expired(contract.second.cancel_body.tx_cancel_template, tx_expiration_ts_median))
-        change_contract_state(contract.second, tools::wallet_public::escrow_contract_details_basic::contract_accepted, contract.first, "cancel acceptance expiration");
-      break;
-    }
-  }
 }
 //----------------------------------------------------------------------------------------------------
 bool wallet2::refresh(size_t& blocks_fetched, bool& received_money, bool& ok, std::atomic<bool>& stop)
@@ -2952,12 +1794,12 @@ uint64_t wallet2::detach_from_block_ids(uint64_t including_height)
   return blocks_detached;
 }
 //----------------------------------------------------------------------------------------------------
-void wallet2::remove_transfer_from_amount_gindex_map(uint64_t tid)
+void wallet2::remove_transfer_from_gindex_map(uint64_t tid)
 {
-  for (auto it = m_amount_gindex_to_transfer_id.begin(); it != m_amount_gindex_to_transfer_id.end(); )
+  for (auto it = m_gindex_to_transfer_id.begin(); it != m_gindex_to_transfer_id.end(); )
   {
     if (it->second == tid)
-      it = m_amount_gindex_to_transfer_id.erase(it);
+      it = m_gindex_to_transfer_id.erase(it);
     else
       ++it;
   }
@@ -2984,7 +1826,7 @@ void wallet2::detach_blockchain(uint64_t including_height)
           WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(it->second.m_ptx_wallet_info->m_block_height >= including_height, "transfer #" << i << " block height is less than " << including_height);
           m_key_images.erase(it_ki);
         }
-        remove_transfer_from_amount_gindex_map(i);
+        remove_transfer_from_gindex_map(i);
         ++transfers_detached;
       }
       m_transfers.erase(it_start, m_transfers.end());
@@ -3004,7 +1846,6 @@ void wallet2::detach_blockchain(uint64_t including_height)
     {
       WLT_LOG_BLUE("Transfer [" << i << "] spent height: " << tr.m_spent_height << " -> 0, reason: detaching blockchain", LOG_LEVEL_1);
       tr.m_spent_height = 0;
-      //check if it's hltc contract
     }
   }
 
@@ -3108,29 +1949,6 @@ bool wallet2::reset_all()
   return true;
 }
 //----------------------------------------------------------------------------------------------------
-namespace
-{
-  std::string derive_wallet_password_stretched(const std::string& password, const tools::wallet2::keys_file_data& kf_data)
-  {
-    if (kf_data.kdf_algo == WALLET_KDF_ALGO_NONE)
-      return password;
-    CHECK_AND_ASSERT_THROW_MES(kf_data.kdf_algo == WALLET_KDF_ALGO_ROMIX_KECCAK, "unsupported wallet KDF algo: " << (int)kf_data.kdf_algo);
-    CHECK_AND_ASSERT_THROW_MES(kf_data.kdf_salt.size() == WALLET_KDF_SALT_SIZE, "unexpected wallet KDF salt size: " << kf_data.kdf_salt.size());
-    CHECK_AND_ASSERT_THROW_MES(
-      kf_data.kdf_N_log2 >= crypto::ROMIX_KECCAK_N_LOG2_MIN &&
-      kf_data.kdf_N_log2 <= WALLET_KDF_ROMIX_N_LOG2_MAX &&
-      kf_data.kdf_phase2_log2_reduction < kf_data.kdf_N_log2,
-      "wallet KDF cost parameters are out of range: N_log2=" << (int)kf_data.kdf_N_log2 <<
-      ", phase2_log2_reduction=" << (int)kf_data.kdf_phase2_log2_reduction);
-
-    uint8_t stretched[32];
-    crypto::derive_key_romix_keccak(CRYPTO_HDS_WALLET_KDF_ROMIX, password.data(), password.size(),
-      kf_data.kdf_salt.data(), kf_data.kdf_salt.size(), kf_data.kdf_N_log2, kf_data.kdf_phase2_log2_reduction, stretched);
-    std::string result(reinterpret_cast<const char*>(stretched), sizeof(stretched));
-    memset(stretched, 0, sizeof(stretched));
-    return result;
-  }
-}
 //----------------------------------------------------------------------------------------------------
 bool wallet2::store_keys(std::string& buff, const std::string& password, wallet2::keys_file_data& keys_file_data, bool store_as_watch_only /* = false */, std::string* out_body_password /* = nullptr */)
 {
@@ -3142,29 +1960,22 @@ bool wallet2::store_keys(std::string& buff, const std::string& password, wallet2
   bool r = epee::serialization::store_t_to_binary(acc, account_data);
   WLT_CHECK_AND_ASSERT_MES(r, false, "failed to serialize wallet keys");
 
-  keys_file_data.kdf_algo = WALLET_KDF_ALGO_ROMIX_KECCAK;
-  keys_file_data.kdf_N_log2 = WALLET_KDF_ROMIX_N_LOG2;
-  keys_file_data.kdf_phase2_log2_reduction = WALLET_KDF_ROMIX_PHASE2_LOG2_REDUCTION;
-  keys_file_data.kdf_salt.resize(WALLET_KDF_SALT_SIZE);
-  crypto::generate_random_bytes(keys_file_data.kdf_salt.size(), keys_file_data.kdf_salt.data());
-
-  // memory-hard stretch
-  const std::string stretched = derive_wallet_password_stretched(password, keys_file_data);
-
-  crypto::chacha_key key;
-  crypto::chacha_generate_key(CRYPTO_HDS_CHACHA_WALLET_HEADER, stretched.data(), stretched.size(), 0, key);
-  std::string cipher;
-  cipher.resize(account_data.size());
-  keys_file_data.iv = crypto::rand<crypto::chacha_iv>();
-  crypto::chacha20(account_data.data(), account_data.size(), key, keys_file_data.iv, &cipher[0]);
-  keys_file_data.account_data = cipher;
-
+  namespace aead = crypto::native_aead;
+  keys_file_data.kdf_salt.resize(aead::salt_size);
+  aead::secret_key key;
+  if (RAND_bytes(reinterpret_cast<unsigned char*>(keys_file_data.kdf_salt.data()), aead::salt_size) != 1 ||
+      !aead::password_key(password, keys_file_data.kdf_salt, key, true) ||
+      !aead::seal(account_data, aead::bytes(key.data), aead::purpose::wallet_keys,
+                  keys_file_data.account_data, keys_file_data.kdf_salt))
+  {
+    if (!account_data.empty()) OPENSSL_cleanse(account_data.data(), account_data.size());
+    return false;
+  }
+  if (!account_data.empty()) OPENSSL_cleanse(account_data.data(), account_data.size());
   r = ::serialization::dump_binary(keys_file_data, buff);
-
-  if (out_body_password)
-    *out_body_password = stretched;
-
-  return true;
+  if (r && out_body_password)
+    out_body_password->assign(aead::bytes(key.data));
+  return r;
 }
 //----------------------------------------------------------------------------------------------------
 bool wallet2::backup_keys(const std::string& path)
@@ -3181,6 +1992,8 @@ bool wallet2::backup_keys(const std::string& path)
 //----------------------------------------------------------------------------------------------------
 bool wallet2::reset_password(const std::string& pass)
 {
+  if (!currency::validate_password(pass, WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH))
+    return false;
   m_password = pass;
   return true;
 }
@@ -3263,50 +2076,19 @@ bool wallet2::prepare_file_names(const std::wstring& file_path)
   return true;
 }
 //----------------------------------------------------------------------------------------------------
-void wallet2::load_keys(const std::string& buff, const std::string& password, uint64_t file_signature, keys_file_data& kf_data, std::string* out_body_password)
+void wallet2::load_keys(const std::string& buff, const std::string& password, keys_file_data& kf_data, std::string* out_body_password)
 {
-  bool r = false;
-  if (file_signature == WALLET_FILE_SIGNATURE_OLD)
-  {
-    wallet2::keys_file_data_old kf_data_old;
-    r = ::serialization::parse_binary(buff, kf_data_old);
-    kf_data = wallet2::keys_file_data::from_old(kf_data_old);
-  }
-  else if (file_signature == WALLET_FILE_SIGNATURE_V2)
-  {
-    r = ::serialization::parse_binary(buff, kf_data);
-  }
-  THROW_IF_TRUE_WALLET_EX(!r, error::wallet_internal_error, "internal error: failed to deserialize");
+  bool r = ::serialization::parse_binary(buff, kf_data);
+  THROW_IF_TRUE_WALLET_EX(!r || kf_data.version != 1, error::wallet_internal_error, "Unsupported wallet key format");
+  namespace aead = crypto::native_aead;
   std::string account_data;
-  std::string body_password = password;
-
-  if (kf_data.version <= 1)
-  {
-    crypto::chacha_key key;
-    crypto::generate_chacha_key_legacy(password, key);
-    account_data.resize(kf_data.account_data.size());
-    crypto::chacha8(kf_data.account_data.data(), kf_data.account_data.size(), key, kf_data.iv, &account_data[0]);
-  }
-  else if (kf_data.version == 2)
-  {
-    //legacy version 2
-    crypto::chacha_key key;
-    crypto::chacha_generate_key(CRYPTO_HDS_CHACHA_WALLET_HEADER, password.data(), password.size(), 0, key);
-    account_data.resize(kf_data.account_data.size());
-    crypto::chacha20(kf_data.account_data.data(), kf_data.account_data.size(), key, kf_data.iv, &account_data[0]);
-  }
-  else
-  {
-    // version 3: ROMix-like Keccak password stretching drives the existing chacha KDF
-    body_password = derive_wallet_password_stretched(password, kf_data);
-    crypto::chacha_key key;
-    crypto::chacha_generate_key(CRYPTO_HDS_CHACHA_WALLET_HEADER, body_password.data(), body_password.size(), 0, key);
-    account_data.resize(kf_data.account_data.size());
-    crypto::chacha20(kf_data.account_data.data(), kf_data.account_data.size(), key, kf_data.iv, &account_data[0]);
-  }
-
+  aead::secret_key key;
+  THROW_IF_FALSE_WALLET_EX(aead::password_key(password, kf_data.kdf_salt, key, true) &&
+    aead::open(kf_data.account_data, aead::bytes(key.data), aead::purpose::wallet_keys, account_data, kf_data.kdf_salt),
+    error::invalid_password);
   const currency::account_keys& keys = m_account.get_keys();
   r = epee::serialization::load_t_from_binary(m_account, account_data);
+  if (!account_data.empty()) OPENSSL_cleanse(account_data.data(), account_data.size());
   r = r && verify_keys(keys.view_secret_key, keys.account_address.view_public_key);
   if (keys.spend_secret_key == currency::null_skey)
     m_watch_only = true;
@@ -3318,7 +2100,7 @@ void wallet2::load_keys(const std::string& buff, const std::string& password, ui
     tools::error::throw_wallet_ex<error::invalid_password>(std::string(__FILE__ ":" STRINGIZE(__LINE__)));
   }
   if (out_body_password)
-    *out_body_password = body_password;
+    out_body_password->assign(aead::bytes(key.data));
   init_log_prefix();
 }
 //----------------------------------------------------------------------------------------------------
@@ -3333,6 +2115,7 @@ void wallet2::assign_account(const currency::account_base& acc)
 //----------------------------------------------------------------------------------------------------
 void wallet2::generate(const std::wstring& path, const std::string& pass, bool auditable_wallet)
 {
+  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(currency::validate_password(pass, WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH), "Password does not meet wallet password policy");
   clear();
   prepare_file_names(path);
 
@@ -3351,6 +2134,7 @@ void wallet2::generate(const std::wstring& path, const std::string& pass, bool a
 //----------------------------------------------------------------------------------------------------
 void wallet2::restore(const std::wstring& path, const std::string& pass, const std::string& seed_or_tracking_seed, bool tracking_wallet, const std::string& seed_password)
 {
+  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(currency::validate_password(pass, WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH), "Password does not meet wallet password policy");
   bool r = false;
   clear();
   prepare_file_names(path);
@@ -3377,6 +2161,7 @@ void wallet2::restore(const std::wstring& path, const std::string& pass, const s
 //----------------------------------------------------------------------------------------------------
 void wallet2::restore(const std::wstring& path, const std::string& pass, const std::string& secret_derivation, bool is_auditabe_wallet, uint64_t creation_timestamp)
 {
+  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(currency::validate_password(pass, WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH), "Password does not meet wallet password policy");
   bool r = false;
   clear();
   prepare_file_names(path);
@@ -3432,64 +2217,27 @@ void wallet2::load(const std::wstring& wallet_, const std::string& password, boo
   data_file.read((char*)&wbh, sizeof(wbh));
   THROW_IF_TRUE_WALLET_EX(data_file.fail(), error::file_read_error, epee::string_encoding::convert_to_ansii(m_wallet_file));
 
-  THROW_IF_TRUE_WALLET_EX(wbh.m_signature != WALLET_FILE_SIGNATURE_OLD && wbh.m_signature != WALLET_FILE_SIGNATURE_V2, error::file_read_error, epee::string_encoding::convert_to_ansii(m_wallet_file));
+  THROW_IF_TRUE_WALLET_EX(wbh.m_signature != WALLET_FILE_SIGNATURE || wbh.m_ver != WALLET_FILE_BINARY_HEADER_VERSION || wbh.m_reserved != 0, error::file_read_error, epee::string_encoding::convert_to_ansii(m_wallet_file));
   THROW_IF_TRUE_WALLET_EX(
     wbh.m_cb_keys > WALLET_FILE_MAX_KEYS_SIZE, error::file_read_error, epee::string_encoding::convert_to_ansii(m_wallet_file));
 
 
   keys_buff.resize(wbh.m_cb_keys);
   data_file.read((char*)keys_buff.data(), wbh.m_cb_keys);
+  THROW_IF_TRUE_WALLET_EX(data_file.fail(), error::file_read_error, epee::string_encoding::convert_to_ansii(m_wallet_file));
   wallet2::keys_file_data kf_data = AUTO_VAL_INIT(kf_data);
   std::string body_password;
-  load_keys(keys_buff, password, wbh.m_signature, kf_data, &body_password);
+  load_keys(keys_buff, password, kf_data, &body_password);
 
   bool need_to_resync = false;
-  if (wbh.m_ver == WALLET_FILE_BINARY_HEADER_VERSION_INITAL)
   {
-    // old WALLET_FILE_BINARY_HEADER_VERSION version means no encryption
-    need_to_resync = !tools::portable_unserialize_obj_from_stream(*this, data_file);
-    WLT_LOG_L1("Detected format: WALLET_FILE_BINARY_HEADER_VERSION_INITAL (need_to_resync=" << need_to_resync << ")");
-  }
-  else if (wbh.m_ver == WALLET_FILE_BINARY_HEADER_VERSION_2)
-  {
-    tools::encrypt_chacha8_in_filter decrypt_filter(password, kf_data.iv);
-    boost::iostreams::filtering_istream in;
-    in.push(decrypt_filter);
-    in.push(data_file);
+    std::string plaintext;
+    const bool authenticated = crypto::native_aead::open_archive(data_file, body_password, keys_buff, plaintext);
+    if (!body_password.empty()) OPENSSL_cleanse(body_password.data(), body_password.size());
+    THROW_IF_FALSE_WALLET_EX(authenticated, error::file_read_error, epee::string_encoding::convert_to_ansii(m_wallet_file));
+    std::istringstream in(plaintext, std::ios::binary);
     need_to_resync = !tools::portable_unserialize_obj_from_stream(*this, in);
-    WLT_LOG_L1("Detected format: WALLET_FILE_BINARY_HEADER_VERSION_2 (need_to_resync=" << need_to_resync << ")");
-  }
-  else if (wbh.m_ver == WALLET_FILE_BINARY_HEADER_VERSION_3)
-  {
-    tools::encrypt_chacha20_in_filter decrypt_filter(password, kf_data.iv, CRYPTO_HDS_CHACHA_WALLET_BODY);
-    boost::iostreams::filtering_istream in;
-    in.push(decrypt_filter);
-    in.push(data_file);
-    need_to_resync = !tools::portable_unserialize_obj_from_stream(*this, in);
-    WLT_LOG_L1("Detected format: WALLET_FILE_BINARY_HEADER_VERSION_3 (need_to_resync=" << need_to_resync << ")");
-  }
-  else if (wbh.m_ver == WALLET_FILE_BINARY_HEADER_VERSION_4)
-  {
-    tools::encrypt_chacha20_in_filter decrypt_filter(body_password, kf_data.iv, CRYPTO_HDS_CHACHA_WALLET_BODY);
-    boost::iostreams::filtering_istream in;
-    in.push(decrypt_filter);
-    in.push(data_file);
-    need_to_resync = !tools::portable_unserialize_obj_from_stream(*this, in);
-    WLT_LOG_L1("Detected format: WALLET_FILE_BINARY_HEADER_VERSION_4 (need_to_resync=" << need_to_resync << ")");
-  }
-  else if (wbh.m_ver == WALLET_FILE_BINARY_HEADER_VERSION_5)
-  {
-    tools::encrypt_chacha20_v2_in_filter decrypt_filter(body_password, kf_data.iv, CRYPTO_HDS_CHACHA_WALLET_BODY);
-    boost::iostreams::filtering_istream in;
-    in.push(decrypt_filter);
-    in.push(data_file);
-    need_to_resync = !tools::portable_unserialize_obj_from_stream(*this, in);
-    WLT_LOG_L1("Detected format: WALLET_FILE_BINARY_HEADER_VERSION_5 (need_to_resync=" << need_to_resync << ")");
-  }
-  else
-  {
-    WLT_LOG_L0("Unknown wallet body version(" << wbh.m_ver << "), resync initiated.");
-    need_to_resync = true;
+    if (!plaintext.empty()) OPENSSL_cleanse(plaintext.data(), plaintext.size());
   }
 
 
@@ -3532,6 +2280,9 @@ void wallet2::store(const std::wstring& path)
 //----------------------------------------------------------------------------------------------------
 void wallet2::store(const std::wstring& path_to_save, const std::string& password)
 {
+  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(password == m_password ||
+    currency::validate_password(password, WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH),
+    "Password does not meet wallet password policy");
   LOG_PRINT_L0("(before storing: pending_key_images: " << m_pending_key_images.size() << ", pki file elements: " << m_pending_key_images_file_container.size() << ", tx_keys: " << m_tx_keys.size() << ")");
 
   std::string ascii_path_to_save = epee::string_encoding::convert_to_ansii(path_to_save);
@@ -3545,10 +2296,10 @@ void wallet2::store(const std::wstring& path_to_save, const std::string& passwor
 
   //store data
   wallet_file_binary_header wbh = AUTO_VAL_INIT(wbh);
-  wbh.m_signature = WALLET_FILE_SIGNATURE_V2;
-  wbh.m_cb_keys = keys_buff.size();
-  //@#@ change it to proper
-  wbh.m_ver = WALLET_FILE_BINARY_HEADER_VERSION_5;
+  wbh.m_signature = WALLET_FILE_SIGNATURE;
+  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(keys_buff.size() <= WALLET_FILE_MAX_KEYS_SIZE, "Wallet keys archive too large");
+  wbh.m_cb_keys = static_cast<uint16_t>(keys_buff.size());
+  wbh.m_ver = WALLET_FILE_BINARY_HEADER_VERSION;
   std::string header_buff((const char*)&wbh, sizeof(wbh));
 
   uint64_t ts = m_core_runtime_config.get_core_time();
@@ -3563,13 +2314,12 @@ void wallet2::store(const std::wstring& path_to_save, const std::string& passwor
   data_file << header_buff << keys_buff;
 
   WLT_LOG_L0("Storing to temporary file " << tmp_file_path.string() << " ...");
-  //creating encryption stream
-  tools::encrypt_chacha20_v2_out_filter decrypt_filter(body_password, keys_file_data.iv, CRYPTO_HDS_CHACHA_WALLET_BODY);
-  boost::iostreams::filtering_ostream out;
-  out.push(decrypt_filter);
-  out.push(data_file);
-
+  std::ostringstream out(std::ios::binary);
   r = tools::portble_serialize_obj_to_stream(*this, out);
+  std::string plaintext = out.str();
+  r = r && crypto::native_aead::seal_archive(plaintext, body_password, keys_buff, data_file);
+  if (!plaintext.empty()) OPENSSL_cleanse(plaintext.data(), plaintext.size());
+  if (!body_password.empty()) OPENSSL_cleanse(body_password.data(), body_password.size());
   if (!r)
   {
     data_file.close();
@@ -3579,6 +2329,7 @@ void wallet2::store(const std::wstring& path_to_save, const std::string& passwor
 
   data_file.flush();
   data_file.close();
+  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(!data_file.fail(), "Failed to flush authenticated wallet archive");
   boost::uintmax_t tmp_file_size = boost::filesystem::file_size(tmp_file_path);
   WLT_LOG_L0("Stored successfully to temporary file " << tmp_file_path.string() << ", file size=" << tmp_file_size);
 
@@ -3633,14 +2384,11 @@ void wallet2::set_use_deffered_global_outputs(bool use)
   m_use_deffered_global_outputs = use;
 }
 //----------------------------------------------------------------------------------------------------
-void wallet2::set_use_assets_whitelisting(bool use)
-{
-  LOG_PRINT_L0("[ASSET_WHITELISTING_MODE]: " << use);
-  m_use_assets_whitelisting = use;
-}
+
 //----------------------------------------------------------------------------------------------------
 void wallet2::store_watch_only(const std::wstring& path_to_save, const std::string& password) const
 {
+  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(currency::validate_password(password, WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH), "Password does not meet wallet password policy");
   WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(path_to_save != m_wallet_file, "trying to save watch-only wallet to the same wallet file!");
   WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(!m_watch_only, "saving watch-only wallet into a watch-only wallet is not allowed");
 
@@ -3749,13 +2497,12 @@ uint64_t wallet2::balance(const crypto::public_key& asset_id) const
 bool wallet2::balance(std::unordered_map<crypto::public_key, wallet_public::asset_balance_entry_base>& balances, uint64_t& mined) const
 {
   mined = 0;
-  m_has_bare_unspent_outputs = false;
 
   for (auto& tr : m_transfers)
   {
     auto& td = tr.second;
 
-    if (td.is_spendable() || (td.is_reserved_for_escrow() && !td.is_spent()))
+    if (td.is_spendable())
     {
       wallet_public::asset_balance_entry_base& e = balances[td.get_asset_id()];
       e.total += td.amount();
@@ -3772,9 +2519,6 @@ bool wallet2::balance(std::unordered_map<crypto::public_key, wallet_public::asse
           mined += CURRENCY_BLOCK_REWARD; //this code would work only for cases where block reward is full. For reduced block rewards might need more flexible code (TODO)
         }
       }
-
-      if (!td.is_zc())
-        m_has_bare_unspent_outputs = true;
 
       e.outs_amount_min = (e.outs_count == 0) ? td.amount() : std::min(e.outs_amount_min, td.amount());
       e.outs_amount_max = (e.outs_count == 0) ? td.amount() : std::max(e.outs_amount_max, td.amount());
@@ -3801,13 +2545,7 @@ bool wallet2::balance(std::unordered_map<crypto::public_key, wallet_public::asse
           e.awaiting_out += subtransfer.amount;
           if (subtransfer.asset_id == currency::native_coin_asset_id)
           {
-            // this "if" present here only due to sophisticated checks in escrow_custom_test, which 
-            // inaccuracy might be driven by tangled processing of sent transactions and unconfirmed 
-            // transactions in pre-refactoring era (few weeks before this commit)
-            if (!(utx.second.contract.size() && utx.second.contract[0].state == wallet_public::escrow_contract_details_basic::contract_released_burned))
-            {
-              e.awaiting_out -= currency::get_tx_fee(utx.second.tx);
-            }
+            e.awaiting_out -= currency::get_tx_fee(utx.second.tx);
           }
         }
       }
@@ -3881,7 +2619,6 @@ bool wallet2::truncate_transfers_and_history(const std::list<size_t>& items_to_r
 //----------------------------------------------------------------------------------------------------
 bool wallet2::balance(std::list<wallet_public::asset_balance_entry>& balances, uint64_t& mined) const
 {
-  load_whitelisted_tokens_if_not_loaded();
   balances.clear();
   std::unordered_map<crypto::public_key, wallet_public::asset_balance_entry_base> balances_map;
   this->balance(balances_map, mined);
@@ -3893,10 +2630,7 @@ bool wallet2::balance(std::list<wallet_public::asset_balance_entry>& balances, u
     if (!get_asset_info(asset_id, asset_info, asset_flags))
       continue;
 
-    if (!m_use_assets_whitelisting)
-      asset_flags &= ~aif_whitelisted;
-
-    if ((asset_flags & (aif_native_coin | aif_custom | aif_whitelisted)) == 0)
+    if ((asset_flags & (aif_native_coin | aif_custom | aif_own)) == 0)
       continue;
 
     wallet_public::asset_balance_entry& new_item = balances.emplace_back();
@@ -3923,7 +2657,7 @@ bool wallet2::get_asset_info(const crypto::public_key& asset_id, currency::asset
   if (asset_id == currency::native_coin_asset_id)
   {
     asset_info = currency::get_native_coin_asset_descriptor();
-    asset_flags |= (aif_native_coin | aif_whitelisted);
+    asset_flags |= aif_native_coin;
     return true;
   }
 
@@ -3933,14 +2667,6 @@ bool wallet2::get_asset_info(const crypto::public_key& asset_id, currency::asset
   {
     asset_info = it_own->second;
     asset_flags |= aif_own;
-  }
-
-  // whitelisted?
-  auto it_white = m_whitelisted_assets.find(asset_id);
-  if (it_white != m_whitelisted_assets.end())
-  {
-    asset_info = it_white->second;
-    asset_flags |= aif_whitelisted;
   }
 
   // custom asset?
@@ -3967,11 +2693,6 @@ size_t wallet2::get_asset_decimal_point(const crypto::public_key& asset_id, size
   if (asset_id == currency::native_coin_asset_id)
     return currency::get_native_coin_asset_descriptor().decimal_point;
 
-  // whitelisted?
-  auto it_white = m_whitelisted_assets.find(asset_id);
-  if (it_white != m_whitelisted_assets.end())
-    return it_white->second.decimal_point;
-
   // custom asset?
   auto it_cust = m_custom_assets.find(asset_id);
   if (it_cust != m_custom_assets.end())
@@ -3987,9 +2708,7 @@ size_t wallet2::get_asset_decimal_point(const crypto::public_key& asset_id, size
 std::unordered_map<crypto::public_key, size_t> wallet2::get_assets_decimal_points_map() const
 {
   std::unordered_map<crypto::public_key, size_t> res;
-  res.reserve(m_whitelisted_assets.size() + m_custom_assets.size() + m_own_asset_descriptors.size() + 1);
-  for (const auto& [key, value] : m_whitelisted_assets)
-    res[key] = value.decimal_point;
+  res.reserve(m_custom_assets.size() + m_own_asset_descriptors.size() + 1);
   for (const auto& [key, value] : m_custom_assets)
     res[key] = value.decimal_point;
   for (const auto& [key, value] : m_own_asset_descriptors)
@@ -4046,49 +2765,11 @@ const std::unordered_map<crypto::public_key, currency::asset_descriptor_base>& w
   return m_custom_assets;
 }
 //----------------------------------------------------------------------------------------------------
-const std::unordered_map<crypto::public_key, currency::asset_descriptor_base>& wallet2::get_global_whitelist() const
-{
-  return m_whitelisted_assets;
-}
+
 //----------------------------------------------------------------------------------------------------
 const std::unordered_map<crypto::public_key, tools::wallet_own_asset_context>& wallet2::get_own_assets() const
 {
   return m_own_asset_descriptors;
-}
-//----------------------------------------------------------------------------------------------------
-bool wallet2::load_whitelisted_tokens() const
-{
-#ifdef FORK_DEVNET
-  m_whitelisted_assets.clear();
-  return true;
-#endif
-  if (!m_use_assets_whitelisting)
-    return true;
-
-  m_whitelisted_assets.clear();
-  std::string body;
-  wallet_public::assets_whitelist aw = AUTO_VAL_INIT(aw);
-  if (epee::net_utils::get_http_json_t(WALLET_ASSETS_WHITELIST_URL, aw))
-  {
-    for (auto it = aw.assets.begin(); it != aw.assets.end(); it++)
-    {
-      m_whitelisted_assets[it->asset_id] = static_cast<currency::asset_descriptor_base>(*it);
-    }
-    return true;
-  }
-  return false;
-}
-//----------------------------------------------------------------------------------------------------
-bool wallet2::load_whitelisted_tokens_if_not_loaded() const
-{
-  if (m_whitelist_updated)
-  {
-    return true;
-  }
-  if (!load_whitelisted_tokens())
-    return false;
-  m_whitelist_updated = true;
-  return true;
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::get_transfers(transfer_container& incoming_transfers) const
@@ -4259,8 +2940,6 @@ std::string wallet2::get_balance_str_raw() const
       {
         if (asset_flags & aif_own)
           ss << "own,";
-        if (asset_flags & aif_whitelisted)
-          ss << "whitelisted,";
         if (asset_flags & aif_custom)
           ss << "custom,";
         if (asset_flags & aif_unknown)
@@ -4281,14 +2960,6 @@ std::string wallet2::get_balance_str_raw() const
   }
   print_map(balances_map);
 
-
-  //print whitelist
-  ss << "WHITELIST: " << ENDL;
-
-  for (const auto& entry : m_whitelisted_assets)
-  {
-    ss << " " << std::left << entry.first << "    " << entry.second.ticker << ENDL;
-  }
 
   // print custom list
   ss << "CUSTOM LIST: " << ENDL;
@@ -4327,7 +2998,11 @@ void wallet2::sign_transfer(const std::string& tx_sources_blob, std::string& sig
   THROW_IF_FALSE_WALLET_EX(!m_watch_only, error::wallet_common_error, "watch-only wallet is unable to sign transfers, you need to use normal wallet for that");
 
   // decrypt the blob
-  std::string decrypted_src_blob = crypto::chacha_crypt_legacy(tx_sources_blob, m_account.get_keys().view_secret_key);
+  std::string decrypted_src_blob;
+  THROW_IF_FALSE_WALLET_EX(crypto::native_aead::open(tx_sources_blob,
+    crypto::native_aead::bytes(m_account.get_keys().view_secret_key), crypto::native_aead::purpose::unsigned_tx,
+    decrypted_src_blob, crypto::native_aead::bytes(m_account.get_keys().account_address.spend_public_key)),
+    error::wallet_common_error, "Invalid native unsigned transaction envelope");
 
   // deserialize args
   currency::finalized_tx ft{};
@@ -4372,7 +3047,10 @@ void wallet2::sign_transfer(const std::string& tx_sources_blob, std::string& sig
 
   // serialize and encrypt the result
   signed_tx_blob = t_serializable_object_to_blob(ft);
-  crypto::chacha_crypt_legacy(signed_tx_blob, m_account.get_keys().view_secret_key);
+  THROW_IF_FALSE_WALLET_EX(crypto::native_aead::seal(signed_tx_blob,
+    crypto::native_aead::bytes(m_account.get_keys().view_secret_key), crypto::native_aead::purpose::signed_tx,
+    signed_tx_blob, crypto::native_aead::bytes(m_account.get_keys().account_address.spend_public_key)),
+    error::wallet_common_error, "Failed to encrypt signed transaction envelope");
 
   tx = ft.tx;
 }
@@ -4427,7 +3105,7 @@ void wallet2::submit_externally_signed_asset_tx_impl(const finalized_tx& ft, con
   }
 
   m_tx_keys.insert(std::make_pair(ft.tx_id, ft.one_time_key));
-  add_sent_tx_detailed_info(tx, ft.ftp.attachments, ft.ftp.prepared_destinations, ft.ftp.selected_transfers);
+  add_sent_tx_detailed_info(tx, ft.ftp.prepared_destinations, ft.ftp.selected_transfers);
 
   print_tx_sent_message(tx, "from submit_externally_signed_asset_tx_impl", true, get_tx_fee(tx));
   result_tx = tx;
@@ -4500,7 +3178,11 @@ void wallet2::submit_transfer(const std::string& signed_tx_blob, currency::trans
   THROW_IF_FALSE_WALLET_EX(m_watch_only, error::wallet_common_error, "submit_transfer should be called in watch-only wallet only");
 
   // decrypt sources
-  std::string decrypted_src_blob = crypto::chacha_crypt_legacy(signed_tx_blob, m_account.get_keys().view_secret_key);
+  std::string decrypted_src_blob;
+  THROW_IF_FALSE_WALLET_EX(crypto::native_aead::open(signed_tx_blob,
+    crypto::native_aead::bytes(m_account.get_keys().view_secret_key), crypto::native_aead::purpose::signed_tx,
+    decrypted_src_blob, crypto::native_aead::bytes(m_account.get_keys().account_address.spend_public_key)),
+    error::wallet_common_error, "Invalid native signed transaction envelope");
 
   // deserialize tx data
   currency::finalized_tx ft = AUTO_VAL_INIT(ft);
@@ -4579,7 +3261,7 @@ void wallet2::submit_transfer(const std::string& signed_tx_blob, currency::trans
     throw;
   }
 
-  add_sent_tx_detailed_info(tx, ft.ftp.attachments, ft.ftp.prepared_destinations, ft.ftp.selected_transfers);
+  add_sent_tx_detailed_info(tx, ft.ftp.prepared_destinations, ft.ftp.selected_transfers);
   m_tx_keys.insert(std::make_pair(tx_hash, ft.one_time_key));
 
   // populate and store key images from own outputs, because otherwise a watch-only wallet cannot calculate it
@@ -4716,18 +3398,15 @@ void wallet2::wti_to_csv_entry(std::ostream& ss, const wallet_public::wallet_tra
       ss << "]" << ",";
       ss << wti.tx_hash << ",";
       ss << wti.height << ",";
-      ss << wti.unlock_time << ",";
       ss << wti.tx_blob_size << ",";
-      ss << epee::string_tools::buff_to_hex_nodelimer(wti.tx_wide_payment_id) << ",";
       ss << "[";
       std::copy(wti.remote_aliases.begin(), wti.remote_aliases.end(), std::ostream_iterator<std::string>(ss, " "));
       ss << "]" << ",";
+      ss << epee::string_tools::buff_to_hex_nodelimer(stbp.payment_id) << ",";
       ss << (subtr.is_income ? "in" : "out") << ",";
       ss << (wti.is_service ? "[SERVICE]" : "") << (wti.is_mixing ? "[MIXINS]" : "") << (wti.is_mining ? "[MINING]" : "") << ",";
       ss << wti.tx_type << ",";
       ss << print_money(wti.fee);
-      if (!stbp.payment_id.empty())
-        ss << "," << epee::string_tools::buff_to_hex_nodelimer(stbp.payment_id);
       ss << ENDL;
     }
   }
@@ -4795,7 +3474,7 @@ void wallet2::export_transaction_history(std::ostream& ss, const std::string& fo
   else
   {
     //csv by default
-    ss << "N, Date, Amount, AssetID, Comment, Address, ID, Height, Unlock timestamp, Tx size, Alias, PaymentID, In/Out, Flags, Type, Fee" << ENDL;
+    ss << "N, Date, Amount, AssetID, Comment, Address, ID, Height, Tx size, Alias, PaymentID, In/Out, Flags, Type, Fee" << ENDL;
   }
 
 
@@ -4826,42 +3505,19 @@ bool wallet2::get_transfer_address(const std::string& adr_str, currency::address
   return m_core_proxy->get_transfer_address(adr_str, addr, payment_id);
 }
 //----------------------------------------------------------------------------------------------------
-bool wallet2::is_transfer_okay_for_pos(const transfer_details& tr, bool is_zarcanum_hf, uint64_t& stake_unlock_time) const
+bool wallet2::is_transfer_okay_for_pos(const transfer_details& tr) const
 {
-  if (is_zarcanum_hf)
-  {
-    if (!tr.is_zc())
-      return false;
 
-    if (!tr.is_native_coin())
-      return false;
-  }
-
-  if (!tr.is_spendable())
+  if (!tr.is_zc() || !tr.is_native_coin() || !tr.is_spendable())
     return false;
-
-  //blockchain conditions
-  if (!is_transfer_unlocked(tr, true, stake_unlock_time))
+  if (!is_transfer_unlocked(tr))
     return false;
-
-  //prevent staking of after-last-pow-coins
-#ifdef FORK_DEVNET
-  // Legacy validation measures intervening blocks, excluding the source.
-  if (!is_zarcanum_hf)
-  {
-    if (!fork_pos_policy::legacy_age_ready(get_blockchain_current_size(),
-        tr.m_ptx_wallet_info->m_block_height, m_core_runtime_config.min_coinstake_age))
-      return false;
-  }
-  else
-#endif
-  if (get_blockchain_current_size() - tr.m_ptx_wallet_info->m_block_height < m_core_runtime_config.min_coinstake_age)
+  const uint64_t chain_size = get_blockchain_current_size();
+  const uint64_t source_height = tr.m_ptx_wallet_info->m_block_height;
+  if (source_height >= chain_size || chain_size - source_height < m_core_runtime_config.min_coinstake_age)
     return false;
+  return source_height <= m_last_pow_block_h;
 
-  if (tr.m_ptx_wallet_info->m_block_height > m_last_pow_block_h)
-    return false;
-
-  return true;
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::get_mining_history(wallet_public::mining_history& hist, uint64_t timestamp_from)
@@ -4881,15 +3537,13 @@ void wallet2::get_mining_history(wallet_public::mining_history& hist, uint64_t t
 //----------------------------------------------------------------------------------------------------
 size_t wallet2::get_pos_entries_count()
 {
-  bool is_zarcanum_hf = is_in_hardfork_zone(ZANO_HARDFORK_04_ZARCANUM);
   size_t counter = 0;
 
   for (const auto& tr : m_transfers)
   {
     auto& td = tr.second;
 
-    uint64_t stake_unlock_time = 0;
-    if (!is_transfer_okay_for_pos(td, is_zarcanum_hf, stake_unlock_time))
+    if (!is_transfer_okay_for_pos(td))
       continue;
 
     ++counter;
@@ -4900,14 +3554,12 @@ size_t wallet2::get_pos_entries_count()
 //----------------------------------------------------------------------------------------------------
 bool wallet2::get_pos_entries(std::vector<currency::pos_entry>& entries)
 {
-  bool is_zarcanum_hf = is_in_hardfork_zone(ZANO_HARDFORK_04_ZARCANUM);
   for (const auto& td : m_transfers)
   {
     uint64_t i = td.first;
     auto& tr = td.second;
 
-    uint64_t stake_unlock_time = 0;
-    if (!is_transfer_okay_for_pos(tr, is_zarcanum_hf, stake_unlock_time))
+    if (!is_transfer_okay_for_pos(tr))
       continue;
 
     pos_entry pe = AUTO_VAL_INIT(pe);
@@ -4915,7 +3567,6 @@ bool wallet2::get_pos_entries(std::vector<currency::pos_entry>& entries)
     pe.g_index = tr.m_global_output_index;
     pe.keyimage = tr.m_key_image;
     pe.wallet_index = i;
-    pe.stake_unlock_time = stake_unlock_time;
     pe.block_timestamp = tr.m_ptx_wallet_info->m_block_timestamp;
     entries.push_back(pe);
   }
@@ -4923,10 +3574,7 @@ bool wallet2::get_pos_entries(std::vector<currency::pos_entry>& entries)
   return true;
 }
 //----------------------------------------------------------------------------------------------------
-bool wallet2::is_in_hardfork_zone(uint64_t hardfork_index) const
-{
-  return m_core_runtime_config.is_hardfork_active_for_height(hardfork_index, get_blockchain_current_size());
-}
+
 //----------------------------------------------------------------------------------------------------
 bool wallet2::proxy_to_daemon(const std::string& uri, const std::string& body, int& response_code, std::string& response_body)
 {
@@ -4998,38 +3646,24 @@ void build_pools_from_outs_for_amount(const std::list<out_entry>& resp_outs, uin
   }
 }
 
-template<typename is_post_hf4_fn, typename block_filter_fn, typename entry_filter_fn>
-void build_pools_from_blocks(const std::vector<currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::outputs_in_block>& blocks,
-  uint64_t real_gindex, is_post_hf4_fn&& is_post_hf4, block_filter_fn&& block_allowed, entry_filter_fn&& entry_allowed,
-  std::vector<out_entry>& coinbase_candidates, std::vector<out_entry>& noncb_candidates)
+void build_pools_from_blocks(const std::vector<currency::COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::outputs_in_block>& blocks,
+  uint64_t real_gindex, std::vector<out_entry>& coinbase_candidates, std::vector<out_entry>& noncb_candidates)
 {
   coinbase_candidates.clear();
   noncb_candidates.clear();
 
   for (const auto& blk : blocks)
-  {
-    if (blk.outs.empty())
-      continue;
-
-    bool blk_is_post_hf4 = is_post_hf4(blk.block_height);
-
-    if (!block_allowed(blk.block_height, blk_is_post_hf4))
-      continue;
-
     for (const auto& oe : blk.outs)
     {
-      if (!entry_allowed(oe))
+      if (oe.global_amount_index == real_gindex ||
+          (oe.flags & RANDOM_OUTPUTS_FOR_AMOUNTS_FLAGS_NOT_ALLOWED) ||
+          oe.concealing_point == currency::null_pkey)
         continue;
-
-      if (oe.global_amount_index == real_gindex)
-        continue;
-
       if (oe.flags & RANDOM_OUTPUTS_FOR_AMOUNTS_FLAGS_COINBASE)
         coinbase_candidates.push_back(oe);
       else
         noncb_candidates.push_back(oe);
     }
-  }
 }
 
 void wallet2::append_heights_with_distribution(std::vector<uint64_t>& heights, size_t oversample, uint64_t preincluded_height, uint64_t min_height, decoy_selection_generator::dist_kind kind) const
@@ -5042,34 +3676,11 @@ void wallet2::append_heights_with_distribution(std::vector<uint64_t>& heights, s
   heights.insert(heights.end(), tmp.begin(), tmp.end());
 }
 
-void wallet2::append_bare_decoy_candidates(COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request_batch& batch, size_t decoy_count, uint64_t real_gindex, const std::unordered_map<uint64_t, uint64_t>& bare_output_count_by_amount) const
-{
-  const size_t max_bare_pool_size = CURRENCY_TX_MAX_ALLOWED_INPUTS * (CURRENCY_HF4_MANDATORY_DECOY_SET_SIZE + 1) * 2;
-  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(decoy_count < max_bare_pool_size, "Requested bare ring exceeds the daemon output limit");
-  uint64_t upper_index = std::numeric_limits<uint64_t>::max();
-  const auto count_it = bare_output_count_by_amount.find(batch.input_amount);
-  if (count_it != bare_output_count_by_amount.end() && count_it->second != 0)
-    upper_index = count_it->second - 1;
-  
-  crypto::uniform_random_bit_generator random;
-  std::uniform_int_distribution<uint64_t> position(0, upper_index);
-  const size_t ring_size = decoy_count + 1;
-  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(batch.global_offsets.size() <= max_bare_pool_size - ring_size, "Requested bare pool exceeds the daemon output limit");
-  batch.ring_size = std::max(batch.ring_size, uint64_t(ring_size));
-
-  // include the real
-  batch.global_offsets.push_back(real_gindex);
-  // the daemon resolves collisions and a tiny bucket must not stall sampling
-  for (size_t j = 0; j < decoy_count; ++j)
-    batch.global_offsets.push_back(position(random));
-}
-
-void wallet2::plan_decoy_batches_for_sources( size_t fake_outputs_count_, const std::vector<uint64_t>& selected_indices, uint64_t hf4_height,
-  bool bare_candidates_enabled, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request& req4, std::vector<mix_input_plan>& plans)
+void wallet2::plan_decoy_batches_for_sources(const std::vector<uint64_t>& selected_indices,
+  COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::request& req4, std::vector<mix_input_plan>& plans)
 {
   req4.height_upper_limit = m_last_pow_block_h;
   req4.look_up_strategy = LOOK_UP_STRATEGY_REGULAR_TX;
-
   plans.clear();
   plans.reserve(selected_indices.size());
 
@@ -5079,95 +3690,26 @@ void wallet2::plan_decoy_batches_for_sources( size_t fake_outputs_count_, const 
     auto it = m_transfers.find(tr_idx);
     WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(it != m_transfers.end(), "internal error: idx " << tr_idx << " not found in m_transfers");
     const transfer_details& td = it->second;
-
-    const size_t target_outputs = this->is_auditable()
-      ? 0
-      : (td.is_zc() ? m_core_runtime_config.hf4_minimum_mixins : fake_outputs_count_);
-
+    WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(td.is_zc(), "Missing confidential output data");
+    const size_t target_outputs = this->is_auditable() ? 0 : m_core_runtime_config.minimum_decoys;
     const bool needs_decoys = target_outputs > 0;
     size_t batch_idx = SIZE_MAX;
-    const bool use_bare_candidates = needs_decoys && !td.is_zc() && bare_candidates_enabled;
-
     if (needs_decoys)
     {
       batch_idx = req4.batches.size();
       req4.batches.emplace_back();
-      auto& batch = req4.batches[batch_idx];
-      batch.input_amount = td.amount_for_global_output_index();
-
-      if (use_bare_candidates)
-      {
-        append_bare_decoy_candidates(batch, target_outputs, td.m_global_output_index, bare_outputs_snapshot::bare_output_count_by_amount);
-      }
-      else
-      {
-        const size_t overs = (target_outputs + 1);
-        const uint64_t preincluded_height = (td.is_zc() || td.m_ptx_wallet_info->m_block_height < hf4_height)
-          ? td.m_ptx_wallet_info->m_block_height
-          : hf4_height;
-        const uint64_t min_height = td.is_zc() ? hf4_height + 1 : 0;
-
-        append_heights_with_distribution(batch.heights, overs, preincluded_height, min_height, decoy_selection_generator::dist_kind::regular);
-      }
+      auto& batch = req4.batches.back();
+      append_heights_with_distribution(batch.heights, target_outputs + 1,
+        td.m_ptx_wallet_info->m_block_height, 0, decoy_selection_generator::dist_kind::regular);
     }
-
-    const bool real_is_post = m_core_runtime_config.is_hardfork_active_for_height(ZANO_HARDFORK_04_ZARCANUM, td.m_ptx_wallet_info->m_block_height);
-
-    plans.push_back(mix_input_plan
-    {
-      /*selection_pos*/            pos,
-      /*transfer_index*/           tr_idx,
-      /*td*/                       &td,
-      /*target_decoy_count*/       target_outputs,
-      /*needs_decoys*/             needs_decoys,
-      /*is_real_output_post_hf4*/  real_is_post,
-      /*batch_idx*/                batch_idx,
-      /*use_bare_candidates*/      use_bare_candidates
-    });
-  }
-  for (auto& batch : req4.batches)
-  {
-    if (batch.global_offsets.empty())
-      continue;
-    // shuffle for hiding the real position
-    std::shuffle(batch.global_offsets.begin(), batch.global_offsets.end(), crypto::uniform_random_bit_generator());
-    WLT_LOG_L1("[BARE DECOYS] amount=" << batch.input_amount << ", candidates=" << batch.global_offsets.size() << ", ring size=" << batch.ring_size);
+    plans.push_back(mix_input_plan{pos, tr_idx, &td, target_outputs, needs_decoys, batch_idx});
   }
 }
 //----------------------------------------------------------------------------------------------------
-void wallet2::distribute_decoys_and_build_sources(const currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request& req4,
-  const currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::response& resp4, const std::vector<mix_input_plan>& plans,
-  bool use_all_decoys_if_found_less_than_required, std::vector<currency::tx_source_entry>& sources) const
+void wallet2::distribute_decoys_and_build_sources(
+  const currency::COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::response& resp4, const std::vector<mix_input_plan>& plans,
+  std::vector<currency::tx_source_entry>& sources) const
 {
-  struct indexed_output
-  {
-    const out_entry* output;
-    uint64_t block_height;
-  };
-  std::vector<std::unordered_map<uint64_t, indexed_output>> indexed_outputs(req4.batches.size());
-  const uint64_t hf4_height = m_core_runtime_config.hard_forks.get_height_the_hardfork_active_after(ZANO_HARDFORK_04_ZARCANUM);
-  for (size_t i = 0; i < req4.batches.size(); ++i)
-  {
-    const auto& requested = req4.batches[i];
-    if (requested.global_offsets.empty())
-      continue;
-    WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(i < resp4.blocks_batches.size(), "Daemon omitted a bare candidate batch");
-    const auto& response_batch = resp4.blocks_batches[i];
-    const auto& blocks = response_batch.blocks;
-    auto& outputs = indexed_outputs[i];
-    for (const auto& block : blocks)
-    {
-      WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(block.block_height <= hf4_height, "Daemon returned an invalid height for a bare output");
-      for (const auto& output : block.outs)
-      {
-        WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(!(output.flags & RANDOM_OUTPUTS_FOR_AMOUNTS_FLAGS_NOT_ALLOWED), "Daemon returned an unavailable bare candidate");
-        WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(outputs.emplace(output.global_amount_index, indexed_output{&output, block.block_height}).second, "Daemon returned a duplicate bare output");
-      }
-    }
-    WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(outputs.size() <= requested.global_offsets.size(), "Daemon returned too many bare candidates");
-    WLT_LOG_L1("[BARE DECOYS] amount=" << requested.input_amount << ", requested=" << requested.global_offsets.size() << ", returned=" << outputs.size());
-  }
-
   for (const mix_input_plan& plan : plans)
   {
     const transfer_details& td = *plan.td;
@@ -5186,35 +3728,10 @@ void wallet2::distribute_decoys_and_build_sources(const currency::COMMAND_RPC_GE
       WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(plan.batch_idx < resp4.blocks_batches.size(), "blocks_batches index OOB");
       const auto& blocks = resp4.blocks_batches[plan.batch_idx].blocks;
 
-      if (plan.use_bare_candidates)
-      {
-        const auto& outputs = indexed_outputs[plan.batch_idx];
-        const auto real_it = outputs.find(td.m_global_output_index);
-        WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(real_it != outputs.end(), "Daemon omitted the real bare output from the candidate pool");
-        WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(real_it->second.block_height == td.m_ptx_wallet_info->m_block_height, "Daemon returned a wrong height for the real bare output");
-        crypto::public_key own_key{};
-        WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(get_out_pub_key_from_tx_out_v(td.m_ptx_wallet_info->m_tx.vout[td.m_internal_output_index], own_key), "Cannot obtain the real bare output key");
-        WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(real_it->second.output->stealth_address == own_key, "Daemon returned a wrong key for the real bare output");
-        for (const auto& item : outputs)
-          if (item.first != td.m_global_output_index)
-            local_decoys.push_back(*item.second.output);
-
-        std::shuffle(local_decoys.begin(), local_decoys.end(), crypto::uniform_random_bit_generator());
-        if (local_decoys.size() > plan.target_decoy_count)
-          local_decoys.resize(plan.target_decoy_count);
-      }
-      else
-      {
-        std::vector<out_entry> coinbase_candidates, noncb_candidates;
-        build_pools_from_blocks(
-          blocks, td.m_global_output_index,
-          /* is_post_hf4 */   [&](uint64_t h)                               { return m_core_runtime_config.is_hardfork_active_for_height(ZANO_HARDFORK_04_ZARCANUM, h); },
-          /* block_allowed */ [&](uint64_t /*blk_h*/, bool blk_is_post_hf4) { return (plan.is_real_output_post_hf4 == blk_is_post_hf4); },
-          /* entry_allowed */ [&](const out_entry& /*oe*/)                  { return true; },
-          coinbase_candidates, noncb_candidates);
-
-        pick_decoys_from_pools(coinbase_candidates, noncb_candidates, plan.target_decoy_count, td.m_global_output_index, decoy_selection_generator::dist_kind::regular, local_decoys);
-      }
+      std::vector<out_entry> coinbase_candidates, noncb_candidates;
+      build_pools_from_blocks(blocks, td.m_global_output_index, coinbase_candidates, noncb_candidates);
+      pick_decoys_from_pools(coinbase_candidates, noncb_candidates, plan.target_decoy_count,
+        td.m_global_output_index, decoy_selection_generator::dist_kind::regular, local_decoys);
     }
 
     std::sort(local_decoys.begin(), local_decoys.end(),
@@ -5236,10 +3753,10 @@ void wallet2::distribute_decoys_and_build_sources(const currency::COMMAND_RPC_GE
         break;
     }
 
-    if (!use_all_decoys_if_found_less_than_required && src.outputs.size() < plan.target_decoy_count)
+    if (src.outputs.size() < plan.target_decoy_count)
     {
-      std::vector<COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount> scanty_outs;
-      COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount ofa;
+      std::vector<confidential_decoy_data::outs_for_amount> scanty_outs;
+      confidential_decoy_data::outs_for_amount ofa;
       ofa.amount = td.amount();
       scanty_outs.push_back(ofa);
       THROW_IF_FALSE_WALLET_EX(false, error::not_enough_outs_to_mix, scanty_outs, plan.target_decoy_count);
@@ -5249,27 +3766,14 @@ void wallet2::distribute_decoys_and_build_sources(const currency::COMMAND_RPC_GE
     auto it_to_insert = std::find_if(src.outputs.begin(), src.outputs.end(),
       [&](const tx_output_entry& a)
       {
-        if (a.out_reference.type().hash_code() == typeid(uint64_t).hash_code())
-          return boost::get<uint64_t>(a.out_reference) >= td.m_global_output_index;
-        return false; // TODO: implement deterministics real output placement in case there're ref_by_id outs
+        return boost::get<uint64_t>(a.out_reference) >= td.m_global_output_index;
       });
 
     //size_t real_index = src.outputs.size() ? (rand() % src.outputs.size() ):0;
     tx_output_entry real_oe = AUTO_VAL_INIT(real_oe);
-    real_oe.out_reference = td.m_global_output_index; // TODO: use ref_by_id when neccessary
+    real_oe.out_reference = td.m_global_output_index;
 
     VARIANT_SWITCH_BEGIN(td.m_ptx_wallet_info->m_tx.vout[td.m_internal_output_index]);
-    VARIANT_CASE_CONST(tx_out_bare, o)
-    {
-      VARIANT_SWITCH_BEGIN(o.target);
-      VARIANT_CASE_CONST(txout_to_key, o)
-        real_oe.stealth_address = o.key;
-      VARIANT_CASE_OTHER()
-      {
-        WLT_THROW_IF_FALSE_WITH_CODE(false, "Internal error: unexpected type of target: " << o.target.type().name(), API_RETURN_CODE_INTERNAL_ERROR);
-      }
-      VARIANT_SWITCH_END();
-    }
     VARIANT_CASE_CONST(tx_out_zarcanum, o)
       real_oe.amount_commitment           = o.amount_commitment;
       real_oe.concealing_point            = o.concealing_point;
@@ -5303,7 +3807,7 @@ void wallet2::distribute_decoys_and_build_sources(const currency::COMMAND_RPC_GE
 }
 
 bool wallet2::prepare_pos_zc_input_and_ring(const transfer_details& td, const currency::tx_out_zarcanum& stake_out, currency::txin_zc_input& stake_input, 
-  std::vector<COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry>& decoy_storage, std::vector<crypto::CLSAG_GGXXG_input_ref_t>& ring, uint64_t& secret_index) const
+  std::vector<confidential_decoy_data::out_entry>& decoy_storage, std::vector<crypto::CLSAG_GGXXG_input_ref_t>& ring, uint64_t& secret_index) const
 {
   bool r = false;
   ring.clear();
@@ -5312,12 +3816,12 @@ bool wallet2::prepare_pos_zc_input_and_ring(const transfer_details& td, const cu
   decoy_storage.clear();
 
   // get decoys outputs and construct miner tx
-  const size_t required_decoys_count = m_core_runtime_config.hf4_minimum_mixins == 0 ? 4 /* <-- for tests */ : m_core_runtime_config.hf4_minimum_mixins;
+  const size_t required_decoys_count = m_core_runtime_config.minimum_decoys == 0 ? 4 /* <-- for tests */ : m_core_runtime_config.minimum_decoys;
 
   if (required_decoys_count > 0 && !is_auditable())
   {
-    COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request  decoys_req  = AUTO_VAL_INIT(decoys_req);
-    COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::response decoys_resp = AUTO_VAL_INIT(decoys_resp);
+    COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::request  decoys_req  = AUTO_VAL_INIT(decoys_req);
+    COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::response decoys_resp = AUTO_VAL_INIT(decoys_resp);
 
     decoys_req.height_upper_limit = m_last_pow_block_h; // request decoys to be either older than, or the same age as stake output's height
     decoys_req.look_up_strategy = LOOK_UP_STRATEGY_POS_COINBASE;
@@ -5325,33 +3829,33 @@ bool wallet2::prepare_pos_zc_input_and_ring(const transfer_details& td, const cu
     decoys_req.batches.resize(1);
     {
       auto& batch = decoys_req.batches.at(0);
-      batch.input_amount = 0;
       batch.heights.resize(required_decoys_count + 1);  // request outs by heights distribution
-      const uint64_t hf4_height = m_core_runtime_config.hard_forks.get_height_the_hardfork_active_after(ZANO_HARDFORK_04_ZARCANUM);
-      build_distribution_for_input(batch.heights, td.m_ptx_wallet_info->m_block_height, hf4_height + 1, decoy_selection_generator::dist_kind::coinbase);
+      build_distribution_for_input(batch.heights, td.m_ptx_wallet_info->m_block_height, 0, decoy_selection_generator::dist_kind::coinbase);
     }
-    r = m_core_proxy->call_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4(decoys_req, decoys_resp);
+    r = m_core_proxy->call_COMMAND_RPC_GET_CONFIDENTIAL_DECOYS(decoys_req, decoys_resp);
     // TODO @#@# do we need these exceptions?
-    THROW_IF_FALSE_WALLET_EX(r, error::no_connection_to_daemon, "getrandom_outs4.bin");
-    THROW_IF_FALSE_WALLET_EX(decoys_resp.status != API_RETURN_CODE_BUSY, error::daemon_busy, "getrandom_outs4.bin");
+    THROW_IF_FALSE_WALLET_EX(r, error::no_connection_to_daemon, "get_confidential_decoys.bin");
+    THROW_IF_FALSE_WALLET_EX(decoys_resp.status != API_RETURN_CODE_BUSY, error::daemon_busy, "get_confidential_decoys.bin");
     THROW_IF_FALSE_WALLET_EX(decoys_resp.status == API_RETURN_CODE_OK, error::get_random_outs_error, decoys_resp.status);
     WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(!decoys_resp.blocks_batches.empty() && !decoys_resp.blocks_batches[0].blocks.empty(), "daemon returned no decoy blocks for PoS");
     std::vector<out_entry> coinbase_candidates;
     std::vector<out_entry> noncb_candidates;
 
-    build_pools_from_blocks(decoys_resp.blocks_batches.at(0).blocks, td.m_global_output_index,
-      /* is_post_hf4 block = */ [&](uint64_t h) -> bool                             { return m_core_runtime_config.is_hardfork_active_for_height(ZANO_HARDFORK_04_ZARCANUM, h); },
-      /* block_allowed = */ [&](uint64_t blk_height, bool blk_is_post_hf4) -> bool  { return blk_is_post_hf4; }, // PoS stacke only zcarcanum-era outputs
-      /* entry_allowed = */ [&](const out_entry& oe) -> bool                        { (void)oe; return true; },
-      coinbase_candidates, noncb_candidates
-    );
+    build_pools_from_blocks(decoys_resp.blocks_batches.at(0).blocks,
+      td.m_global_output_index, coinbase_candidates, noncb_candidates);
 
     pick_decoys_from_pools(coinbase_candidates, noncb_candidates, required_decoys_count, td.m_global_output_index, decoy_selection_generator::dist_kind::coinbase, decoy_storage);
 
     WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(decoy_storage.size() == required_decoys_count, "for PoS stake got less decoys than required: picked=" << decoy_storage.size() << " < " << required_decoys_count << " (coinbase_candidates=" << coinbase_candidates.size() << ", noncb_pool=" << noncb_candidates.size() << ")");
 
-    // add real
-    decoy_storage.emplace_back(td.m_global_output_index, stake_out.stealth_address, stake_out.amount_commitment, stake_out.concealing_point, stake_out.blinded_asset_id);
+    // Add the real stake output without altering the packed RPC record layout.
+    confidential_decoy_data::out_entry real_out{};
+    real_out.global_amount_index = td.m_global_output_index;
+    real_out.stealth_address = stake_out.stealth_address;
+    real_out.concealing_point = stake_out.concealing_point;
+    real_out.amount_commitment = stake_out.amount_commitment;
+    real_out.blinded_asset_id = stake_out.blinded_asset_id;
+    decoy_storage.push_back(real_out);
 
     std::sort(decoy_storage.begin(), decoy_storage.end(), // sort them now (note absolute_sorted_output_offsets_to_relative_in_place() below)
       [](const auto& l, const auto& r){ return l.global_amount_index < r.global_amount_index; });
@@ -5400,132 +3904,6 @@ bool wallet2::prepare_and_sign_pos_block(const mining_context& cxt, uint64_t ful
   crypto::secret_key secret_x = AUTO_VAL_INIT(secret_x);
   crypto::derive_secret_key(stake_out_derivation, pe.tx_out_index, m_account.get_keys().spend_secret_key, secret_x);                // x = Hs(8 * v * R, i) + s
 
-  if (!cxt.zarcanum)
-  {
-    // old PoS with non-hidden amounts
-    WLT_CHECK_AND_ASSERT_MES(b.miner_tx.vin[0].type() == typeid(currency::txin_gen), false, "Wrong input 0 type in transaction: " << b.miner_tx.vin[0].type().name());
-    WLT_CHECK_AND_ASSERT_MES(b.miner_tx.vin[1].type() == typeid(currency::txin_to_key), false, "Wrong input 1 type in transaction: " << b.miner_tx.vin[1].type().name());
-    WLT_CHECK_AND_ASSERT_MES(b.miner_tx.signatures.size() == 1 && b.miner_tx.signatures[0].type() == typeid(NLSAG_sig), false, "wrong sig prepared in a PoS block");
-    WLT_CHECK_AND_ASSERT_MES(stake_out_v.type() == typeid(tx_out_bare), false, "unexpected stake output type: " << stake_out_v.type().name() << ", expected: tx_out_bare");
-    const tx_out_bare& stake_out = boost::get<tx_out_bare>(stake_out_v);
-    WLT_CHECK_AND_ASSERT_MES(stake_out.target.type() == typeid(txout_to_key), false, "unexpected stake output target type: " << stake_out.target.type().name() << ", expected: txout_to_key");
-
-    NLSAG_sig& sig = boost::get<NLSAG_sig>(b.miner_tx.signatures[0]);
-    txin_to_key& stake_input = boost::get<txin_to_key>(b.miner_tx.vin[1]);
-    const txout_to_key& stake_out_target = boost::get<txout_to_key>(stake_out.target);
-
-    // partially fill stake input
-    stake_input.k_image = pe.keyimage;
-    stake_input.amount = pe.amount;
-
-    // get decoys outputs and construct miner tx
-    COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3::response decoys_resp = AUTO_VAL_INIT(decoys_resp);
-    std::vector<const crypto::public_key*> ring;
-    uint64_t secret_index = 0; // index of the real stake output
-    if (m_required_decoys_count > 0 && !is_auditable())
-    {
-      COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3::request decoys_req = AUTO_VAL_INIT(decoys_req);
-#ifdef FORK_DEVNET
-      const uint64_t candidate_height = get_blockchain_current_size();
-      const uint64_t min_age = m_core_runtime_config.min_coinstake_age;
-      WLT_CHECK_AND_ASSERT_MES(fork_pos_policy::legacy_age_ready(candidate_height,
-        td.m_ptx_wallet_info->m_block_height, min_age), false, "Stake source not mature yet");
-      decoys_req.height_upper_limit = std::min(m_last_pow_block_h, candidate_height - min_age - 1);
-      // The daemon treats zero as no height restriction. Wait rather than
-      // request unrestricted decoys while only genesis would be eligible.
-      WLT_CHECK_AND_ASSERT_MES(decoys_req.height_upper_limit != 0, false,
-        "Stake decoy height limit is zero, wait for more blocks");
-#else
-      decoys_req.height_upper_limit = std::min(m_last_pow_block_h, m_last_known_daemon_height > m_core_runtime_config.min_coinstake_age ? m_last_known_daemon_height - m_core_runtime_config.min_coinstake_age : m_last_pow_block_h);
-#endif
-      decoys_req.use_forced_mix_outs = false;
-      decoys_req.coinbase_percents = 0;
-      decoys_req.amounts.resize(1); // request one batch of decoys
-      decoys_req.amounts[0].amount = pe.amount;
-      decoys_req.amounts[0].global_offsets.resize(m_required_decoys_count + 1); // one more to be able to skip a decoy in case it hits the real output
-
-      r = m_core_proxy->call_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3(decoys_req, decoys_resp);
-      // TODO @#@# do we need these exceptions?
-      THROW_IF_FALSE_WALLET_EX(r, error::no_connection_to_daemon, "getrandom_outs3.bin");
-      THROW_IF_FALSE_WALLET_EX(decoys_resp.status != API_RETURN_CODE_BUSY, error::daemon_busy, "getrandom_outs3.bin");
-      THROW_IF_FALSE_WALLET_EX(decoys_resp.status == API_RETURN_CODE_OK, error::get_random_outs_error, decoys_resp.status);
-      WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(decoys_resp.outs.size() == 1, "got wrong number of decoys batches: " << decoys_resp.outs.size());
-
-      // we expect that less decoys can be returned than requested, we will use them all anyway
-      WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(decoys_resp.outs[0].outs.size() <= m_required_decoys_count + 1, "for PoS stake tx got greater decoys to mix than requested: " << decoys_resp.outs[0].outs.size() << " < " << m_required_decoys_count + 1);
-
-      auto& ring_candidates = decoys_resp.outs[0].outs;
-      ring_candidates.emplace_front(td.m_global_output_index, stake_out_target.key);
-
-      std::unordered_set<uint64_t> used_gindices;
-      size_t good_outs_count = 0;
-      for (auto it = ring_candidates.begin(); it != ring_candidates.end(); )
-      {
-        if (used_gindices.count(it->global_amount_index) != 0)
-        {
-          it = ring_candidates.erase(it);
-          continue;
-        }
-        used_gindices.insert(it->global_amount_index);
-        if (++good_outs_count == m_required_decoys_count + 1)
-        {
-          ring_candidates.erase(++it, ring_candidates.end());
-          break;
-        }
-        ++it;
-      }
-
-      // won't assert that ring_candidates.size() == m_required_decoys_count + 1 here as we will use all the decoys anyway
-      if (ring_candidates.size() < m_required_decoys_count + 1)
-        LOG_PRINT_YELLOW("PoS: using " << ring_candidates.size() - 1 << " decoys for mining tx, while " << m_required_decoys_count << " are required", LOG_LEVEL_1);
-
-      ring_candidates.sort([](auto& l, auto& r) { return l.global_amount_index < r.global_amount_index; }); // sort them now (note absolute_sorted_output_offsets_to_relative_in_place() below)
-
-      uint64_t i = 0;
-      for (auto& el : ring_candidates)
-      {
-        uint64_t gindex = el.global_amount_index;
-        if (gindex == td.m_global_output_index)
-          secret_index = i;
-        ++i;
-        ring.emplace_back(&el.stealth_address);
-        stake_input.key_offsets.push_back(el.global_amount_index);
-      }
-      r = absolute_sorted_output_offsets_to_relative_in_place(stake_input.key_offsets);
-      WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(r, "absolute_sorted_output_offsets_to_relative_in_place failed");
-    }
-    else
-    {
-      // no decoys, the ring consist of one element -- the real stake output
-      ring.emplace_back(&stake_out_target.key);
-      stake_input.key_offsets.push_back(td.m_global_output_index);
-    }
-
-    // sign block actually in coinbase transaction
-    crypto::hash block_hash = currency::get_block_hash(b);
-
-    // generate sring signature
-    sig.s.resize(ring.size());
-    crypto::generate_ring_signature(block_hash, stake_input.k_image, ring, secret_x, secret_index, sig.s.data());
-
-    if (epee::log_space::get_set_log_detalisation_level() >= LOG_LEVEL_4)
-    {
-      std::stringstream ss;
-      ss << "GENERATED RING SIGNATURE for PoS block coinbase:" << ENDL <<
-        "    block hash: " << block_hash << ENDL <<
-        "    key image:  " << stake_input.k_image << ENDL <<
-        "    ring:" << ENDL;
-      for (auto el : ring)
-        ss << "        " << *el << ENDL;
-      ss << "    signature:" << ENDL;
-      for (auto el : sig.s)
-        ss << "        " << el << ENDL;
-      WLT_LOG_L4(ss.str());
-    }
-
-    return true;
-  }
-
   // Zarcanum
 
   WLT_CHECK_AND_ASSERT_MES(td.is_zc(), false, "the transfer [" << pe.wallet_index << "] is not zc type, which is required for zarcanum");
@@ -5539,7 +3917,7 @@ bool wallet2::prepare_and_sign_pos_block(const mining_context& cxt, uint64_t ful
   txin_zc_input& stake_input = boost::get<txin_zc_input>(b.miner_tx.vin[1]);
   const tx_out_zarcanum& stake_out = boost::get<tx_out_zarcanum>(stake_out_v);
 
-  std::vector<COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry> decoy_storage;
+  std::vector<confidential_decoy_data::out_entry> decoy_storage;
   std::vector<crypto::CLSAG_GGXXG_input_ref_t> ring;
   uint64_t secret_index = 0;
 
@@ -5585,7 +3963,7 @@ bool wallet2::prepare_and_sign_pos_block(const mining_context& cxt, uint64_t ful
   // proofs for miner_tx
 
   // asset surjection proof
-  r = generate_asset_surjection_proof(miner_tx_id, false, miner_tx_tgc, b.miner_tx);  // has_non_zc_inputs == false because after the HF4 PoS mining is only allowed for ZC stakes inputs
+  r = generate_asset_surjection_proof(miner_tx_id, false, miner_tx_tgc, b.miner_tx);  // has_non_zc_inputs == false because native PoS only accepts confidential stake inputs
   WLT_CHECK_AND_ASSERT_MES(r, false, "generete_asset_surjection_proof failed");
 
   // range proofs
@@ -5613,7 +3991,7 @@ bool wallet2::fill_mining_context(mining_context& ctx)
     return false;
 
   ctx = mining_context{};
-  ctx.init(wide_difficulty_type(pos_details_resp.pos_basic_difficulty), pos_details_resp.sm, is_in_hardfork_zone(ZANO_HARDFORK_04_ZARCANUM));
+  ctx.init(wide_difficulty_type(pos_details_resp.pos_basic_difficulty), pos_details_resp.sm);
 
   ctx.last_block_hash = pos_details_resp.last_block_hash;
   ctx.is_pos_allowed = pos_details_resp.pos_mining_allowed;
@@ -5697,9 +4075,8 @@ void wallet2::do_pos_mining_prepare_entry(mining_context& context, const transfe
   //CHECK_AND_ASSERT_MES_NO_RET(transfer_index < m_transfers.size(), "transfer_index is out of bounds: " << transfer_index); 
   //const transfer_details& td = m_transfers.at(transfer_index);
 
-  crypto::scalar_t amount_blinding_mask{};
-  if (td.is_zc())
-    amount_blinding_mask = td.m_zc_info_ptr->amount_blinding_mask;
+  WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(td.is_zc(), "Missing confidential stake output data");
+  const crypto::scalar_t amount_blinding_mask = td.m_zc_info_ptr->amount_blinding_mask;
 
   context.prepare_entry(td.amount(), td.m_key_image, get_tx_pub_key_from_extra(td.m_ptx_wallet_info->m_tx), td.m_internal_output_index,
     amount_blinding_mask, m_account.get_keys().view_secret_key);
@@ -5787,7 +4164,6 @@ bool wallet2::build_minted_block(const mining_context& cxt, const currency::acco
   tmpl_req.pe.block_timestamp = td.m_ptx_wallet_info->m_block_timestamp;
   tmpl_req.pe.g_index = td.m_global_output_index;
   tmpl_req.pe.keyimage = td.m_key_image;
-  tmpl_req.pe.stake_unlock_time = cxt.stake_unlock_time;
   tmpl_req.pe.tx_id = td.tx_hash();
   tmpl_req.pe.tx_out_index = td.m_internal_output_index;
   tmpl_req.pe.wallet_index = cxt.index;
@@ -5827,11 +4203,9 @@ bool wallet2::build_minted_block(const mining_context& cxt, const currency::acco
   // set the timestamp from stake kernel
   b.timestamp = cxt.sk.block_timestamp;
   uint64_t current_timestamp = m_core_runtime_config.get_core_time();
-#ifdef FORK_DEVNET
   // Recheck local policy at submission in case the clock moved during scanning.
   WLT_CHECK_AND_ASSERT_MES(b.timestamp <= current_timestamp, false,
     "Stake timestamp is ahead of local time; waiting");
-#endif
   set_block_datetime(current_timestamp, b);
   WLT_LOG_MAGENTA("Applying actual timestamp: " << current_timestamp, LOG_LEVEL_2);
 
@@ -5841,8 +4215,8 @@ bool wallet2::build_minted_block(const mining_context& cxt, const currency::acco
   crypto::hash block_hash = get_block_hash(b);
   WLT_LOG_GREEN("Block " << print16(block_hash) << " @ " << get_block_height(b) << " has been constructed, sending to core...", LOG_LEVEL_0);
 
-  currency::COMMAND_RPC_SUBMITBLOCK2::request subm_req = AUTO_VAL_INIT(subm_req);
-  currency::COMMAND_RPC_SUBMITBLOCK2::response subm_rsp = AUTO_VAL_INIT(subm_rsp);
+  currency::COMMAND_RPC_SUBMITBLOCK::request subm_req = AUTO_VAL_INIT(subm_req);
+  currency::COMMAND_RPC_SUBMITBLOCK::response subm_rsp = AUTO_VAL_INIT(subm_rsp);
   subm_req.b = t_serializable_object_to_blob(b);
   if (tmpl_req.explicit_transaction.size())
     subm_req.explicit_txs.push_back(hexemizer{ tmpl_req.explicit_transaction });
@@ -5856,7 +4230,7 @@ bool wallet2::build_minted_block(const mining_context& cxt, const currency::acco
     const std::string& url_str = block_socks.target_url;
     if (!epee::net_utils::parse_url(url_str, u))
     {
-      WLT_LOG_L0("submitblock2 over SOCKS5: failed to parse url " << url_str);
+      WLT_LOG_L0("submitblock over SOCKS5: failed to parse url " << url_str);
       return false;
     }
 
@@ -5874,7 +4248,7 @@ bool wallet2::build_minted_block(const mining_context& cxt, const currency::acco
       if (!client.connect(u.host, std::to_string(u.port), block_socks.proxy.connect_timeout_ms))
         return false;
 
-      return epee::net_utils::invoke_http_json_rpc(rpc_uri, "submitblock2", subm_req, subm_rsp, client);
+      return epee::net_utils::invoke_http_json_rpc(rpc_uri, "submitblock", subm_req, subm_rsp, client);
     };
 
     bool r = false;
@@ -5890,14 +4264,14 @@ bool wallet2::build_minted_block(const mining_context& cxt, const currency::acco
     }
     if (!r)
     {
-      WLT_LOG_ERROR("invoke_http_json_rpc failed for submitblock2 over SOCKS5");
+      WLT_LOG_ERROR("invoke_http_json_rpc failed for submitblock over SOCKS5");
       return false;
     }
   }
   else
   {
     // fallback to the old method if SOCKS5 is disabled
-    m_core_proxy->call_COMMAND_RPC_SUBMITBLOCK2(subm_req, subm_rsp);
+    m_core_proxy->call_COMMAND_RPC_SUBMITBLOCK(subm_req, subm_rsp);
   }
   if (subm_rsp.status != API_RETURN_CODE_OK)
   {
@@ -5946,31 +4320,16 @@ currency::core_runtime_config& wallet2::get_core_runtime_config()
 //----------------------------------------------------------------------------------------------------
 bool wallet2::is_transfer_unlocked(const transfer_details& td) const
 {
-  uint64_t stub = 0;
-  return is_transfer_unlocked(td, false, stub);
-}
-//----------------------------------------------------------------------------------------------------
-bool wallet2::is_transfer_unlocked(const transfer_details& td, bool for_pos_mining, uint64_t& stake_lock_time) const
-{
   if (td.m_flags & WALLET_TRANSFER_DETAIL_FLAG_BLOCKED)
     return false;
 
-  if (td.m_ptx_wallet_info->m_block_height + WALLET_DEFAULT_TX_SPENDABLE_AGE > get_blockchain_current_size())
+  const uint64_t height = td.m_ptx_wallet_info->m_block_height;
+  const uint64_t chain_size = get_blockchain_current_size();
+  if (height >= chain_size || chain_size - height < WALLET_DEFAULT_TX_SPENDABLE_AGE)
     return false;
 
 
 
-  uint64_t unlock_time = get_tx_unlock_time(td.m_ptx_wallet_info->m_tx, td.m_internal_output_index);
-  if (for_pos_mining && m_core_runtime_config.is_hardfork_active_for_height(1, get_blockchain_current_size()))
-  {
-    //allowed of staking locked coins with 
-    stake_lock_time = unlock_time;
-  }
-  else
-  {
-    if (!currency::is_tx_spendtime_unlocked(unlock_time, get_blockchain_current_size(), m_core_runtime_config.get_core_time()))
-      return false;
-  }
   return true;
 }
 //----------------------------------------------------------------------------------------------------
@@ -5986,7 +4345,7 @@ void wallet2::push_offer(const bc_services::offer_details_ex& od, currency::tran
   bc_services::put_offer_into_attachment(static_cast<bc_services::offer_details>(od), attachments);
 
   destinations.push_back(tx_dest);
-  transfer(destinations, 0, 0, od.fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), res_tx);
+  transfer(destinations, 0, od.fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), res_tx);
 }
 //----------------------------------------------------------------------------------------------------
 const transaction& wallet2::get_transaction_by_id(const crypto::hash& tx_hash)
@@ -6016,7 +4375,7 @@ void wallet2::cancel_offer_by_id(const crypto::hash& tx_id, uint64_t of_ind, uin
   crypto::generate_signature(crypto::cn_fast_hash(sig_blob.data(), sig_blob.size()), ephemeral.pub, ephemeral.sec, co.sig);
   bc_services::put_offer_into_attachment(co, attachments);
 
-  transfer(std::vector<currency::tx_destination_entry>(), 0, 0, fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), res_tx);
+  transfer(std::vector<currency::tx_destination_entry>(), 0, fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), res_tx);
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::update_offer_by_id(const crypto::hash& tx_id, uint64_t of_ind, const bc_services::offer_details_ex& od, currency::transaction& res_tx)
@@ -6042,22 +4401,12 @@ void wallet2::update_offer_by_id(const crypto::hash& tx_id, uint64_t of_ind, con
   bc_services::put_offer_into_attachment(uo, attachments);
 
   destinations.push_back(tx_dest);
-  transfer(destinations, 0, 0, od.fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), res_tx);
+  transfer(destinations, 0, od.fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), res_tx);
 }
 //----------------------------------------------------------------------------------------------------
-void wallet2::push_alias_info_to_extra_according_to_hf_status(const currency::extra_alias_entry& ai, std::vector<currency::extra_v>& extra)
+void wallet2::append_alias_entry(const currency::extra_alias_entry& ai, std::vector<currency::extra_v>& extra)
 {
-  if (m_core_runtime_config.is_hardfork_active_for_height(2, get_top_block_height()))
-  {
-    // after HF2
-    extra.push_back(ai);
-  }
-  else
-  {
-    // before HF2
-    WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(!ai.m_address.is_auditable(), "auditable addresses are not supported in aliases prior to HF2");
-    extra.push_back(ai.to_old());
-  }
+  extra.push_back(ai);
 }
 //----------------------------------------------------------------------------------------------------
 uint64_t wallet2::get_alias_cost(const std::string& alias)
@@ -6114,7 +4463,7 @@ void wallet2::request_alias_registration(currency::extra_alias_entry& ai, curren
   std::vector<currency::extra_v> extra;
   std::vector<currency::attachment_v> attachments;
 
-  push_alias_info_to_extra_according_to_hf_status(ai, extra);
+  append_alias_entry(ai, extra);
 
   account_public_address dst_acc;
   get_aliases_reward_account(dst_acc);
@@ -6125,83 +4474,23 @@ void wallet2::request_alias_registration(currency::extra_alias_entry& ai, curren
   tx_dest_alias_reward.flags |= tx_destination_entry_flags::tdef_explicit_native_asset_id | tx_destination_entry_flags::tdef_zero_amount_blinding_mask;
   destinations.push_back(tx_dest_alias_reward);
 
-  transfer(destinations, 0, 0, fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), res_tx, CURRENCY_TO_KEY_OUT_RELAXED, false);
+  transfer(destinations, 0, fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), res_tx, CURRENCY_TO_KEY_OUT_RELAXED, false);
 }
 //----------------------------------------------------------------------------------------------------
-void wallet2::fill_ado_version_based_onhardfork(currency::asset_descriptor_operation& asset_reg_info)
+void wallet2::set_native_asset_operation_version(currency::asset_descriptor_operation& asset_reg_info)
 {
-  if (!is_in_hardfork_zone(ZANO_HARDFORK_05))
-  {
-    asset_reg_info.version = ASSET_DESCRIPTOR_OPERATION_HF4_VER;
-  }
-  else
-  {
-    asset_reg_info.version = ASSET_DESCRIPTOR_OPERATION_LAST_VER;
-  }
+
+  asset_reg_info.version = ASSET_DESCRIPTOR_OPERATION_CURRENT_VERSION;
+
 }
 //----------------------------------------------------------------------------------------------------
-void wallet2::fill_adb_version_based_onhardfork(currency::asset_descriptor_base& asset_base)
+void wallet2::set_native_asset_descriptor_version(currency::asset_descriptor_base& asset_base)
 {
-  if (!is_in_hardfork_zone(ZANO_HARDFORK_05))
-  {
-    asset_base.version = ASSET_DESCRIPTOR_BASE_HF4_VER;
-  }
-  else
-  {
-    asset_base.version = ASSET_DESCRIPTOR_BASE_LAST_VER;
-  }
+
+  asset_base.version = ASSET_DESCRIPTOR_BASE_CURRENT_VERSION;
+
 }
 //----------------------------------------------------------------------------------------------------
-void wallet2::register_gateway_address(const wallet_public::COMMAND_GATEWAY_REGISTER_ADDRESS::request& req, wallet_public::COMMAND_GATEWAY_REGISTER_ADDRESS::response& res, currency::finalized_tx& ft)
-{
-  gateway_address_descriptor_operation_register operation_register = {};
-  gateway_address_descriptor_operation gateway_operation = {};
-
-  size_t count_keys = 0;
-  if(req.descriptor_info.opt_owner_custom_schnorr_pub_key)
-    count_keys++;
-  if(req.descriptor_info.opt_owner_eddsa_pub_key)
-    count_keys++;
-  if(req.descriptor_info.opt_owner_ecdsa_pub_key)
-    count_keys++;
-
-  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(count_keys == 1, "Exactly one owner public key must be provided");
-
-  if(req.descriptor_info.opt_owner_custom_schnorr_pub_key)
-  {
-    operation_register.descriptor.owner_key = req.descriptor_info.opt_owner_custom_schnorr_pub_key.value();
-  }
-  else if(req.descriptor_info.opt_owner_eddsa_pub_key)
-  {
-    operation_register.descriptor.owner_key = req.descriptor_info.opt_owner_eddsa_pub_key.value();
-  }
-  else if(req.descriptor_info.opt_owner_ecdsa_pub_key)
-  {
-    operation_register.descriptor.owner_key = req.descriptor_info.opt_owner_ecdsa_pub_key.value();
-  }
-
-  operation_register.descriptor.meta_info = req.descriptor_info.meta_info;
-  operation_register.view_pub_key = req.view_pub_key;
-  gateway_operation.operation = operation_register;
-
-  construct_tx_param ctp = get_default_construct_tx_param();
-  ctp.fee = CURRENCY_GATEWAY_ADDRESS_REGISTRATION_FEE;
-
-  tx_destination_entry td = AUTO_VAL_INIT(td);
-  td.addr.push_back(this->get_account().get_public_address());
-  td.amount = COIN / 100; // 0.01 ZANO to make tx valid
-  td.asset_id = currency::native_coin_asset_id;
-  ctp.dsts.push_back(td);
-
-  ctp.extra.push_back(gateway_operation);
-  ctp.need_at_least_1_zc = true;
-  ctp.tx_meaning_for_logs = "gateway registration";
-
-  this->transfer(ctp, ft, true, nullptr);
-  res.address_id = operation_register.view_pub_key;
-  res.address = get_account_address_as_str(res.address_id);
-  res.tx_id = ft.tx_id;
-}
 //----------------------------------------------------------------------------------------------------
 void wallet2::deploy_new_asset(const currency::asset_descriptor_base& asset_info, const std::vector<currency::tx_destination_entry>& destinations, currency::finalized_tx& ft, crypto::public_key& new_asset_id)
 {
@@ -6209,18 +4498,17 @@ void wallet2::deploy_new_asset(const currency::asset_descriptor_base& asset_info
   WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(validate_asset_ticker_full_name_and_meta_info(asset_info), "ticker or full_name are invalid (perhaps they contain invalid symbols)");
 
   asset_descriptor_operation asset_reg_info{};
-  fill_ado_version_based_onhardfork(asset_reg_info);
+  set_native_asset_operation_version(asset_reg_info);
   asset_reg_info.opt_descriptor = asset_info;
-  fill_adb_version_based_onhardfork(*asset_reg_info.opt_descriptor);
+  set_native_asset_descriptor_version(*asset_reg_info.opt_descriptor);
   asset_reg_info.operation_type = ASSET_DESCRIPTOR_OPERATION_REGISTER;
-  if (is_in_hardfork_zone(ZANO_HARDFORK_05))
   {
     asset_reg_info.opt_asset_id_salt = crypto::rand<uint32_t>();
   }
   construct_tx_param ctp = get_default_construct_tx_param();
   ctp.dsts = destinations;
   ctp.extra.push_back(asset_reg_info);
-  ctp.need_at_least_1_zc = true;
+  ctp.require_input = true;
   ctp.tx_meaning_for_logs = "asset registration";
 
   this->transfer(ctp, ft, true, nullptr);
@@ -6246,23 +4534,14 @@ void wallet2::emit_asset(const crypto::public_key& asset_id, const std::vector<c
   CHECK_AND_ASSERT_THROW_MES(own_asset_entry_it != m_own_asset_descriptors.end(), "Failed find asset_id " << asset_id << " in own assets list");
 
   asset_descriptor_operation asset_emmit_info{};
-  fill_ado_version_based_onhardfork(asset_emmit_info);
-  if (!is_in_hardfork_zone(ZANO_HARDFORK_05))
-  {
-    //pre hard fork5
-    currency::asset_descriptor_base last_adb{};
-    bool r = daemon_get_asset_info(asset_id, last_adb);
-    CHECK_AND_ASSERT_THROW_MES(r, "Failed to get asset info from daemon");
-    asset_emmit_info.opt_descriptor = last_adb;
-    fill_adb_version_based_onhardfork(*asset_emmit_info.opt_descriptor);
-  }
+  set_native_asset_operation_version(asset_emmit_info);
 
   asset_emmit_info.operation_type = ASSET_DESCRIPTOR_OPERATION_EMIT;
   asset_emmit_info.opt_asset_id = asset_id;
   construct_tx_param ctp = get_default_construct_tx_param();
   ctp.dsts = destinations;
   ctp.extra.push_back(asset_emmit_info);
-  ctp.need_at_least_1_zc = true;
+  ctp.require_input = true;
   ctp.tx_meaning_for_logs = "asset emission";
 
   bool send_to_network = true;
@@ -6293,14 +4572,14 @@ void wallet2::update_asset(const crypto::public_key& asset_id, const currency::a
   CHECK_AND_ASSERT_THROW_MES(r, "Failed to get asset info from daemon");
 
   asset_descriptor_operation asset_update_info{};
-  fill_ado_version_based_onhardfork(asset_update_info);
+  set_native_asset_operation_version(asset_update_info);
   asset_update_info.opt_descriptor = new_descriptor;
-  fill_adb_version_based_onhardfork(*asset_update_info.opt_descriptor);
+  set_native_asset_descriptor_version(*asset_update_info.opt_descriptor);
   asset_update_info.operation_type = ASSET_DESCRIPTOR_OPERATION_UPDATE;
   asset_update_info.opt_asset_id = asset_id;
   construct_tx_param ctp = get_default_construct_tx_param();
   ctp.extra.push_back(asset_update_info);
-  ctp.need_at_least_1_zc = true;
+  ctp.require_input = true;
   ctp.tx_meaning_for_logs = "asset update";
 
   bool send_to_network = true;
@@ -6331,9 +4610,9 @@ void wallet2::transfer_asset_ownership(const crypto::public_key& asset_id, const
   CHECK_AND_ASSERT_THROW_MES(r, "Failed to get asset info from daemon");
 
   asset_descriptor_operation asset_update_info{};
-  fill_ado_version_based_onhardfork(asset_update_info);
+  set_native_asset_operation_version(asset_update_info);
   asset_update_info.opt_descriptor = last_adb;
-  fill_adb_version_based_onhardfork(*asset_update_info.opt_descriptor);
+  set_native_asset_descriptor_version(*asset_update_info.opt_descriptor);
   asset_update_info.operation_type = ASSET_DESCRIPTOR_OPERATION_UPDATE;
   asset_update_info.opt_asset_id = asset_id;
 
@@ -6376,17 +4655,7 @@ void wallet2::transfer_asset_ownership(const crypto::public_key& asset_id, const
 void wallet2::burn_asset(const crypto::public_key& asset_id, uint64_t amount_to_burn, currency::finalized_tx& ft, const std::vector<currency::tx_service_attachment>& service_entries, const std::string& address_to_point/* = const std::string()*/, uint64_t native_amount_to_point/* = 0*/)
 {
   asset_descriptor_operation asset_burn_info{};
-  fill_ado_version_based_onhardfork(asset_burn_info);
-  if (!is_in_hardfork_zone(ZANO_HARDFORK_05))
-  {
-    currency::asset_descriptor_base last_adb{};
-
-    bool r = this->daemon_get_asset_info(asset_id, last_adb);
-    CHECK_AND_ASSERT_THROW_MES(r, "Failed to get asset info from daemon");
-    asset_burn_info.opt_descriptor = last_adb;
-    fill_adb_version_based_onhardfork(*asset_burn_info.opt_descriptor);
-    CHECK_AND_ASSERT_THROW_MES(last_adb.current_supply >= amount_to_burn, "amount_to_burn is incorrect: " << print_money_brief(amount_to_burn, last_adb.decimal_point) << ", current_supply: " << print_money_brief(last_adb.current_supply, last_adb.decimal_point));
-  }
+  set_native_asset_operation_version(asset_burn_info);
   
   currency::tx_destination_entry dst_to_burn{};
   dst_to_burn.amount = amount_to_burn;
@@ -6396,7 +4665,7 @@ void wallet2::burn_asset(const crypto::public_key& asset_id, uint64_t amount_to_
   asset_burn_info.opt_asset_id = asset_id;
   construct_tx_param ctp = get_default_construct_tx_param();
   ctp.extra.push_back(asset_burn_info);
-  ctp.need_at_least_1_zc = true;
+  ctp.require_input = true;
   ctp.dsts.push_back(dst_to_burn);
   ctp.tx_meaning_for_logs = "asset burn";
   if (service_entries.size())
@@ -6472,9 +4741,9 @@ void wallet2::request_alias_update(currency::extra_alias_entry& ai, currency::tr
   std::vector<currency::extra_v> extra;
   std::vector<currency::attachment_v> attachments;
 
-  push_alias_info_to_extra_according_to_hf_status(ai, extra);
+  append_alias_entry(ai, extra);
 
-  transfer(destinations, 0, 0, fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), res_tx, CURRENCY_TO_KEY_OUT_RELAXED, false);
+  transfer(destinations, 0, fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), res_tx, CURRENCY_TO_KEY_OUT_RELAXED, false);
 }
 //----------------------------------------------------------------------------------------------------
 bool wallet2::check_available_sources(std::list<uint64_t>& amounts)
@@ -6592,337 +4861,12 @@ void wallet2::dump_key_images(std::stringstream& ss)
     ss << "[" << ki.first << "]: " << ki.second << ENDL;
   }
 }
-void wallet2::get_multisig_transfers(multisig_transfer_container& ms_transfers)
-{
-  ms_transfers = m_multisig_transfers;
-}
-//----------------------------------------------------------------------------------------------------
-bool wallet2::get_contracts(escrow_contracts_container& contracts)
-{
-  contracts = m_contracts;
-  return true;
-}
-//----------------------------------------------------------------------------------------------------
-void wallet2::build_escrow_release_templates(crypto::hash multisig_id,
-  uint64_t fee,
-  currency::transaction& tx_release_template,
-  currency::transaction& tx_burn_template,
-  const bc_services::contract_private_details& ecrow_details)
-{
-  construct_tx_param construct_params = AUTO_VAL_INIT(construct_params);
-  construct_params.fee = fee;
-  construct_params.multisig_id = multisig_id;
-  construct_params.split_strategy_id = get_current_split_strategy();
-  construct_params.dsts.resize(2);
-  //0 - addr_a
-  //1 - addr_b
-  construct_params.dsts[0].addr.push_back(ecrow_details.a_addr);
-  construct_params.dsts[1].addr.push_back(ecrow_details.b_addr);
-
-
-  //generate normal escrow release
-  construct_params.dsts[0].amount = ecrow_details.amount_a_pledge;
-  construct_params.dsts[1].amount = ecrow_details.amount_b_pledge + ecrow_details.amount_to_pay;
-
-  //in case of ecrow_details.amount_a_pledge == 0 then exclude a
-  if (construct_params.dsts[0].amount == 0)
-    construct_params.dsts.erase(construct_params.dsts.begin());
-
-
-  tx_service_attachment tsa = AUTO_VAL_INIT(tsa);
-  tsa.service_id = BC_ESCROW_SERVICE_ID;
-  tsa.instruction = BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_NORMAL;
-  construct_params.extra.push_back(tsa);
-  {
-    currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
-    ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
-    prepare_transaction(construct_params, ftp);
-    crypto::secret_key sk = AUTO_VAL_INIT(sk);
-    finalize_transaction(ftp, tx_release_template, sk, false);
-  }
-
-  //generate burn escrow 
-  construct_params.dsts.resize(1);
-  construct_params.dsts[0].addr.clear();
-  construct_params.dsts[0].addr.push_back(null_pub_addr);
-  construct_params.dsts[0].amount = ecrow_details.amount_a_pledge + ecrow_details.amount_b_pledge + ecrow_details.amount_to_pay;
-
-  construct_params.extra.clear();
-  tsa.instruction = BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_BURN;
-  construct_params.extra.push_back(tsa);
-  {
-    currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
-    ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
-    prepare_transaction(construct_params, ftp);
-    crypto::secret_key sk = AUTO_VAL_INIT(sk);
-    finalize_transaction(ftp, tx_burn_template, sk, false);
-  }
-}
-//----------------------------------------------------------------------------------------------------
-void wallet2::build_escrow_cancel_template(crypto::hash multisig_id,
-  uint64_t expiration_period,
-  currency::transaction& tx_cancel_template,
-  const bc_services::contract_private_details& ecrow_details)
-{
-  auto it = m_multisig_transfers.find(multisig_id);
-  THROW_IF_FALSE_WALLET_EX(it != m_multisig_transfers.end(), error::wallet_internal_error,
-    "unable to find multisig id");
-
-  THROW_IF_FALSE_WALLET_EX(it->second.amount() > (ecrow_details.amount_a_pledge + ecrow_details.amount_to_pay + ecrow_details.amount_b_pledge), error::wallet_internal_error,
-    "multisig id out amount no more than escrow total amount");
-
-  construct_tx_param construct_params = AUTO_VAL_INIT(construct_params);
-  currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
-  ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
-  construct_params.fee = it->second.amount() - (ecrow_details.amount_a_pledge + ecrow_details.amount_to_pay + ecrow_details.amount_b_pledge);
-  construct_params.multisig_id = multisig_id;
-  construct_params.split_strategy_id = get_current_split_strategy();
-  construct_params.dsts.resize(2);
-  //0 - addr_a
-  //1 - addr_b
-  construct_params.dsts[0].addr.push_back(ecrow_details.a_addr);
-  construct_params.dsts[1].addr.push_back(ecrow_details.b_addr);
-
-
-  //generate cancel escrow proposal
-  construct_params.dsts[0].amount = ecrow_details.amount_a_pledge + ecrow_details.amount_to_pay;
-  construct_params.dsts[1].amount = ecrow_details.amount_b_pledge;
-
-  if (construct_params.dsts[0].amount == 0)
-    construct_params.dsts.erase(construct_params.dsts.begin());
-  else if (construct_params.dsts[1].amount == 0)
-    construct_params.dsts.erase(construct_params.dsts.begin() + 1);
-
-  tx_service_attachment tsa = AUTO_VAL_INIT(tsa);
-  tsa.service_id = BC_ESCROW_SERVICE_ID;
-  tsa.instruction = BC_ESCROW_SERVICE_INSTRUCTION_RELEASE_CANCEL;
-  construct_params.extra.push_back(tsa);
-  currency::etc_tx_details_expiration_time expir = AUTO_VAL_INIT(expir);
-  expir.v = m_core_runtime_config.get_core_time() + expiration_period;
-  construct_params.extra.push_back(expir);
-
-  prepare_transaction(construct_params, ftp);
-  crypto::secret_key sk = AUTO_VAL_INIT(sk);
-  finalize_transaction(ftp, tx_cancel_template, sk, false);
-}
-
-//----------------------------------------------------------------------------------------------------
-void wallet2::build_escrow_template(const bc_services::contract_private_details& ecrow_details,
-  size_t fake_outputs_count,
-  uint64_t unlock_time,
-  uint64_t expiration_time,
-  uint64_t b_release_fee,
-  const std::string& payment_id,
-  currency::transaction& tx,
-  std::vector<uint64_t>& selected_transfers,
-  crypto::secret_key& one_time_key)
-{
-  construct_tx_param ctp = AUTO_VAL_INIT(ctp);
-  ctp.crypt_address = ecrow_details.b_addr;
-  ctp.dust_policy = tx_dust_policy(DEFAULT_DUST_THRESHOLD);
-  ctp.fake_outputs_count = fake_outputs_count;
-  ctp.fee = 0;
-  ctp.flags = TX_FLAG_SIGNATURE_MODE_SEPARATE;
-  ctp.mark_tx_as_complete = false;
-  ctp.multisig_id = currency::null_hash;
-  ctp.shuffle = true;
-  ctp.split_strategy_id = get_current_split_strategy();
-  ctp.tx_outs_attr = CURRENCY_TO_KEY_OUT_RELAXED;
-  ctp.unlock_time = unlock_time;
-
-  etc_tx_details_expiration_time t = AUTO_VAL_INIT(t);
-  t.v = expiration_time; // TODO: move it to construct_tx_param
-  ctp.extra.push_back(t);
-  currency::tx_service_attachment att = AUTO_VAL_INIT(att);
-  bc_services::pack_attachment_as_gzipped_json(ecrow_details, att);
-  att.flags |= TX_SERVICE_ATTACHMENT_ENCRYPT_BODY;
-  att.service_id = BC_ESCROW_SERVICE_ID;
-  att.instruction = BC_ESCROW_SERVICE_INSTRUCTION_PRIVATE_DETAILS;
-  ctp.extra.push_back(att);
-
-  ctp.dsts.resize(1);
-  ctp.dsts.back().amount = ecrow_details.amount_a_pledge + ecrow_details.amount_b_pledge + ecrow_details.amount_to_pay + b_release_fee;
-  ctp.dsts.back().amount_to_provide = ecrow_details.amount_a_pledge + ecrow_details.amount_to_pay;
-  ctp.dsts.back().addr.push_back(ecrow_details.a_addr);
-  ctp.dsts.back().addr.push_back(ecrow_details.b_addr);
-  ctp.dsts.back().minimum_sigs = 2;
-  if (payment_id.size())
-  {
-    currency::tx_service_attachment att = AUTO_VAL_INIT(att);
-    att.body = payment_id;
-    att.service_id = BC_PAYMENT_ID_SERVICE_ID;
-    att.flags = TX_SERVICE_ATTACHMENT_DEFLATE_BODY;
-    ctp.attachments.push_back(att);
-  }
-
-  currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
-  ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
-  prepare_transaction(ctp, ftp);
-
-  selected_transfers = ftp.selected_transfers;
-
-  finalize_transaction(ftp, tx, one_time_key, false);
-}
-//----------------------------------------------------------------------------------------------------
-void wallet2::add_transfers_to_expiration_list(const std::vector<uint64_t>& selected_transfers, const std::vector<payment_details_subtransfer>& received, uint64_t expiration, const crypto::hash& related_tx_id)
-{
-  // check all elements in selected_transfers for being already mentioned in m_money_expirations
-  std::vector<uint64_t> selected_transfers_local;
-  for (auto transfer_index : selected_transfers)
-  {
-    bool found = false;
-    for (auto it = m_money_expirations.begin(); !found && it != m_money_expirations.end(); ++it)
-    {
-      auto& st = it->selected_transfers;
-      found = std::find(st.begin(), st.end(), transfer_index) != st.end();
-    }
-    if (!found)
-      selected_transfers_local.push_back(transfer_index); // populate selected_transfers_local only with indices, not containing in m_money_expirations
-  }
-
-  if (selected_transfers_local.empty())
-    return;
-
-  m_money_expirations.push_back(AUTO_VAL_INIT(expiration_entry_info()));
-  m_money_expirations.back().expiration_time = expiration;
-  m_money_expirations.back().selected_transfers = selected_transfers_local;
-  m_money_expirations.back().related_tx_id = related_tx_id;
-  m_money_expirations.back().receved = received;
-
-  std::stringstream ss;
-  for (auto tr_ind : m_money_expirations.back().selected_transfers)
-  {
-    //THROW_IF_FALSE_WALLET_INT_ERR_EX(tr_ind < m_transfers.size(), "invalid transfer index");
-    uint32_t flags_before = m_transfers.at(tr_ind).m_flags;
-    m_transfers.at(tr_ind).m_flags |= WALLET_TRANSFER_DETAIL_FLAG_BLOCKED;
-    m_transfers.at(tr_ind).m_flags |= WALLET_TRANSFER_DETAIL_FLAG_ESCROW_PROPOSAL_RESERVATION;
-    ss << " " << std::right << std::setw(4) << tr_ind << "  " << std::setw(21) << print_money(m_transfers.at(tr_ind).amount(), get_asset_decimal_point(m_transfers.at(tr_ind).get_asset_id(), CURRENCY_DISPLAY_DECIMAL_POINT)) << "  "
-      << std::setw(2) << std::left << flags_before << " -> " << std::setw(2) << std::left << m_transfers.at(tr_ind).m_flags << "  "
-      << get_transaction_hash(m_transfers.at(tr_ind).m_ptx_wallet_info->m_tx) << std::endl;
-  }
-  WLT_LOG_GREEN(m_money_expirations.back().selected_transfers.size() << " transfer(s) added to expiration list:" << ENDL <<
-    "index                 amount  flags     tx hash" << ENDL <<
-    ss.str() << ", expire(s) at: " << expiration, LOG_LEVEL_0);
-}
-//----------------------------------------------------------------------------------------------------
-void wallet2::remove_transfer_from_expiration_list(uint64_t transfer_index)
-{
-  //THROW_IF_FALSE_WALLET_INT_ERR_EX(transfer_index < m_transfers.size(), "invalid transfer index");
-  auto& tr_entry = m_transfers.at(transfer_index);
-  for (auto it = m_money_expirations.begin(); it != m_money_expirations.end(); /* nothing */)
-  {
-    auto& st = it->selected_transfers;
-    auto jt = std::find(st.begin(), st.end(), transfer_index);
-    if (jt != st.end())
-    {
-      WLT_LOG_GREEN("Transfer [" << transfer_index << "], amount: " << print_money(tr_entry.amount(), get_asset_decimal_point(tr_entry.get_asset_id(), CURRENCY_DISPLAY_DECIMAL_POINT)) << ", tx: " << get_transaction_hash(tr_entry.m_ptx_wallet_info->m_tx) <<
-        " was removed from the expiration list", LOG_LEVEL_0);
-      st.erase(jt);
-      if (st.empty())
-      {
-        it = m_money_expirations.erase(it);
-        continue;
-      }
-    }
-    ++it;
-  }
-  // clear proposal reservation flag and blocked flag
-  uint32_t flags_before = tr_entry.m_flags;
-  tr_entry.m_flags &= ~WALLET_TRANSFER_DETAIL_FLAG_BLOCKED;
-  tr_entry.m_flags &= ~WALLET_TRANSFER_DETAIL_FLAG_ESCROW_PROPOSAL_RESERVATION;
-  if (flags_before != tr_entry.m_flags)
-  {
-    WLT_LOG_BLUE("Transfer [" << transfer_index << "] was cleared from escrow proposal reservation, flags: " << flags_before << " -> " << tr_entry.m_flags << ", reason: intentional removing from expiration list", LOG_LEVEL_0);
-  }
-
-  // (don't change m_spent flag, because transfer status is unclear - the caller should take care of it)
-}
-//----------------------------------------------------------------------------------------------------
-void wallet2::send_escrow_proposal(const wallet_public::create_proposal_param& wp,
-  currency::transaction& proposal_tx,
-  currency::transaction& escrow_template_tx)
-{
-  return send_escrow_proposal(wp.details, wp.fake_outputs_count, wp.unlock_time, wp.expiration_period, wp.fee, wp.b_fee, wp.payment_id, proposal_tx, escrow_template_tx);
-}
-//----------------------------------------------------------------------------------------------------
-void wallet2::send_escrow_proposal(const bc_services::contract_private_details& ecrow_details,
-  size_t fake_outputs_count,
-  uint64_t unlock_time,
-  uint64_t expiration_period,
-  uint64_t fee,
-  uint64_t b_release_fee,
-  const std::string& payment_id,
-  currency::transaction& tx,
-  currency::transaction& template_tx)
-{
-  if (!is_connected_to_net())
-  {
-    THROW_IF_TRUE_WALLET_EX(true, error::wallet_internal_error,
-      "Transfer attempt while daemon offline");
-  }
-
-  crypto::secret_key one_time_key = AUTO_VAL_INIT(one_time_key);
-  uint64_t expiration_time = m_core_runtime_config.get_core_time() + expiration_period;
-  std::vector<uint64_t> selected_transfers_for_template;
-  build_escrow_template(ecrow_details, fake_outputs_count, unlock_time, expiration_time, b_release_fee, payment_id, template_tx, selected_transfers_for_template, one_time_key);
-  crypto::hash ms_id = get_multisig_out_id(template_tx, get_multisig_out_index(template_tx.vout));
-
-  const uint32_t mask_to_mark_escrow_template_locked_transfers = WALLET_TRANSFER_DETAIL_FLAG_BLOCKED | WALLET_TRANSFER_DETAIL_FLAG_ESCROW_PROPOSAL_RESERVATION;
-  mark_transfers_with_flag(selected_transfers_for_template, mask_to_mark_escrow_template_locked_transfers, "preparing escrow template tx, contract: " + epee::string_tools::pod_to_hex(ms_id));
-
-  construct_tx_param ctp = AUTO_VAL_INIT(ctp);
-
-  bc_services::proposal_body pb = AUTO_VAL_INIT(pb);
-  pb.tx_onetime_secret_key = one_time_key;
-  pb.tx_template = template_tx;
-  currency::tx_service_attachment att = AUTO_VAL_INIT(att);
-  att.body = t_serializable_object_to_blob(pb);
-  att.service_id = BC_ESCROW_SERVICE_ID;
-  att.instruction = BC_ESCROW_SERVICE_INSTRUCTION_PROPOSAL;
-  att.flags = TX_SERVICE_ATTACHMENT_ENCRYPT_BODY | TX_SERVICE_ATTACHMENT_DEFLATE_BODY;
-  ctp.attachments.push_back(att);
-
-  ctp.crypt_address = ecrow_details.b_addr;
-  ctp.dust_policy = tx_dust_policy(DEFAULT_DUST_THRESHOLD);
-  ctp.fake_outputs_count = fake_outputs_count;
-  ctp.fee = fee;
-  ctp.shuffle = true;
-  ctp.split_strategy_id = get_current_split_strategy();
-  ctp.tx_outs_attr = CURRENCY_TO_KEY_OUT_RELAXED;
-  ctp.unlock_time = unlock_time;
-
-  currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
-  ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
-  try
-  {
-    prepare_transaction(ctp, ftp);
-    crypto::secret_key sk = AUTO_VAL_INIT(sk);
-    finalize_transaction(ftp, tx, sk, false);
-  }
-  catch (...)
-  {
-    clear_transfers_from_flag(selected_transfers_for_template, mask_to_mark_escrow_template_locked_transfers, "undo prepared escrow template tx"); // don't forget to unlock template transfers if smth went wrong
-    add_transfers_to_transfers_cache(selected_transfers_for_template);
-    throw;
-  }
-
-  send_transaction_to_network(tx);
-
-  mark_transfers_as_spent(ftp.selected_transfers, std::string("escrow proposal sent, tx <") + epee::string_tools::pod_to_hex(get_transaction_hash(tx)) + ">, contract: " + epee::string_tools::pod_to_hex(ms_id));
-  add_sent_tx_detailed_info(tx, ftp.attachments, ftp.prepared_destinations, ftp.selected_transfers);
-
-  print_tx_sent_message(tx, "from multisig", true, fee);
-}
-//----------------------------------------------------------------------------------------------------
 bool wallet2::create_ionic_swap_proposal(const wallet_public::ionic_swap_proposal_info& proposal_details, const currency::account_public_address& destination_addr, wallet_public::ionic_swap_proposal& proposal)
 {
   std::vector<uint64_t> selected_transfers_for_template;
 
   return build_ionic_swap_template(proposal_details, destination_addr, proposal, selected_transfers_for_template);
 
-  //const uint32_t mask_to_mark_escrow_template_locked_transfers = WALLET_TRANSFER_DETAIL_FLAG_BLOCKED | WALLET_TRANSFER_DETAIL_FLAG_ESCROW_PROPOSAL_RESERVATION;
-  //mark_transfers_with_flag(selected_transfers_for_template, mask_to_mark_escrow_template_locked_transfers, "preparing ionic_swap");
-  //return true;
 }
 //----------------------------------------------------------------------------------------------------
 bool wallet2::build_ionic_swap_template(const wallet_public::ionic_swap_proposal_info& proposal_detais, const currency::account_public_address& destination_addr,
@@ -6951,7 +4895,6 @@ bool wallet2::build_ionic_swap_template(const wallet_public::ionic_swap_proposal
     ctp.dsts[i].asset_id = proposal_detais.to_finalizer[i].asset_id;
   }
   // Here is an expected in return funds
-  std::vector<payment_details_subtransfer> for_expiration_list;
   for (size_t j = 0; j != proposal_detais.to_initiator.size(); j++, i++)
   {
     ctp.dsts[i].amount = proposal_detais.to_initiator[j].amount;
@@ -6959,12 +4902,11 @@ bool wallet2::build_ionic_swap_template(const wallet_public::ionic_swap_proposal
     ctp.dsts[i].flags |= tx_destination_entry_flags::tdef_explicit_amount_to_provide;
     ctp.dsts[i].addr.push_back(m_account.get_public_address());
     ctp.dsts[i].asset_id = proposal_detais.to_initiator[j].asset_id;
-    for_expiration_list.push_back(payment_details_subtransfer{ ctp.dsts[i].asset_id, ctp.dsts[i].amount });
   }
 
   currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
   ftp.mode_separate_fee = ctp.fee;
-  ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
+  ftp.tx_version = CURRENT_TRANSACTION_VERSION;
   prepare_transaction(ctp, ftp);
 
   selected_transfers = ftp.selected_transfers;
@@ -6973,7 +4915,6 @@ bool wallet2::build_ionic_swap_template(const wallet_public::ionic_swap_proposal
   for (uint64_t i : selected_transfers)
     m_transfers.at(i).m_flags &= ~WALLET_TRANSFER_DETAIL_FLAG_BLOCKED;
 
-  //add_transfers_to_expiration_list(selected_transfers, for_expiration_list, this->get_core_runtime_config().get_core_time() + proposal_detais.expiration_time, currency::null_hash);
 
   //wrap it all 
   proposal.tx_template = finalize_result.tx;
@@ -6981,7 +4922,10 @@ bool wallet2::build_ionic_swap_template(const wallet_public::ionic_swap_proposal
   ispc.gen_context = finalize_result.ftp.gen_context;
   //ispc.one_time_skey = finalize_result.one_time_key;
   std::string proposal_context_blob = t_serializable_object_to_blob(ispc);
-  proposal.encrypted_context = crypto::chacha_crypt_legacy(static_cast<const std::string&>(proposal_context_blob), finalize_result.derivation);
+  const auto template_hash = get_transaction_hash(proposal.tx_template);
+  THROW_IF_FALSE_WALLET_INT_ERR_EX(crypto::native_aead::seal(proposal_context_blob,
+    crypto::native_aead::bytes(finalize_result.derivation), crypto::native_aead::purpose::ionic_context,
+    proposal.encrypted_context, crypto::native_aead::bytes(template_hash)), "Failed to encrypt Ionic Swap context");
   return true;
 }
 //----------------------------------------------------------------------------------------------------
@@ -7013,7 +4957,11 @@ bool wallet2::get_ionic_swap_proposal_info(const wallet_public::ionic_swap_propo
   }
 
   //decrypt context
-  std::string decrypted_raw_context = crypto::chacha_crypt_legacy(proposal.encrypted_context, derivation);
+  std::string decrypted_raw_context;
+  const auto template_hash = get_transaction_hash(tx);
+  THROW_IF_FALSE_WALLET_INT_ERR_EX(crypto::native_aead::open(proposal.encrypted_context,
+    crypto::native_aead::bytes(derivation), crypto::native_aead::purpose::ionic_context,
+    decrypted_raw_context, crypto::native_aead::bytes(template_hash)), "Invalid native Ionic Swap context envelope");
   r = t_unserializable_object_from_blob(ionic_context, decrypted_raw_context);
   THROW_IF_FALSE_WALLET_INT_ERR_EX(r, "Failed to unserialize decrypted ionic_context");
 
@@ -7063,7 +5011,7 @@ bool wallet2::get_ionic_swap_proposal_info(const wallet_public::ionic_swap_propo
   }
 
   //read amounts already provided by third party
-  size_t zc_current_index = 0; //some inputs might be old ones, so it's asset id assumed as native and there is no entry for it in real_zc_ins_asset_ids
+  size_t zc_current_index = 0;
   //THROW_IF_FALSE_WALLET_INT_ERR_EX(ionic_context.gen_context.input_amounts.size() == tx.vin.size(), "Tx gen context has mismatch with tx(amount != amount)");
   for (i = 0; i != tx.vin.size(); i++)
   {
@@ -7076,11 +5024,6 @@ bool wallet2::get_ionic_swap_proposal_info(const wallet_public::ionic_swap_propo
       amount = ionic_context.gen_context.zc_input_amounts[zc_current_index];
       zc_current_index++;
       //mx = boost::get<currency::txin_zc_input>(tx.vin[i]).key_offsets.size() - 1;
-    }
-    else if (tx.vin[i].type() == typeid(txin_to_key))
-    {
-      amount = boost::get<txin_to_key>(tx.vin[i]).amount;
-      //mx = boost::get<currency::txin_to_key>(tx.vin[i]).key_offsets.size() - 1;
     }
     else
     {
@@ -7200,11 +5143,11 @@ bool wallet2::accept_ionic_swap_proposal(const wallet_public::ionic_swap_proposa
   construct_param.crypt_address = m_account.get_public_address();
   construct_param.flags = TX_FLAG_SIGNATURE_MODE_SEPARATE;
   construct_param.mark_tx_as_complete = true;
-  construct_param.need_at_least_1_zc = true;
+  construct_param.require_input = true;
 
   //build transaction
   currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
-  ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
+  ftp.tx_version = CURRENT_TRANSACTION_VERSION;
   ftp.gen_context = ionic_context.gen_context;
   prepare_transaction(construct_param, ftp, msc);
 
@@ -7239,85 +5182,18 @@ bool wallet2::sign_buffer(const std::string& buff, crypto::signature& sig)
 //  return crypto::check_signature(h, pkey, sig);
 //}
 //----------------------------------------------------------------------------------------------------
-namespace 
-{
-  struct wallet_cmd_encrypt_data_result
-  {
-    static constexpr uint32_t magic_number_reference_value = 0x45574E5A; // "ZNWE"
-    uint32_t magic_number = magic_number_reference_value;
-    uint8_t version = 0;
-    uint64_t iv_nonce;
-    std::string encrypted_data;
-    BEGIN_SERIALIZE_OBJECT()
-      FIELD(magic_number)
-      VERSION_TO_MEMBER(0, version)
-      FIELD(iv_nonce)
-      FIELD(encrypted_data)
-    END_SERIALIZE()
-  };
-}
 bool wallet2::encrypt_buffer(const std::string& buff, std::string& res_buff)
 {
-  // TODO: consider moving to chacha20-poly1305 / or incremental keccak at least in future -- sowle
-  crypto::chacha_key key{};
-  crypto::chacha_generate_key(CRYPTO_HDS_CHACHA_WALLET_GENERIC_ENCODE, m_account.get_keys().view_secret_key.data, sizeof(m_account.get_keys().view_secret_key), 0, key);
-
-  uint64_t nonce = crypto::rand<uint64_t>();
-  std::string buff_for_hash = buff;
-  epst::append_pod_to_strbuff(nonce, buff_for_hash);
-  epst::append_pod_to_strbuff(key, buff_for_hash);
-
-  std::string hash128_str;
-  crypto::hash h = crypto::cn_fast_hash(buff_for_hash.data(), buff_for_hash.size()); // h = keccak(m || chacha_iv || chacha_key)
-  hash128_str.append((const char*)&h, 16);
-
-  crypto::chacha_iv iv{};
-  iv.u64 = nonce;
-  wallet_cmd_encrypt_data_result data_result{};
-  data_result.iv_nonce = nonce;
-  data_result.encrypted_data = crypto::chacha20(key, iv, buff + hash128_str);        // encrypted_data = chacha20(chacha_key, chacha_iv, m || h[0..15])
-
-  bool r = t_serializable_object_to_blob(data_result, res_buff);
-  WLT_CHECK_AND_ASSERT_MES(r, false, "t_serializable_object_to_blob(data_result) failed");
-
-  return true;
+  namespace aead = crypto::native_aead;
+  return aead::seal(buff, aead::bytes(m_account.get_keys().view_secret_key), aead::purpose::wallet_data,
+                    res_buff, aead::bytes(m_account.get_keys().account_address.spend_public_key));
 }
 //----------------------------------------------------------------------------------------------------
 bool wallet2::decrypt_buffer(const std::string& buff, std::string& res_buff)
 {
-  wallet_cmd_encrypt_data_result data_result{};
-  bool r = t_unserializable_object_from_blob(data_result, buff);
-  WLT_CHECK_AND_ASSERT_MES(r, false, "t_unserializable_object_from_blob(data_result) failed");
-  WLT_CHECK_AND_ASSERT_MES(data_result.magic_number == wallet_cmd_encrypt_data_result::magic_number_reference_value, false, "incorrect magic number");
-
-  crypto::chacha_key key{};
-  crypto::chacha_generate_key(CRYPTO_HDS_CHACHA_WALLET_GENERIC_ENCODE, m_account.get_keys().view_secret_key.data, sizeof(m_account.get_keys().view_secret_key), 0, key);
-  crypto::chacha_iv iv{};
-  iv.u64 = data_result.iv_nonce;
-  res_buff = crypto::chacha20(key, iv, data_result.encrypted_data); // res_buf = buff + buff_hash128_str
-
-  WLT_CHECK_AND_ASSERT_MES(res_buff.size() >= 16, false, "too small data buffer, probably tampered");
-  std::string hash128_str_decoded = res_buff.substr(res_buff.size() - 16);
-  res_buff.erase(res_buff.size() - 16);
-
-  std::string buff_for_hash = res_buff;
-  epst::append_pod_to_strbuff(data_result.iv_nonce, buff_for_hash);
-  epst::append_pod_to_strbuff(key, buff_for_hash);
-
-  std::string hash128_str_calculated; // 128 bit hash
-  crypto::hash h = crypto::cn_fast_hash(buff_for_hash.data(), buff_for_hash.size()); // h = keccak(m || chacha_iv || chacha_key)
-  hash128_str_calculated.append((const char*)&h, 16);
-
-  WLT_CHECK_AND_ASSERT_MES(hash128_str_decoded == hash128_str_calculated, false, "hash128 missmatch");
-
-  return true;
-}
-//----------------------------------------------------------------------------------------------------
-bool wallet2::decrypt_buffer_legacy(const std::string& buff, std::string& res_buff)
-{
-  res_buff = buff;
-  crypto::chacha_crypt_legacy(res_buff, m_account.get_keys().view_secret_key);
-  return true;
+  namespace aead = crypto::native_aead;
+  return aead::open(buff, aead::bytes(m_account.get_keys().view_secret_key), aead::purpose::wallet_data,
+                    res_buff, aead::bytes(m_account.get_keys().account_address.spend_public_key));
 }
 //----------------------------------------------------------------------------------------------------
 bool wallet2::prepare_tx_sources_for_defragmentation_tx(std::vector<currency::tx_source_entry>& sources, std::vector<uint64_t>& selected_indicies, uint64_t& found_money)
@@ -7337,13 +5213,13 @@ bool wallet2::prepare_tx_sources_for_defragmentation_tx(std::vector<currency::tx
     if (!td.is_native_coin() || td.m_amount > m_max_allowed_output_amount_for_defragmentation_tx)
       continue;
 
-    uint64_t fake_outs_count_for_td = m_decoys_count_for_defragmentation_tx == SIZE_MAX ? (td.is_zc() ? m_core_runtime_config.hf4_minimum_mixins : CURRENCY_DEFAULT_DECOY_SET_SIZE) : m_decoys_count_for_defragmentation_tx;
+    uint64_t fake_outs_count_for_td = m_decoys_count_for_defragmentation_tx == SIZE_MAX ? m_core_runtime_config.minimum_decoys : m_decoys_count_for_defragmentation_tx;
     if (is_transfer_ready_to_go(td, fake_outs_count_for_td))
     {
       found_money += td.m_amount;
       selected_indicies.push_back(i);
       if (epee::log_space::log_singletone::get_log_detalisation_level() >= LOG_LEVEL_2)
-        ss << "    selected transfer #" << i << ", amount: " << print_money_brief(td.m_amount, get_asset_decimal_point(td.get_asset_id(), CURRENCY_DISPLAY_DECIMAL_POINT)) << ", height: " << td.m_ptx_wallet_info->m_block_height << ", " << (td.is_zc() ? "ZC" : "  ");
+        ss << "    selected transfer #" << i << ", amount: " << print_money_brief(td.m_amount, get_asset_decimal_point(td.get_asset_id(), CURRENCY_DISPLAY_DECIMAL_POINT)) << ", height: " << td.m_ptx_wallet_info->m_block_height << ", " << "ZC";
     }
   }
 
@@ -7374,7 +5250,7 @@ bool wallet2::prepare_tx_sources(assets_selection_context& needed_money_map, siz
   catch (...)
   {
     // if smth went wrong -- invalidate transfers cache to trigger its regeneration on the next use
-    // it is necessary because it may be in invalid state (some items might be erased within select_indices_for_transfer() or expand_selection_with_zc_input())
+    // it is necessary because it may be in invalid state (some items might be erased within select_indices_for_transfer() or add_required_native_input())
     m_found_free_amounts.clear();
     throw;
   }
@@ -7407,22 +5283,15 @@ void wallet2::prefetch_global_indicies_if_needed(const std::vector<uint64_t>& se
   }*/
 }
 //----------------------------------------------------------------------------------------------------
-bool wallet2::prepare_tx_sources(size_t fake_outputs_count, std::vector<currency::tx_source_entry>& sources, const std::vector<uint64_t>& selected_indicies)
-{
-  return prepare_tx_sources(fake_outputs_count, false, sources, selected_indicies);
-}
-//----------------------------------------------------------------------------------------------------
-bool wallet2::prepare_tx_sources(size_t fake_outputs_count_, bool use_all_decoys_if_found_less_than_required, std::vector<currency::tx_source_entry>& sources, const std::vector<uint64_t>& selected_indices)
+bool wallet2::prepare_tx_sources(size_t /*fake_outputs_count*/, std::vector<currency::tx_source_entry>& sources, const std::vector<uint64_t>& selected_indices)
 {
   prefetch_global_indicies_if_needed(selected_indices);
 
-  const uint64_t hf4_height = m_core_runtime_config.hard_forks.get_height_the_hardfork_active_after(ZANO_HARDFORK_04_ZARCANUM);
-
-  COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request  req4  = AUTO_VAL_INIT(req4);
-  COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::response resp4 = AUTO_VAL_INIT(resp4);
+  COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::request  req4  = AUTO_VAL_INIT(req4);
+  COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::response resp4 = AUTO_VAL_INIT(resp4);
 
   std::vector<mix_input_plan> plans;
-  plan_decoy_batches_for_sources(fake_outputs_count_, selected_indices, hf4_height, !use_all_decoys_if_found_less_than_required, req4, plans);
+  plan_decoy_batches_for_sources(selected_indices, req4, plans);
 
 
   // if atleast one input wanted decoys - we make a single request
@@ -7431,9 +5300,9 @@ bool wallet2::prepare_tx_sources(size_t fake_outputs_count_, bool use_all_decoys
     resp4.blocks_batches.clear();
     resp4.blocks_batches.reserve(req4.batches.size());
 
-    bool ok = m_core_proxy->call_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4(req4, resp4);
-    THROW_IF_FALSE_WALLET_EX(ok, error::no_connection_to_daemon, "getrandom_outs4.bin");
-    THROW_IF_FALSE_WALLET_EX(resp4.status != API_RETURN_CODE_BUSY, error::daemon_busy, "getrandom_outs4.bin");
+    bool ok = m_core_proxy->call_COMMAND_RPC_GET_CONFIDENTIAL_DECOYS(req4, resp4);
+    THROW_IF_FALSE_WALLET_EX(ok, error::no_connection_to_daemon, "get_confidential_decoys.bin");
+    THROW_IF_FALSE_WALLET_EX(resp4.status != API_RETURN_CODE_BUSY, error::daemon_busy, "get_confidential_decoys.bin");
     THROW_IF_FALSE_WALLET_EX(resp4.status == API_RETURN_CODE_OK,  error::get_random_outs_error, resp4.status);
     WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(resp4.blocks_batches.size() == req4.batches.size(), "daemon returned mismatched blocks_batches size");
   }
@@ -7442,7 +5311,7 @@ bool wallet2::prepare_tx_sources(size_t fake_outputs_count_, bool use_all_decoys
     resp4.blocks_batches.clear();
   }
 
-  distribute_decoys_and_build_sources(req4, resp4, plans, use_all_decoys_if_found_less_than_required, sources);
+  distribute_decoys_and_build_sources(resp4, plans, sources);
   return true;
 }
 //----------------------------------------------------------------------------------------------------------------
@@ -7456,58 +5325,13 @@ typename t_obj_container::value_type extract_random_from_container(t_obj_contain
   return obj;
 }
 //----------------------------------------------------------------------------------------------------------------
-void wallet2::select_decoys(currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount& amount_entry, uint64_t own_g_index)
-{
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(amount_entry.amount == 0, "Amount is not 0 in zc decoys entry");
-  typedef currency::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry out_entry;
 
-  //TODO: This strategy would be a subject for continuous refactoring
-
-  //first take all real transactions if ther are some
-  std::list<out_entry> local_outs;
-  std::list<out_entry> coinbases;
-
-  while (amount_entry.outs.size() && local_outs.size() != m_core_runtime_config.hf4_minimum_mixins)
-  {
-    out_entry entry = extract_random_from_container(amount_entry.outs);
-
-    //
-    if (entry.global_amount_index == own_g_index)
-    {
-      continue;
-    }
-
-    //skip auditable
-    if ((entry.flags & (RANDOM_OUTPUTS_FOR_AMOUNTS_FLAGS_NOT_ALLOWED)))
-    {
-      continue;
-    }
-    if (entry.flags & (RANDOM_OUTPUTS_FOR_AMOUNTS_FLAGS_COINBASE))
-    {
-      coinbases.push_back(entry);
-      continue;
-    }
-
-
-    local_outs.push_back(entry);
-  }
-
-  //extend with coin base outs if needed
-  while (coinbases.size() && local_outs.size() != m_core_runtime_config.hf4_minimum_mixins)
-  {
-    out_entry entry = extract_random_from_container(coinbases);
-    local_outs.push_back(entry);
-  }
-
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(local_outs.size() == m_core_runtime_config.hf4_minimum_mixins, "Amount is not 0 in zc decoys entry");
-  amount_entry.outs = local_outs;
-}
 //----------------------------------------------------------------------------------------------------------------
 void wallet2::build_distribution_for_input(std::vector<uint64_t>& height_distrib, uint64_t own_height, uint64_t min_height, decoy_selection_generator::dist_kind kind) const
 {
   decoy_selection_generator zarcanum_decoy_set_generator;
   const uint64_t chain_size = get_blockchain_current_size();
-  const uint64_t want = height_distrib.empty() ? m_core_runtime_config.hf4_minimum_mixins : height_distrib.size();
+  const uint64_t want = height_distrib.empty() ? m_core_runtime_config.minimum_decoys : height_distrib.size();
 
   if (chain_size <= WALLET_DEFAULT_TX_SPENDABLE_AGE)
   {
@@ -7554,35 +5378,11 @@ void wallet2::build_distribution_for_input(std::vector<uint64_t>& offsets, uint6
   zarcanum_decoy_set_generator.init(get_actual_zc_global_index(), decoy_selection_generator::dist_kind::regular);
 
   THROW_IF_FALSE_WALLET_INT_ERR_EX(zarcanum_decoy_set_generator.is_initialized(), "zarcanum_decoy_set_generator are not initialized");
-  if (m_core_runtime_config.hf4_minimum_mixins)
+  if (m_core_runtime_config.minimum_decoys)
   {
     uint64_t actual_zc_index = get_actual_zc_global_index();
     offsets = zarcanum_decoy_set_generator.generate_unique_reversed_distribution(actual_zc_index - 1 > WALLET_FETCH_RANDOM_OUTS_SIZE ? WALLET_FETCH_RANDOM_OUTS_SIZE : actual_zc_index - 1, own_index);
   }
-}
-//----------------------------------------------------------------------------------------------------------------
-bool wallet2::prepare_tx_sources(crypto::hash multisig_id, std::vector<currency::tx_source_entry>& sources, uint64_t& found_money)
-{
-  auto it = m_multisig_transfers.find(multisig_id);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(it != m_multisig_transfers.end(), "can't find multisig_id: " + epee::string_tools::pod_to_hex(multisig_id));
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(!it->second.is_spent(), "output with multisig_id: " + epee::string_tools::pod_to_hex(multisig_id) + " has already been spent by other party at height " + epee::string_tools::num_to_string_fast(it->second.m_spent_height));
-
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(it->second.m_internal_output_index < it->second.m_ptx_wallet_info->m_tx.vout.size(), "it->second.m_internal_output_index < it->second.m_tx.vout.size()");
-  //@#@
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(it->second.m_ptx_wallet_info->m_tx.vout[it->second.m_internal_output_index].type() == typeid(tx_out_bare), "Unknown type id in prepare_tx_sources: " << it->second.m_ptx_wallet_info->m_tx.vout[it->second.m_internal_output_index].type().name());
-  const tx_out_bare& out = boost::get<tx_out_bare>(it->second.m_ptx_wallet_info->m_tx.vout[it->second.m_internal_output_index]);
-  THROW_IF_FALSE_WALLET_INT_ERR_EX(out.target.type() == typeid(txout_multisig), "ms out target type is " << out.target.type().name() << ", expected: txout_multisig");
-  const txout_multisig& ms_out = boost::get<txout_multisig>(out.target);
-
-  sources.push_back(AUTO_VAL_INIT(currency::tx_source_entry()));
-  currency::tx_source_entry& src = sources.back();
-  src.amount = found_money = out.amount;
-  src.real_output_in_tx_index = it->second.m_internal_output_index;
-  src.real_out_tx_key = get_tx_pub_key_from_extra(it->second.m_ptx_wallet_info->m_tx);
-  src.multisig_id = multisig_id;
-  src.ms_sigs_count = ms_out.minimum_sigs;
-  src.ms_keys_count = ms_out.keys.size();
-  return true;
 }
 //----------------------------------------------------------------------------------------------------------------
 assets_selection_context wallet2::get_needed_money(uint64_t fee, const std::vector<currency::tx_destination_entry>& dsts)
@@ -7677,9 +5477,9 @@ void wallet2::send_transaction_to_network(const transaction& tx)
 
       req.tx_as_hex = epee::string_tools::buff_to_hex_nodelimer(tx_to_blob(tx));
       this->notify_state_change(WALLET_LIB_STATE_SENDING);
-      std::string target_url = tx_socks.target_url + "/sendrawtransaction";
-      const bool ok = epee::net_utils::invoke_http_json_remote_command2(
-        target_url, req, res, http_client, tx_socks.proxy.connect_timeout_ms);
+      std::string target_url = tx_socks.target_url + "/json_rpc";
+      const bool ok = epee::net_utils::invoke_http_json_rpc(
+        target_url, "sendrawtransaction", req, res, http_client, tx_socks.proxy.connect_timeout_ms);
 
       http_client.disconnect();
 
@@ -7697,7 +5497,6 @@ void wallet2::send_transaction_to_network(const transaction& tx)
       }
 
       this->notify_state_change(WALLET_LIB_SEND_FAILED);
-      THROW_IF_TRUE_WALLET_EX(res.status == API_RETURN_CODE_TX_FREEZE_PERIOD, error::tx_freeze_period, "sendrawtransaction");
       WLT_LOG_L1("[SOCKS5] sendrawtransaction status: " << res.status);
       return false;
     };
@@ -7739,7 +5538,6 @@ void wallet2::send_transaction_to_network(const transaction& tx)
   COMMAND_RPC_SEND_RAW_TX::response daemon_send_resp;
   const bool r = m_core_proxy->call_COMMAND_RPC_SEND_RAW_TX(req, daemon_send_resp);
   THROW_IF_TRUE_WALLET_EX(!r, error::no_connection_to_daemon, "sendrawtransaction");
-  THROW_IF_TRUE_WALLET_EX(daemon_send_resp.status == API_RETURN_CODE_TX_FREEZE_PERIOD, error::tx_freeze_period, "sendrawtransaction");
   THROW_IF_TRUE_WALLET_EX(daemon_send_resp.status == API_RETURN_CODE_BUSY, error::daemon_busy, "sendrawtransaction");
   THROW_IF_TRUE_WALLET_EX(daemon_send_resp.status == API_RETURN_CODE_DISCONNECTED, error::no_connection_to_daemon, "Transfer attempt while daemon offline");
   THROW_IF_TRUE_WALLET_EX(daemon_send_resp.status != API_RETURN_CODE_OK, error::tx_rejected, tx, daemon_send_resp.status);
@@ -7747,13 +5545,10 @@ void wallet2::send_transaction_to_network(const transaction& tx)
   WLT_LOG_L0("transaction " << get_transaction_hash(tx) << " sent to daemon:" << ENDL << currency::obj_to_json_str(tx));
 }
 //----------------------------------------------------------------------------------------------------------------
-void wallet2::add_sent_tx_detailed_info(const transaction& tx, const std::vector<currency::attachment_v>& decrypted_att,
+void wallet2::add_sent_tx_detailed_info(const transaction& tx,
   const std::vector<currency::tx_destination_entry>& destinations,
   const std::vector<uint64_t>& selected_transfers)
 {
-  payment_id_t tx_wide_payment_id;
-  get_tx_wide_payment_id_from_decrypted_container(decrypted_att, tx_wide_payment_id);
-
   std::vector<std::string> recipients;
   std::unordered_set<std::string> used_addresses;
   for (const auto& d : destinations)
@@ -7761,21 +5556,12 @@ void wallet2::add_sent_tx_detailed_info(const transaction& tx, const std::vector
 
     for (const auto& addr : d.addr)
     {
-      payment_id_t payment_id = tx_wide_payment_id;
+      payment_id_t payment_id = currency::convert_payment_id(d.payment_id);
       bool need_to_add_address = false;
       if (addr.type() == typeid(account_public_address))
       {
         account_public_address a = boost::get<account_public_address>(addr);
         need_to_add_address = (a != m_account.get_public_address());
-      }
-      else if (addr.type() == typeid(gateway_address_id_type))
-      {
-        if (payment_id.size() > CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE)
-        {
-          WLT_LOG_YELLOW("outgoing tx " << get_transaction_hash(tx) << " has gw destination " << boost::get<gateway_address_id_type>(addr) << " AND a legacy tx-wide PID > 8 bytes, won't be properly added to wti/recipients", LOG_LEVEL_0);
-          payment_id.clear(); // clearing payment id so the get_account_address_as_str() below doesn't fail, rather making plain gw addr
-        }
-        need_to_add_address = true;
       }
       else
       {
@@ -7784,9 +5570,6 @@ void wallet2::add_sent_tx_detailed_info(const transaction& tx, const std::vector
 
       if (need_to_add_address)
       {
-        // if tx-wide payment id is specified -- use legacy approach and ignore intrinsic payment ids (they shouldn't be present tho)
-        if (tx_wide_payment_id.empty() && d.payment_id != 0)
-          payment_id = currency::convert_payment_id(d.payment_id);
         // restore integrated address original str representation
         std::string address_str = get_account_address_as_str(addr, payment_id);
         if (used_addresses.insert(address_str).second)
@@ -7866,7 +5649,7 @@ bool wallet2::extract_offers_from_transfer_entry(size_t i, std::unordered_map<cr
   load_wallet_transfer_info_flags(m_transfer_history[i]);
   switch (m_transfer_history[i].tx_type)
   {
-  case GUI_TX_TYPE_PUSH_OFFER:
+  case WALLET_TX_TYPE_PUSH_OFFER:
   {
     bc_services::offer_details od;
     if (!get_type_in_variant_container(m_transfer_history[i].marketplace_entries, od))
@@ -7887,7 +5670,7 @@ bool wallet2::extract_offers_from_transfer_entry(size_t i, std::unordered_map<cr
     ode.stopped = false;
     break;
   }
-  case GUI_TX_TYPE_UPDATE_OFFER:
+  case WALLET_TX_TYPE_UPDATE_OFFER:
   {
     bc_services::update_offer uo;
     if (!get_type_in_variant_container(m_transfer_history[i].marketplace_entries, uo))
@@ -7919,7 +5702,7 @@ bool wallet2::extract_offers_from_transfer_entry(size_t i, std::unordered_map<cr
     offers_local.erase(it);
     break;
   }
-  case GUI_TX_TYPE_CANCEL_OFFER:
+  case WALLET_TX_TYPE_CANCEL_OFFER:
   {
     bc_services::cancel_offer co;
     if (!get_type_in_variant_container(m_transfer_history[i].marketplace_entries, co))
@@ -7983,7 +5766,7 @@ bool wallet2::get_actual_offers(std::list<bc_services::offer_details_ex>& offers
   return true;
 }
 //----------------------------------------------------------------------------------------------------
-bool wallet2::expand_selection_with_zc_input(assets_selection_context& needed_money_map, uint64_t fake_outputs_count, std::vector<uint64_t>& selected_indexes)
+bool wallet2::add_required_native_input(assets_selection_context& needed_money_map, uint64_t fake_outputs_count, std::vector<uint64_t>& selected_indexes)
 {
   free_amounts_cache_type& found_free_amounts = m_found_free_amounts[currency::native_coin_asset_id];
   auto& asset_needed_money_item = needed_money_map[currency::native_coin_asset_id];
@@ -7992,12 +5775,7 @@ bool wallet2::expand_selection_with_zc_input(assets_selection_context& needed_mo
   {
     for (auto it_in_amount = it->second.begin(); it_in_amount != it->second.end(); it_in_amount++)
     {
-      if (!m_transfers.at(*it_in_amount).is_zc())
-      {
-        continue;
-      }
-
-      if (is_transfer_ready_to_go(m_transfers.at(*it->second.begin()), fake_outputs_count))
+      if (is_transfer_ready_to_go(m_transfers.at(*it_in_amount), fake_outputs_count))
       {
         asset_needed_money_item.found_amount += it->first;
         selected_indexes.push_back(*it_in_amount);
@@ -8032,22 +5810,8 @@ bool wallet2::select_indices_for_transfer(assets_selection_context& needed_money
     item.second.found_amount = select_indices_for_transfer(selected_indexes, asset_cache_it->second, item.second.requested_amount, fake_outputs_count, asset_id, asset_info.decimal_point);
     THROW_IF_FALSE_WALLET_EX(item.second.found_amount >= item.second.requested_amount, error::not_enough_money, item.second.found_amount, item.second.requested_amount, (uint64_t)0, asset_id, asset_info.decimal_point);
   }
-  if (m_current_context.pconstruct_tx_param && m_current_context.pconstruct_tx_param->need_at_least_1_zc)
-  {
-    bool found_zc_input = false;
-    for (auto i : selected_indexes)
-    {
-      if (m_transfers.at(i).is_zc())
-      {
-        found_zc_input = true;
-        break;
-      }
-    }
-    if (!found_zc_input)
-    {
-      expand_selection_with_zc_input(needed_money_map, fake_outputs_count, selected_indexes);
-    }
-  }
+  if (m_current_context.pconstruct_tx_param && m_current_context.pconstruct_tx_param->require_input && selected_indexes.empty())
+    add_required_native_input(needed_money_map, fake_outputs_count, selected_indexes);
 
   return true;
 }
@@ -8069,9 +5833,9 @@ uint64_t wallet2::select_indices_for_transfer(std::vector<uint64_t>& selected_in
       WLT_CHECK_AND_ASSERT_MES(it->second.size(), 0, "internal error: empty found_free_amounts map");
     }
     uint64_t fake_outputs_count = fake_outputs_count_;
-    if (!this->is_auditable() && m_transfers.at(*it->second.begin()).is_zc())
+    if (!this->is_auditable())
     {
-      fake_outputs_count = m_core_runtime_config.hf4_minimum_mixins;
+      fake_outputs_count = m_core_runtime_config.minimum_decoys;
     }
     if (is_transfer_ready_to_go(m_transfers.at(*it->second.begin()), fake_outputs_count))
     {
@@ -8133,7 +5897,7 @@ bool wallet2::prepare_free_transfers_cache(uint64_t fake_outputs_count)
       if (td.m_zc_info_ptr)
       {
         //zarcanum out, redefine fake_outputs_count
-        fake_outputs_count_local = this->is_auditable() ? 0 : m_core_runtime_config.hf4_minimum_mixins;
+        fake_outputs_count_local = this->is_auditable() ? 0 : m_core_runtime_config.minimum_decoys;
       }
       if (is_transfer_able_to_go(td, fake_outputs_count_local))
       {
@@ -8211,19 +5975,19 @@ std::vector<std::string> wallet2::get_aliases_for_address(const std::string& add
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::transfer(const std::vector<currency::tx_destination_entry>& dsts, size_t fake_outputs_count,
-  uint64_t unlock_time, uint64_t fee, const std::vector<currency::extra_v>& extra,
+  uint64_t fee, const std::vector<currency::extra_v>& extra,
   const std::vector<currency::attachment_v>& attachments,
   currency::transaction& tx)
 {
-  transfer(dsts, fake_outputs_count, unlock_time, fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), tx);
+  transfer(dsts, fake_outputs_count, fee, extra, attachments, get_current_split_strategy(), tx_dust_policy(DEFAULT_DUST_THRESHOLD), tx);
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::transfer(const std::vector<currency::tx_destination_entry>& dsts, size_t fake_outputs_count,
-  uint64_t unlock_time, uint64_t fee, const std::vector<currency::extra_v>& extra,
+  uint64_t fee, const std::vector<currency::extra_v>& extra,
   const std::vector<currency::attachment_v>& attachments)
 {
   currency::transaction tx;
-  transfer(dsts, fake_outputs_count, unlock_time, fee, extra, attachments, tx);
+  transfer(dsts, fake_outputs_count, fee, extra, attachments, tx);
 }
 //----------------------------------------------------------------------------------------------------
 bool wallet2::is_connected_to_net()
@@ -8246,9 +6010,7 @@ void wallet2::process_genesis_if_needed(const currency::block& genesis, const st
   THROW_IF_TRUE_WALLET_EX(get_blockchain_current_size() > 1, error::wallet_internal_error, "Can't change wallet genesis block once the blockchain has been populated");
 
   crypto::hash genesis_hash = get_block_hash(genesis);
-#ifdef FORK_DEVNET
   THROW_IF_TRUE_WALLET_EX(genesis_hash != gdefault_genesis, error::wallet_internal_error, "Wrong devnet genesis");
-#endif
   if (get_blockchain_current_size() == 1 && m_chain.get_genesis() != genesis_hash)
     WLT_LOG_L0("Changing genesis block for wallet " << m_account.get_public_address_str() << ":" << ENDL << "    " << m_chain.get_genesis() << " -> " << genesis_hash);
 
@@ -8260,16 +6022,6 @@ void wallet2::process_genesis_if_needed(const currency::block& genesis, const st
 
   WLT_LOG_L2("Processing genesis block: " << genesis_hash);
   process_new_transaction(genesis.miner_tx, 0, genesis, pglobal_indexes);
-}
-//----------------------------------------------------------------------------------------------------
-void wallet2::set_genesis(const crypto::hash& genesis_hash)
-{
-#ifdef FORK_DEVNET
-  THROW_IF_TRUE_WALLET_EX(genesis_hash != gdefault_genesis, error::wallet_internal_error, "Wrong devnet genesis");
-#endif
-  THROW_IF_TRUE_WALLET_EX(get_blockchain_current_size() != 1, error::wallet_internal_error, "Can't change wallet genesis hash once the blockchain has been populated");
-  WLT_LOG_L0("Changing genesis hash for wallet " << m_account.get_public_address_str() << ":" << ENDL << "    " << m_chain.get_genesis() << " -> " << genesis_hash);
-  m_chain.set_genesis(genesis_hash);
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::print_tx_sent_message(const currency::transaction& tx, const std::string& description, bool broadcasted, uint64_t fee /* = UINT64_MAX */)
@@ -8310,7 +6062,7 @@ void wallet2::print_source_entry(std::stringstream& output, const currency::tx_s
   for (auto& el : src.outputs)
     ss << el.out_reference << " ";
 
-  output << "amount: " << print_money_brief(src.amount, get_asset_decimal_point(src.asset_id)) << (src.is_zc() ? "" : " (bare)");
+  output << "amount: " << print_money_brief(src.amount, get_asset_decimal_point(src.asset_id)) << " (confidential)";
 
   if (src.asset_id != currency::native_coin_asset_id)
     output << " (" << print16(src.asset_id) << ")";
@@ -8332,7 +6084,7 @@ bool wallet2::get_tx_key(const crypto::hash& txid, crypto::secret_key& tx_key) c
 //----------------------------------------------------------------------------------------------------
 bool wallet2::is_need_to_split_outputs()
 {
-  return !is_in_hardfork_zone(ZANO_HARDFORK_04_ZARCANUM);
+  return false;
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::restore_key_images_in_wo_wallet(const std::wstring& filename, const std::string& password) const
@@ -8490,12 +6242,11 @@ void wallet2::prepare_tx_destinations(const assets_selection_context& needed_mon
     processed_assets.insert(el.first);
   }
 
-  if (is_in_hardfork_zone(ZANO_HARDFORK_04_ZARCANUM))
   {
     // special case for asset minting destinations
     for (auto& dst : dsts)
       if (dst.asset_id == currency::null_pkey || processed_assets.count(dst.asset_id) == 0)
-        final_destinations.emplace_back(dst.amount, dst.addr, dst.asset_id);
+        final_destinations.push_back(dst);
 
     //exclude destinations that supposed to be burned (for ASSET_DESCRIPTOR_OPERATION_PUBLIC_BURN)
     for (size_t i = 0; i < final_destinations.size(); )
@@ -8544,7 +6295,6 @@ void wallet2::prepare_tx_destinations(uint64_t needed_money,
 {
   WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(found_money >= needed_money, "found_money = " << print_money_brief(found_money) << " is less than needed_money = " << print_money_brief(needed_money) << ", assed_id: " << asset_id);
 
-  if (is_in_hardfork_zone(ZANO_HARDFORK_04_ZARCANUM))
   {
     for (auto& dst : dsts)
     {
@@ -8553,26 +6303,6 @@ void wallet2::prepare_tx_destinations(uint64_t needed_money,
     }
     if (found_money > needed_money)
       final_destinations.emplace_back(found_money - needed_money, m_account.get_public_address(), asset_id); // returning back the change
-  }
-  else
-  {
-    // pre-HF4
-    WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(asset_id == currency::native_coin_asset_id, "assets are not allowed prior to HF4");
-    currency::tx_destination_entry change_dts = AUTO_VAL_INIT(change_dts);
-    if (needed_money < found_money)
-    {
-      change_dts.addr.push_back(m_account.get_keys().account_address);
-      change_dts.amount = found_money - needed_money;
-    }
-    uint64_t dust = 0;
-    bool r = detail::apply_split_strategy_by_id(destination_split_strategy_id, dsts, change_dts, dust_policy.dust_threshold, final_destinations, dust, WALLET_MAX_ALLOWED_OUTPUT_AMOUNT);
-    WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(r, "invalid split strategy id: " << destination_split_strategy_id);
-    WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(dust_policy.dust_threshold >= dust, "invalid dust value: dust = " << dust << ", dust_threshold = " << dust_policy.dust_threshold);
-
-    if (0 != dust && !dust_policy.add_to_fee)
-    {
-      final_destinations.emplace_back(dust, dust_policy.addr_for_dust);
-    }
   }
 }
 //----------------------------------------------------------------------------------------------------
@@ -8599,14 +6329,11 @@ bool wallet2::prepare_transaction(construct_tx_param& ctp, currency::finalize_tx
   if (ctp.flags & TX_FLAG_SIGNATURE_MODE_SEPARATE && tx_for_mode_separate.vout.size())
   {
     WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(get_tx_flags(tx_for_mode_separate) & TX_FLAG_SIGNATURE_MODE_SEPARATE, "tx_param.flags differs from tx.flags");
-    if (ftp.tx_version > TRANSACTION_VERSION_PRE_HF4)
     {
       for (const auto& el : msc.proposal_info.to_initiator)
         needed_money_map[el.asset_id].add_to_needed_and_requested_amount(el.amount);
     }
 
-    if (msc.escrow)
-      needed_money_map[currency::native_coin_asset_id].add_to_needed_and_requested_amount(currency::get_outs_money_amount(tx_for_mode_separate) - get_inputs_money_amount(tx_for_mode_separate));
   }
   TIME_MEASURE_FINISH_MS(get_needed_money_time);
 
@@ -8621,12 +6348,6 @@ bool wallet2::prepare_transaction(construct_tx_param& ctp, currency::finalize_tx
         return false;
     }
     catch (const error::not_enough_outs_to_mix&) { return false; } // if there's not enough decoys, return false to indicate minor non-fatal error
-  }
-  else if (ctp.multisig_id != currency::null_hash)
-  {
-    //multisig
-    //@#@ need to do refactoring over this part to support hidden amounts and asset_id
-    prepare_tx_sources(ctp.multisig_id, ftp.sources, needed_money_map[currency::native_coin_asset_id].found_amount);
   }
   else
   {
@@ -8644,14 +6365,12 @@ bool wallet2::prepare_transaction(construct_tx_param& ctp, currency::finalize_tx
     ftp.sources.back().separately_signed_tx_complete = true;
 
 
-  ftp.unlock_time = ctp.unlock_time;
   ftp.extra = ctp.extra; // TODO consider move semantic
   ftp.attachments = ctp.attachments; // TODO consider move semantic
   ftp.crypt_address = ctp.crypt_address;
   ftp.tx_outs_attr = ctp.tx_outs_attr;
   ftp.shuffle = ctp.shuffle;
   ftp.flags = ctp.flags;
-  ftp.multisig_id = ctp.multisig_id;
   ftp.spend_pub_key = m_account.get_public_address().spend_public_key;
   ftp.ado_sign_thirdparty = ctp.ado_sign_thirdparty;
 
@@ -8690,23 +6409,10 @@ void wallet2::finalize_transaction(currency::finalize_tx_param& ftp, currency::f
   bool r = currency::construct_tx(m_account.get_keys(),
     ftp, result);
   //TIME_MEASURE_FINISH_MS(construct_tx_time);
-  THROW_IF_FALSE_WALLET_EX(r, error::tx_not_constructed, ftp.sources, ftp.prepared_destinations, ftp.unlock_time, get_assets_decimal_points_map());
+  THROW_IF_FALSE_WALLET_EX(r, error::tx_not_constructed, ftp.sources, ftp.prepared_destinations, get_assets_decimal_points_map());
   uint64_t effective_fee = 0;
   THROW_IF_FALSE_WALLET_CMN_ERR_EX(!get_tx_fee(result.tx, effective_fee) || effective_fee <= WALLET_TX_MAX_ALLOWED_FEE, "tx fee is WAY too big: " << print_money_brief(effective_fee) << ", maximum allowed is " << print_money_brief(WALLET_TX_MAX_ALLOWED_FEE) << ".");
 
-  //TIME_MEASURE_START_MS(sign_ms_input_time);
-  if (ftp.multisig_id != currency::null_hash)
-  {
-    // In case there's multisig input is used -- sign it partially with this wallet's keys (we don't have any others here).
-    // NOTE: this tx will not be ready to send until all other necessary signs for ms input would made.
-    auto it = m_multisig_transfers.find(ftp.multisig_id);
-    WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(it != m_multisig_transfers.end(), "can't find multisig_id: " << ftp.multisig_id);
-    const currency::transaction& ms_source_tx = it->second.m_ptx_wallet_info->m_tx;
-    bool is_tx_input_fully_signed = false;
-    r = sign_multisig_input_in_tx(result.tx, 0, m_account.get_keys(), ms_source_tx, &is_tx_input_fully_signed); // it's assumed that ms input is the first one (index 0)
-    WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(r && !is_tx_input_fully_signed, "sign_multisig_input_in_tx failed: r = " << r << ", is_tx_input_fully_signed = " << is_tx_input_fully_signed);
-  }
-  //TIME_MEASURE_FINISH_MS(sign_ms_input_time);
 
   size_t tx_blob_size = tx_to_blob(result.tx).size();
   THROW_IF_FALSE_WALLET_EX_MES(tx_blob_size < CURRENCY_MAX_TRANSACTION_BLOB_SIZE, error::tx_too_big, "Transaction size: " << tx_blob_size << " bytes, transaction size limit: " << CURRENCY_MAX_TRANSACTION_BLOB_SIZE << " bytes. Run sweep_below cycle, for more details see \"Keeping Your Wallet's UTXO Set Healthy\" article in documentation.");
@@ -8721,22 +6427,21 @@ void wallet2::finalize_transaction(currency::finalize_tx_param& ftp, currency::f
 
   //TIME_MEASURE_START(add_sent_tx_detailed_info_time);
   if (broadcast_tx)
-    add_sent_tx_detailed_info(result.tx, ftp.attachments, ftp.prepared_destinations, ftp.selected_transfers);
+    add_sent_tx_detailed_info(result.tx, ftp.prepared_destinations, ftp.selected_transfers);
   //TIME_MEASURE_FINISH(add_sent_tx_detailed_info_time);
 
   // not logging success here because it's the caller's responsibility
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::transfer(const std::vector<currency::tx_destination_entry>& dsts, size_t fake_outputs_count,
-  uint64_t unlock_time, uint64_t fee, const std::vector<currency::extra_v>& extra, const std::vector<currency::attachment_v>& attachments, detail::split_strategy_id_t destination_split_strategy_id, const tx_dust_policy& dust_policy)
+  uint64_t fee, const std::vector<currency::extra_v>& extra, const std::vector<currency::attachment_v>& attachments, detail::split_strategy_id_t destination_split_strategy_id, const tx_dust_policy& dust_policy)
 {
   currency::transaction tx;
-  transfer(dsts, fake_outputs_count, unlock_time, fee, extra, attachments, destination_split_strategy_id, dust_policy, tx);
+  transfer(dsts, fake_outputs_count, fee, extra, attachments, destination_split_strategy_id, dust_policy, tx);
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::transfer(const std::vector<currency::tx_destination_entry>& dsts,
   size_t fake_outputs_count,
-  uint64_t unlock_time,
   uint64_t fee,
   const std::vector<currency::extra_v>& extra,
   const std::vector<currency::attachment_v>& attachments,
@@ -8760,11 +6465,9 @@ void wallet2::transfer(const std::vector<currency::tx_destination_entry>& dsts,
   ctp.fee = fee;
   ctp.flags = flags;
   // ctp.mark_tx_as_complete
-  // ctp.multisig_id
   ctp.shuffle = shuffle;
   ctp.split_strategy_id = destination_split_strategy_id;
   ctp.tx_outs_attr = tx_outs_attr;
-  ctp.unlock_time = unlock_time;
   //TIME_MEASURE_FINISH(precalculation_time);
   transfer(ctp, tx, send_to_network, p_unsigned_filename_or_tx_blob_str);
 }
@@ -8790,7 +6493,10 @@ bool wallet2::store_unsigned_tx_to_file_and_reserve_transfers(const currency::fi
 {
   TIME_MEASURE_START(store_unsigned_tx_time);
   blobdata bl = t_serializable_object_to_blob(ftp);
-  crypto::chacha_crypt_legacy(bl, m_account.get_keys().view_secret_key);
+  CHECK_AND_ASSERT_MES(crypto::native_aead::seal(bl,
+    crypto::native_aead::bytes(m_account.get_keys().view_secret_key), crypto::native_aead::purpose::unsigned_tx,
+    bl, crypto::native_aead::bytes(m_account.get_keys().account_address.spend_public_key)), false,
+    "Failed to encrypt unsigned transaction envelope");
 
   if (!filename.empty())
   {
@@ -8820,63 +6526,22 @@ bool wallet2::store_unsigned_tx_to_file_and_reserve_transfers(const currency::fi
 //----------------------------------------------------------------------------------------------------
 void wallet2::check_and_throw_if_self_directed_tx_with_payment_id_requested(const construct_tx_param& ctp)
 {
-  payment_id_t pid;
-  bool has_tx_wide_payment_id = get_tx_wide_payment_id_from_decrypted_container(ctp.attachments, pid) && !pid.empty();
-
-  if (is_in_hardfork_zone(ZANO_HARDFORK_06))
-  {
-    // In HF6 we forbid any transaction that has at least one self-directed output with intrinsic payment id
-    // OR if all outpus are self-directed and legacy tx-wide payment id is set.
-    // Here we forbid creation, but all such txs will be rejected on tx scan as well.
-    bool self_directed_tx = true;
-    for (auto& d : ctp.dsts)
-    {
-      for (auto& addr : d.addr)
-      {
-        if (addr.type() == typeid(account_public_address))
-        {
-          if (boost::get<account_public_address>(addr) == m_account.get_public_address())
-          {
-            // self-directed destination, make sure there's no intrinsic pid
-            WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(d.payment_id == 0, "sending funds to yourself with intrinsic payment id is not allowed");
-          }
-          else
-          {
-            self_directed_tx = false; // at least one output is not self-directed => it's not a self-directed tx
-          }
-        }
-      }
-    }
-    WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(!self_directed_tx || !has_tx_wide_payment_id, "sending funds to yourself with tx-wide payment id is not allowed");
-  }
-  else if (is_in_hardfork_zone(ZANO_HARDFORK_04_ZARCANUM))
-  {
-    // If someone sends coins to his own address, all tx outputs will be detected as own outputs.
-    // It's totally okay unless payment id is used, because it would be impossible to distinguish
-    // between change outs and transfer outs. Thus, such tx with a payment id can't be correctly
-    // obtained via RPC by the given payment id. It could be a problem for an exchange or other
-    // service when a user, identifyied by payment id sends coins to another user on the same
-    // exchange/service. Coins will be received but RPCs like get_payments won't give the transfer.
-    // To avoid such issues we prohibit such txs with a soft rule on sender side.
-
-    for (auto& d : ctp.dsts)
-    {
-      for (auto& addr : d.addr)
-      {
-        if(addr.type() == typeid(account_public_address))
-        if ( boost::get<account_public_address>(addr) != m_account.get_public_address())
-          return; // at least one destination address is not our address -- it's not self-directed tx
-      }
-    }
-
-    // it's self-directed tx
-    WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(!has_tx_wide_payment_id, "sending funds to yourself with payment id is not allowed");
-  }
+  for (const auto& d : ctp.dsts)
+    for (const auto& addr : d.addr)
+      if (const auto* account = boost::get<account_public_address>(&addr))
+        if (*account == m_account.get_public_address())
+          WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(d.payment_id == 0, "sending funds to yourself with a payment ID is not allowed");
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::check_and_throw_if_smth_not_good_with_comment_or_payment_id(const construct_tx_param& ctp)
 {
   WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(!have_type_in_variant_container<currency::tx_comment>(ctp.attachments), "tx_comment is not allowed to be in attachments");
+  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(
+    !bc_services::has_service_attachment_with_given_id(ctp.extra, "P") &&
+    !bc_services::has_service_attachment_with_given_id(ctp.attachments, "P") &&
+    !bc_services::has_service_attachment_with_given_id(ctp.extra, "W") &&
+    !bc_services::has_service_attachment_with_given_id(ctp.attachments, "W"),
+    "Retired payment ID or external custody service is not supported");
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::transfer(construct_tx_param& ctp,
@@ -8911,7 +6576,7 @@ void wallet2::transfer(construct_tx_param& ctp,
   TIME_MEASURE_START(prepare_transaction_time);
   currency::finalize_tx_param ftp = AUTO_VAL_INIT(ftp);
   ftp.pevents_dispatcher = &m_debug_events_dispatcher;
-  ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
+  ftp.tx_version = CURRENT_TRANSACTION_VERSION;
   if (!prepare_transaction(ctp, ftp))
   {
     result.was_not_prepared = true;
@@ -8921,7 +6586,7 @@ void wallet2::transfer(construct_tx_param& ctp,
 
   if (m_watch_only)
   {
-    bool r = store_unsigned_tx_to_file_and_reserve_transfers(ftp, (p_unsigned_filename_or_tx_blob_str != nullptr ? *p_unsigned_filename_or_tx_blob_str : "zano_tx_unsigned"), p_unsigned_filename_or_tx_blob_str);
+    bool r = store_unsigned_tx_to_file_and_reserve_transfers(ftp, (p_unsigned_filename_or_tx_blob_str != nullptr ? *p_unsigned_filename_or_tx_blob_str : "cryptoplatform_tx_unsigned"), p_unsigned_filename_or_tx_blob_str);
     WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(r, "failed to store unsigned tx");
     WLT_LOG_GREEN("[wallet::transfer]" << " prepare_transaction_time: " << print_fixed_decimal_point(prepare_transaction_time, 3), LOG_LEVEL_0);
     return;
@@ -8961,6 +6626,10 @@ void wallet2::transfer(construct_tx_param& ctp,
 void wallet2::sweep_below(const crypto::public_key& asset_id, size_t fake_outs_count, const currency::account_public_address& destination_addr, uint64_t threshold_amount, const currency::payment_id_t& payment_id,
   uint64_t fee, uint64_t inputs_max, uint64_t outputs_min, size_t& outs_total, uint64_t& amount_total, size_t& outs_swept, uint64_t& amount_swept, currency::transaction* p_result_tx /* = nullptr */, std::string* p_filename_or_unsigned_tx_blob_str /* = nullptr */)
 {
+  uint64_t intrinsic_payment_id = 0;
+  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(currency::convert_payment_id(payment_id, intrinsic_payment_id), "Invalid native payment ID");
+  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(intrinsic_payment_id == 0 || destination_addr != m_account.get_public_address(),
+    "sending funds to yourself with a payment ID is not allowed");
   outs_total = 0;
   amount_total = 0;
   outs_swept = 0;
@@ -8978,16 +6647,16 @@ void wallet2::sweep_below(const crypto::public_key& asset_id, size_t fake_outs_c
   std::vector<uint64_t> selected_transfers;
   selected_transfers.reserve(m_transfers.size());
   const bool auditable = is_auditable();
-  // getrandom_outs4 filters legacy bare candidates against hf4_minimum_mixins.
+  // Confidential decoys follow the network minimum.
   // Keep an explicit zero, but do not build a smaller non-zero ring than the
   // daemon-side filter assumes, otherwise a forced-mix decoy may be invalid for
   // the resulting ring size.
   const size_t effective_fake_outs_count = auditable || fake_outs_count == 0
     ? 0
-    : std::max(fake_outs_count, static_cast<size_t>(m_core_runtime_config.hf4_minimum_mixins));
-  auto get_fake_outs_count_for_transfer = [this, auditable, effective_fake_outs_count](const transfer_details& td) -> size_t
+    : std::max(fake_outs_count, static_cast<size_t>(m_core_runtime_config.minimum_decoys));
+  auto get_fake_outs_count_for_transfer = [this, auditable](const transfer_details&) -> size_t
   {
-    return auditable ? 0 : (td.is_zc() ? m_core_runtime_config.hf4_minimum_mixins : effective_fake_outs_count);
+    return auditable ? 0 : m_core_runtime_config.minimum_decoys;
   };
 
   struct {
@@ -9061,30 +6730,22 @@ void wallet2::sweep_below(const crypto::public_key& asset_id, size_t fake_outs_c
   }
 
   currency::finalize_tx_param ftp{};
-  ftp.tx_version = get_current_tx_version_and_hardfork_id(ftp.tx_hardfork_id);
-  bool is_hf4 = this->is_in_hardfork_zone(ZANO_HARDFORK_04_ZARCANUM);
-  if (!payment_id.empty())
-    set_payment_id_to_tx(ftp.attachments, payment_id, is_hf4);
-  // put encrypted payer info into the extra
+  ftp.tx_version = CURRENT_TRANSACTION_VERSION;
   ftp.crypt_address = destination_addr;
 
-  currency::create_and_add_tx_payer_to_container_from_address(ftp.extra, m_account.get_public_address(), get_top_block_height(), m_core_runtime_config);
-
   ftp.flags = 0;
-  // ftp.multisig_id -- not required
   // ftp.prepared_destinations -- will be filled by prepare_tx_destinations
   // ftp.selected_transfers -- needed only at stage of broadcasting or storing unsigned tx
   ftp.shuffle = true;
   // ftp.sources -- will be filled in try_construct_tx
   ftp.spend_pub_key = m_account.get_public_address().spend_public_key; // needed for offline signing
   ftp.tx_outs_attr = CURRENCY_TO_KEY_OUT_RELAXED;
-  ftp.unlock_time = 0;
 
   enum try_construct_result_t { rc_ok = 0, rc_too_few_outputs = 1, rc_too_many_outputs = 2, rc_create_tx_failed = 3 };
   auto get_result_t_str = [](try_construct_result_t t) -> const char*
     { return t == rc_ok ? "rc_ok" : t == rc_too_few_outputs ? "rc_too_few_outputs" : t == rc_too_many_outputs ? "rc_too_many_outputs" : t == rc_create_tx_failed ? "rc_create_tx_failed" : "unknown"; };
 
-  auto try_construct_tx = [this, &prepared_sources, &fee, &destination_addr, &asset_id, sweeping_asset, outputs_min]
+  auto try_construct_tx = [this, &prepared_sources, &fee, &destination_addr, &asset_id, sweeping_asset, outputs_min, intrinsic_payment_id]
   (size_t st_index_upper_boundary, currency::finalize_tx_param& ftp, uint64_t& amount_swept) -> try_construct_result_t
     {
       uint64_t native_coin_amount = 0;
@@ -9125,6 +6786,8 @@ void wallet2::sweep_below(const crypto::public_key& asset_id, size_t fake_outs_c
         dsts.emplace_back(amount_swept - fee, destination_addr);
       }
 
+      // Only the recipient output (not native-coin change) carries the ID.
+      dsts.back().payment_id = intrinsic_payment_id;
       prepare_tx_destinations(needed_money_map, get_current_split_strategy(), tools::tx_dust_policy(), outputs_min, dsts, ftp.flags, ftp.prepared_destinations);
 
       if (m_watch_only)

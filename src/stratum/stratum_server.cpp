@@ -57,7 +57,6 @@ namespace
   const command_line::arg_descriptor<uint64_t>    arg_stratum_vdiff_retarget_time  ("stratum-vdiff-retarget-time",  "Stratum server: check to see if we should retarget this often (sec.)",  VDIFF_RETARGET_TIME_DEFAULT );
   const command_line::arg_descriptor<uint64_t>    arg_stratum_vdiff_retarget_shares  ("stratum-vdiff-retarget-shares",  "Stratum server: enforce retargeting if got this many shares",  VDIFF_RETARGET_SHARES_COUNT );
   const command_line::arg_descriptor<uint64_t>    arg_stratum_vdiff_variance_percent   ("stratum-vdiff-variance-percent",  "Stratum server: allow average time to very this % from target without retarget",  VDIFF_VARIANCE_PERCENT_DEFAULT );
-  const command_line::arg_descriptor<bool>        arg_stratum_always_online  ( "stratum-always-online",                   "Stratum server consider the core being synchronized regardless of online status, useful for debugging with --offline-mode" );
 
 //==============================================================================================================================
 
@@ -80,8 +79,6 @@ namespace
 #define HR_TO_STREAM_IN_MHS_3P(hr) std::fixed << std::setprecision(3) << hr / 1000000.0
 
 // debug stuff
-#define DBG_NETWORK_DIFFICULTY 0 // if non-zero: use this value as net difficulty when checking shares (useful for debugging on testnet, recommended value is 3000000000ull)
-#define DBG_CORE_ALWAYS_SYNCRONIZED 0 // if set to 1: allows the server to start even if the core is not syncronized, useful for debugging with --offline-mode
 #define STRINGIZE_DETAIL(x) #x
 #define STRINGIZE(x) STRINGIZE_DETAIL(x)
 #define DP(x) LOG_PRINT_L0("LINE " STRINGIZE(__LINE__) ":             " #x " = " << x)
@@ -316,7 +313,6 @@ namespace
       , m_total_blocks_found(0)
       , m_stop_flag(false)
       , m_blocktemplate_update_thread(&this_t::block_template_update_thread, this)
-      , m_is_core_always_online(false)
     {
       LOG_PRINT_L4("stratum_protocol_handler_config::ctor()");
     }
@@ -395,11 +391,7 @@ namespace
       blobdata extra = AUTO_VAL_INIT(extra);
       bool r = m_p_core->get_block_template(m_block_template, m_miner_addr, m_miner_addr, block_template_difficulty, m_block_template_height, extra);
       CHECK_AND_ASSERT_MES(r, false, "get_block_template failed");
-#if DBG_NETWORK_DIFFICULTY == 0
       m_network_difficulty = block_template_difficulty;
-#else
-      m_network_difficulty = DBG_NETWORK_DIFFICULTY; // for debug purpose only
-#endif
       m_blockchain_last_block_id = top_block_id;
 
       m_block_template_hash_blob = get_block_hashing_blob(m_block_template);      
@@ -647,11 +639,6 @@ namespace
       m_p_core->add_blockchain_update_listener(this);
     }
 
-    void set_is_core_always_online(bool is_core_always_online)
-    {
-      m_is_core_always_online = is_core_always_online;
-    }
-
     void set_miner_address(const account_public_address& miner_addr)
     {
       m_miner_addr = miner_addr;
@@ -662,18 +649,12 @@ namespace
       if (!m_p_core)
         return false;
 
-#if DBG_CORE_ALWAYS_SYNCRONIZED == 1
-      return true; // standalone mode, usefull for debugging WITH --offline-mode option
-#endif
-      if (m_is_core_always_online)
-        return true;
-
       // TODO!!! Bad design, need more correct way of getting this information
       currency::i_currency_protocol* proto = m_p_core->get_protocol();
       currency::t_currency_protocol_handler<currency::core>* protocol = dynamic_cast<currency::t_currency_protocol_handler<currency::core>*>(proto);
       if (!protocol)
         return false;
-      return protocol->is_synchronized();
+      return protocol->is_synchronized() && protocol->get_synchronized_connections_count() != 0;
     }
 
     void set_vdiff_params(const vdiff_params_t& p)
@@ -771,7 +752,6 @@ namespace
     size_t m_nameless_worker_id;
     size_t m_total_blocks_found;
     shares_per_minute_rate_t m_shares_per_minute;
-    bool m_is_core_always_online;
 
     std::atomic<bool> m_stop_flag;
     std::thread m_blocktemplate_update_thread;
@@ -1124,7 +1104,6 @@ void stratum_server::init_options(boost::program_options::options_description& d
   command_line::add_arg(desc, arg_stratum_vdiff_variance_percent);
   command_line::add_arg(desc, arg_stratum_block_template_update_period);
   command_line::add_arg(desc, arg_stratum_hr_print_interval);
-  command_line::add_arg(desc, arg_stratum_always_online);
 
 }
 //------------------------------------------------------------------------------------------------------------------------------
@@ -1145,11 +1124,6 @@ bool stratum_server::init(const boost::program_options::variables_map& vm)
   auto& config = m_impl->server.get_config_object();
   config.set_core(m_p_core);
   
-  if (command_line::has_arg(vm, arg_stratum_always_online))
-  {
-     config.set_is_core_always_online(command_line::get_arg(vm, arg_stratum_always_online));
-  }
-
 
   if (command_line::has_arg(vm, arg_stratum_miner_address))
   {

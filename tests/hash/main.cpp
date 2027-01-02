@@ -32,9 +32,7 @@ extern "C" typedef void hash_f(const void *, size_t, char *);
 struct hash_func {
   const string name;
   hash_f &f;
-} hashes[] = {{"fast", cn_fast_hash}, /*{"slow", cn_slow_hash}, */{"tree", hash_tree},
-  /*{"extra-blake", hash_extra_blake}, {"extra-groestl", hash_extra_groestl},
-  {"extra-jh", hash_extra_jh}, {"extra-skein", hash_extra_skein}*/};
+} hashes[] = {{"fast", cn_fast_hash}, {"tree", hash_tree}};
 
 int main(int argc, char *argv[]) {
   hash_f *f;
@@ -59,6 +57,7 @@ int main(int argc, char *argv[]) {
     }
   }
   input.open(argv[2], ios_base::in);
+  if (!input) return 1;
   for (;;) {
     ++test;
     input.exceptions(ios_base::badbit);
@@ -92,5 +91,5 @@ int main(int argc, char *argv[]) {
       error = true;
     }
   }
-  return error ? 1 : 0;
+  return error || test <= 1 ? 1 : 0;
 }

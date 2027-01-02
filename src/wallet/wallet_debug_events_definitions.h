@@ -37,5 +37,5 @@ struct wde_construct_tx_after_asset_ownership_eth_proof_generated
 
 enum wde_error_type
 {
-  wde_pulling_hardforks_missmatch, 
+  wde_protocol_version_mismatch, 
 };

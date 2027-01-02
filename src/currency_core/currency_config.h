@@ -6,69 +6,39 @@
 
 #pragma once
 
+#if !defined(FORK_DEVNET)
+#error "Only CryptoPlatform native devnet is supported"
+#endif
 
-#ifdef FORK_DEVNET
+
 #include "fork_devnet_build_config.h"
-#define CURRENCY_FORMATION_VERSION                      110 // 2 * formation version + 20 must fit Boost's 8-bit class version
-#elif !defined(TESTNET)
-#define CURRENCY_FORMATION_VERSION                      84
-#else
-#define CURRENCY_FORMATION_VERSION                      103
-#endif
+#define CURRENCY_FORMATION_VERSION                      114 // 2 * formation version + 20 must fit Boost's 8-bit class version
 
-#ifdef FORK_DEVNET
-#define CURRENCY_GENESIS_NONCE                          0x4350444556484637ULL // CPDEVHF7: separate genesis domain
-#else
-#define CURRENCY_GENESIS_NONCE                          (CURRENCY_FORMATION_VERSION + 101011010121) //bender's nightmare
-#endif
+#define CURRENCY_GENESIS_NONCE                          0x43504445564e5631ULL // CPDEVNV1: native format genesis domain
 
 
                                                         
 #define CURRENCY_MAX_BLOCK_NUMBER                       500000000
 #define CURRENCY_MAX_BLOCK_SIZE                         500000000     // block header blob limit, never used!
 #define CURRENCY_TX_MAX_ALLOWED_INPUTS                  256           // limited primarily by asset surjection proof
-#define CURRENCY_TX_MAX_ALLOWED_OUTS                    32            // soft rule, but matches BPP aggregation values limit; hard rule since HF6
-#define CURRENCY_TX_MAX_ALLOWED_OUTS_PRE_HF4            2000
-#define CURRENCY_TX_MIN_ALLOWED_OUTS                    2             // effective starting HF4 Zarcanum
+#define CURRENCY_TX_MAX_ALLOWED_OUTS                    32            // BPP aggregation values limit
+#define CURRENCY_TX_MIN_ALLOWED_OUTS                    2             // native confidential transactions
 #define CURRENCY_TX_PRACTICAL_MAX_INPUTS                80            // limited by current tx size limit and typical input size; used in wallet to limit number of inputs in a single tx
 
-#ifdef FORK_DEVNET
 #define CURRENCY_PUBLIC_ADDRESS_BASE58_PREFIX 0x5d00
 #define CURRENCY_PUBLIC_INTEG_ADDRESS_BASE58_PREFIX 0x5d01
-#define CURRENCY_PUBLIC_INTEG_ADDRESS_V2_BASE58_PREFIX 0x5d02
+#define CURRENCY_PUBLIC_INTEG_ADDRESS_FULL_BASE58_PREFIX 0x5d02
 #define CURRENCY_PUBLIC_AUDITABLE_ADDRESS_BASE58_PREFIX 0x5d03
 #define CURRENCY_PUBLIC_AUDITABLE_INTEG_ADDRESS_BASE58_PREFIX 0x5d04
-#define CURRENCY_PUBLIC_GATEWAY_BASE58_PREFIX 0x5d05
-#define CURRENCY_PUBLIC_INTEG_GATEWAY_BASE58_PREFIX 0x5d06
-#else
-#define CURRENCY_PUBLIC_ADDRESS_BASE58_PREFIX           0xc5          // addresses start with 'Zx'
-#define CURRENCY_PUBLIC_INTEG_ADDRESS_BASE58_PREFIX     0x3678        // integrated addresses start with 'iZ'
-#define CURRENCY_PUBLIC_INTEG_ADDRESS_V2_BASE58_PREFIX  0x36f8        // integrated addresses start with 'iZ' (new format)
-#define CURRENCY_PUBLIC_AUDITABLE_ADDRESS_BASE58_PREFIX 0x98c8        // auditable addresses start with 'aZx'
-#define CURRENCY_PUBLIC_AUDITABLE_INTEG_ADDRESS_BASE58_PREFIX 0x8a49  // auditable integrated addresses start with 'aiZX'
-
-#define CURRENCY_PUBLIC_GATEWAY_BASE58_PREFIX           0x656e     // gateway addresses start with "gwZ"
-#define CURRENCY_PUBLIC_INTEG_GATEWAY_BASE58_PREFIX     0x14276e   // integrated gateway addresses start with "gwiZ"
-
-#endif
 
 #define CURRENCY_MINED_MONEY_UNLOCK_WINDOW              10
-#define CURRENT_TRANSACTION_VERSION                     4
-#define TRANSACTION_VERSION_INITAL                      0
-#define TRANSACTION_VERSION_PRE_HF4                     1
-#define TRANSACTION_VERSION_POST_HF4                    2
-#define TRANSACTION_VERSION_POST_HF5                    3
-#define TRANSACTION_VERSION_POST_HF6                    4
-#define HF1_BLOCK_MAJOR_VERSION                         1
-#define HF3_BLOCK_MAJOR_VERSION                         2
-#define HF3_BLOCK_MINOR_VERSION                         0
-#define CURRENT_BLOCK_MAJOR_VERSION                     3
+#define CURRENT_TRANSACTION_VERSION                     1
+#define CURRENT_BLOCK_MAJOR_VERSION                     1
 
 #define CURRENCY_DEFAULT_DECOY_SET_SIZE                 10
-#define CURRENCY_HF4_MANDATORY_DECOY_SET_SIZE           15
-#define CURRENCY_HF4_MANDATORY_MIN_COINAGE              10
-#define CURRENCY_PRE_HARDFORK_TX_FREEZE_PERIOD          60 // number of blocks before the hardfork activation when no new txs are accepted (effective from HF5)
-#define CURRENCY_HF6_INTRINSIC_PAYMENT_ID_SIZE          8 // size of intrinsic (per-output) payment id
+#define CURRENCY_NATIVE_MIN_DECOYS           15
+#define CURRENCY_NATIVE_MIN_COINAGE              10
+#define CURRENCY_INTRINSIC_PAYMENT_ID_SIZE          8 // size of intrinsic (per-output) payment id
 
 #define CURRENT_BLOCK_MINOR_VERSION                     0
 #define CURRENCY_BLOCK_FUTURE_TIME_LIMIT                60*60*2
@@ -76,19 +46,18 @@
                                                         
 #define BLOCKCHAIN_TIMESTAMP_CHECK_WINDOW               60
                                                         
-#define POS_START_HEIGHT                                0
                                                         
 #define CURRENCY_REWARD_BLOCKS_WINDOW                   400
 #define CURRENCY_BLOCK_GRANTED_FULL_REWARD_ZONE         125000 //size of block (bytes) after which reward for block calculated using block size
 #define CURRENCY_COINBASE_BLOB_RESERVED_SIZE            1100
-#define CURRENCY_COINBASE_BLOB_RESERVED_SIZE_HF6        8000
+#define CURRENCY_NATIVE_COINBASE_BLOB_RESERVED_SIZE        8000
 #define CURRENCY_MAX_TRANSACTION_BLOB_SIZE              (CURRENCY_BLOCK_GRANTED_FULL_REWARD_ZONE - CURRENCY_COINBASE_BLOB_RESERVED_SIZE*2) 
 #define CURRENCY_FREE_TX_MAX_BLOB_SIZE                  1024 // soft txpool-based limit for free-of-charge txs (such as BC_OFFERS_SERVICE_INSTRUCTION_DEL)
 #define CURRENCY_DISPLAY_DECIMAL_POINT                  12
 
 // COIN - number of smallest units in one coin
 #define COIN                                            ((uint64_t)1000000000000) // pow(10, CURRENCY_DISPLAY_DECIMAL_POINT)
-#define BASE_REWARD_DUST_THRESHOLD                      ((uint64_t)1000000) // pow(10, 6) - change this will cause hard-fork!
+#define BASE_REWARD_DUST_THRESHOLD                      ((uint64_t)1000000) // pow(10, 6)
 #define DEFAULT_DUST_THRESHOLD                          ((uint64_t)0)
 
 #define TX_DEFAULT_FEE                                  ((uint64_t)10000000000) // .01
@@ -116,8 +85,6 @@
 #define TX_EXPIRATION_TIMESTAMP_CHECK_WINDOW            20
 #define TX_EXPIRATION_MEDIAN_SHIFT                      ((TX_EXPIRATION_TIMESTAMP_CHECK_WINDOW)/2)*DIFFICULTY_TOTAL_TARGET
 
-#define CURRENCY_LOCKED_TX_ALLOWED_DELTA_SECONDS        (DIFFICULTY_TOTAL_TARGET * CURRENCY_LOCKED_TX_ALLOWED_DELTA_BLOCKS)
-#define CURRENCY_LOCKED_TX_ALLOWED_DELTA_BLOCKS         1
 
 #define DIFFICULTY_BLOCKS_ESTIMATE_TIMESPAN             DIFFICULTY_TOTAL_TARGET //just alias
 
@@ -143,38 +110,11 @@
 #define CURRENCY_MEMPOOL_MAX_TX_COUT                    10000 
 
 
-#ifdef FORK_DEVNET
-#define P2P_DEFAULT_PORT                                25221
-#define RPC_DEFAULT_PORT                                25222
-#define STRATUM_DEFAULT_PORT                            25223
-#define P2P_NETWORK_ID_TESTNET_FLAG                     0
-#define P2P_MAINTAINERS_PUB_KEY                         "0000000000000000000000000000000000000000000000000000000000000000"
+#define P2P_DEFAULT_PORT                                25321
+#define RPC_DEFAULT_PORT                                25322
+#define STRATUM_DEFAULT_PORT                            25323
 #define DIFFICULTY_POS_STARTER                          1
-#elif !defined(TESTNET)
-#define P2P_DEFAULT_PORT                                11121
-#define RPC_DEFAULT_PORT                                11211
-#define STRATUM_DEFAULT_PORT                            11777
-#define P2P_NETWORK_ID_TESTNET_FLAG                     0
-#define P2P_MAINTAINERS_PUB_KEY                         "8f138bb73f6d663a3746a542770781a09579a7b84cb4125249e95530824ee607"
-#define DIFFICULTY_POS_STARTER                          1
-#else 
-#define P2P_DEFAULT_PORT                                (11211 + CURRENCY_FORMATION_VERSION)
-#define RPC_DEFAULT_PORT                                12111
-#define STRATUM_DEFAULT_PORT                            11888
-#define STRARUM_DEFAULT_PORT                            51113
-#define P2P_NETWORK_ID_TESTNET_FLAG                     1
-#define P2P_MAINTAINERS_PUB_KEY                         "aaa2d7aabc8d383fd53a3ae898697b28f236ceade6bafc1eecff413a6a02272a"
-#ifdef BUILD_TESTS
-#  define DIFFICULTY_POS_STARTER                        1
-#else
-static_assert(CURRENCY_FORMATION_VERSION == 103);
-#  define DIFFICULTY_POS_STARTER                        5'000'000'000'000'000'000ULL // remove this branch after CURRENCY_FORMATION_VERSION > 103 in the testnet
-#endif
-#define DIFFICULTY_POS_STARTER_TESTNET                  5'000'000'000'000'000'000ULL // mininum possible difficulty after DIFFICULTY_POS_STARTER_TESTNET_HEIGHT
-#define DIFFICULTY_POS_STARTER_TESTNET_HEIGHT           200
-#endif
 
-#define P2P_NETWORK_ID_VER                              (CURRENCY_FORMATION_VERSION+0)
 
 #define COMMAND_RPC_GET_BLOCKS_FAST_MAX_COUNT           4000
 
@@ -211,30 +151,14 @@ static_assert(CURRENCY_FORMATION_VERSION == 103);
 #define POS_MAX_DIFFICULTY_ALLOWED                      "25000000000000000000000" // maximum expected PoS difficuty (need to change it probaly in 20 years)
 
 
-#ifndef TESTNET
-#  define BLOCKCHAIN_HEIGHT_FOR_POS_STRICT_SEQUENCE_LIMITATION 57000
-#else
-#  define BLOCKCHAIN_HEIGHT_FOR_POS_STRICT_SEQUENCE_LIMITATION 18000
-#endif
 #define BLOCK_POS_STRICT_SEQUENCE_LIMIT                 20  // the highest allowed sequence factor for a PoS block (i.e., the max total number of sequential PoS blocks is BLOCK_POS_STRICT_SEQUENCE_LIMIT + 1)
 
 
 #define CORE_FEE_BLOCKS_LOOKUP_WINDOW                   60  //number of blocks used to check if transaction flow is big enought to rise default fee
 
-#define WALLET_FILE_SIGNATURE_OLD                       0x1111012101101011LL  // Bender's nightmare
-#define WALLET_FILE_SIGNATURE_V2                        0x1111011201101011LL  // another Bender's nightmare
-#define WALLET_FILE_BINARY_HEADER_VERSION_INITAL        1000
-#define WALLET_FILE_BINARY_HEADER_VERSION_2             1001
-#define WALLET_FILE_BINARY_HEADER_VERSION_3             1002
-#define WALLET_FILE_BINARY_HEADER_VERSION_4             1003
-#define WALLET_FILE_BINARY_HEADER_VERSION_5             1004
+#define WALLET_FILE_SIGNATURE                           0x31544c574350ULL
+#define WALLET_FILE_BINARY_HEADER_VERSION               1
 
-#define WALLET_KDF_ALGO_NONE                            0
-#define WALLET_KDF_ALGO_ROMIX_KECCAK                    1
-#define WALLET_KDF_ROMIX_N_LOG2                         20 //phase 1: the buffer size is V = 2^(N_log2) * 32 bytes, where N_log2 = 20 -> 1 million blocks * 32 bytes = 32 MiB
-#define WALLET_KDF_ROMIX_N_LOG2_MAX                     22
-#define WALLET_KDF_ROMIX_PHASE2_LOG2_REDUCTION          3  //phase 2: iteration reduction: 0 = full N phase 2 iterations, 1 = N/2 iterations 2 = N/4, 3 = N/8, 4 = N/16 ... (still 32 MiB at N_log2=20)
-#define WALLET_KDF_SALT_SIZE                            16
 
 #define WALLET_FILE_MAX_KEYS_SIZE                       10000 //
 #define WALLET_BRAIN_DATE_OFFSET                        1543622400
@@ -249,38 +173,17 @@ static_assert(CURRENCY_FORMATION_VERSION == 103);
 
 #define OFFER_MAXIMUM_LIFE_TIME                         (60*60*24*30)  // 30 days
 
-#define GUI_BLOCKS_DISPLAY_COUNT                        40
-#define GUI_DISPATCH_QUE_MAXSIZE                        100
-
-#define CURRENCY_GATEWAY_ADDRESS_REGISTRATION_FEE       ((uint64_t)100000000000000) // 100 Zano
-
-#define ALLOW_DEBUG_COMMANDS
 
 
 
-#ifdef FORK_DEVNET
+
+
 #define CURRENCY_NAME_ABR                               "CPDEV"
-#define CURRENCY_NAME_BASE                              "CryptoPlatform-devnet-modern"
+#define CURRENCY_NAME_BASE                              "CryptoPlatform-devnet-native"
 #define CURRENCY_NAME_SHORT_BASE                        CURRENCY_NAME_BASE
 #define CURRENCY_NAME                                   CURRENCY_NAME_BASE
 #define CURRENCY_NAME_SHORT                             CURRENCY_NAME_BASE
 #define PREMINE_AMOUNT                                  10000000000000000000ULL
-#else
-#define CURRENCY_NAME_ABR                               "ZANO"
-#define CURRENCY_NAME_BASE                              "Zano"
-#define CURRENCY_NAME_SHORT_BASE                        "Zano"
-#ifndef TESTNET
-#define CURRENCY_NAME                                   CURRENCY_NAME_BASE
-#define CURRENCY_NAME_SHORT                             CURRENCY_NAME_SHORT_BASE
-#else
-#define CURRENCY_NAME                                   CURRENCY_NAME_BASE"_testnet"
-#define CURRENCY_NAME_SHORT                             CURRENCY_NAME_SHORT_BASE"_testnet"
-#endif
-
-//premine
-#define PREMINE_AMOUNT                                  (17517203000000000000U) // 13827203.0 reserved for coinswap, 3690000.0 - premine  
-
-#endif
 
 //alias registration wallet
 #define ALIAS_REWARDS_ACCOUNT_SPEND_PUB_KEY             "0000000000000000000000000000000000000000000000000000000000000000" //burn alias money
@@ -288,11 +191,7 @@ static_assert(CURRENCY_FORMATION_VERSION == 103);
 #define ALIAS_REWARDS_ACCOUNT_VIEW_SEC_KEY              "0000000000000000000000000000000000000000000000000000000000000000" //burn alias money
 
 #define ALIAS_MINIMUM_PUBLIC_SHORT_NAME_ALLOWED         6
-#ifdef FORK_DEVNET
 #define ALIAS_SHORT_NAMES_VALIDATION_PUB_KEY            "0000000000000000000000000000000000000000000000000000000000000000"
-#else
-#define ALIAS_SHORT_NAMES_VALIDATION_PUB_KEY            "37947f7b6a5268c5d0a48bde73d7a426f0b5f24648f74024279540207dc70031" 
-#endif
 
 #define ALIAS_NAME_MAX_LEN                              255
 #define ALIAS_VALID_CHARS                               "0123456789abcdefghijklmnopqrstuvwxyz-."
@@ -301,47 +200,16 @@ static_assert(CURRENCY_FORMATION_VERSION == 103);
 #define CURRENCY_CORE_INSTANCE_LOCK_FILE                "lock.lck"
 
 
-#ifdef FORK_DEVNET
-#define CURRENCY_POOLDATA_FOLDERNAME_OLD                "forkmodern-poolstate"
-#else
-#define CURRENCY_POOLDATA_FOLDERNAME_OLD                "poolstate"
-#endif
-#ifdef FORK_DEVNET
-#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_OLD          "forkmodern-blockchain"
-#else
-#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_OLD          "blockchain"
-#endif
 
 
-#ifdef FORK_DEVNET
-#define CURRENCY_POOLDATA_FOLDERNAME_PREFIX             "forkmodern-poolstate_"
-#else
-#define CURRENCY_POOLDATA_FOLDERNAME_PREFIX             "poolstate_"
-#endif
-#define CURRENCY_POOLDATA_FOLDERNAME_SUFFIX             "_v1"
-#ifdef FORK_DEVNET
-#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_PREFIX       "forkmodern-blockchain_" 
-#else
-#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_PREFIX       "blockchain_" 
-#endif
-#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_SUFFIX       "_v4"
-
-#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_SUFFIX_OLD_1       "_v1"
-#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_SUFFIX_OLD_2       "_v2"
-#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME_SUFFIX_OLD_3       "_v3"
+#define CURRENCY_POOLDATA_FOLDERNAME                    "forknative-poolstate_lmdb_v1"
+#define CURRENCY_BLOCKCHAINDATA_FOLDERNAME              "forknative-blockchain_lmdb_v4"
 
 
-#ifdef FORK_DEVNET
-#define P2P_NET_DATA_FILENAME                           "forkmodern-p2pstate-" FORK_DEVNET_GENESIS_HASH ".bin"
-#else
-#define P2P_NET_DATA_FILENAME                           "p2pstate.bin"
-#endif
+
+#define P2P_NET_DATA_FILENAME                           "forknative-p2pstate-" FORK_DEVNET_GENESIS_HASH ".bin"
 #define P2P_MANUAL_CONFIG_FILENAME                      "p2p_manual_config.json"
 #define MINER_CONFIG_FILENAME                           "miner_conf.json"
-#define GUI_SECURE_CONFIG_FILENAME                      "gui_secure_conf.bin"
-#define GUI_CONFIG_FILENAME                             "gui_settings.json"
-#define GUI_INTERNAL_CONFIG2                            "gui_internal_config.json"
-#define GUI_IPC_MESSAGE_CHANNEL_NAME                    CURRENCY_NAME_BASE "_message_que"
 
 #define CURRENCY_VOTING_CONFIG_DEFAULT_FILENAME         "voting_config.json"
 #define CURRENCY_CONSTRUCT_TX_LOG_FILENAME               "construct_tx.log"
@@ -349,109 +217,26 @@ static_assert(CURRENCY_FORMATION_VERSION == 103);
 
 
 #define CURRENT_TRANSACTION_CHAIN_ENTRY_ARCHIVE_VER     3
-#define CURRENT_BLOCK_EXTENDED_INFO_ARCHIVE_VER         1
+#define CURRENT_BLOCK_EXTENDED_INFO_ARCHIVE_VER         3
 
-#define BLOCKCHAIN_STORAGE_MAJOR_COMPATIBILITY_VERSION  CURRENCY_FORMATION_VERSION + 11
+#define BLOCKCHAIN_STORAGE_MAJOR_COMPATIBILITY_VERSION  (CURRENCY_FORMATION_VERSION + 15)
 #define BLOCKCHAIN_STORAGE_MINOR_COMPATIBILITY_VERSION  3
 
 
 #define BC_OFFERS_CURRENT_OFFERS_SERVICE_ARCHIVE_VER    CURRENCY_FORMATION_VERSION + BLOCKCHAIN_STORAGE_MAJOR_COMPATIBILITY_VERSION + 9
-#ifdef FORK_DEVNET
 static_assert(DIFFICULTY_POS_STARTER > 0, "Devnet starter PoS difficulty must be positive");
 static_assert((BC_OFFERS_CURRENT_OFFERS_SERVICE_ARCHIVE_VER) < 256, "Boost offer-service class version must fit in 8 bits");
-#endif
 #define BC_OFFERS_CURRENCY_MARKET_FILENAME              "market.bin"
 
 
-#define WALLET_FILE_SERIALIZATION_VERSION               172
-#define WALLET_FILE_LAST_SUPPORTED_VERSION              172
+#define WALLET_FILE_SERIALIZATION_VERSION               180
 
-#define CURRENT_MEMPOOL_ARCHIVE_VER                     (CURRENCY_FORMATION_VERSION+31)
+#define CURRENT_MEMPOOL_ARCHIVE_VER                     (CURRENCY_FORMATION_VERSION+34)
 
-#define BLOCK_MAJOR_VERSION_GENESIS                     1
-#define BLOCK_MINOR_VERSION_GENESIS                     0
-#define BLOCK_MAJOR_VERSION_INITIAL                     0
-
-/////// Hard forks setup //////////////////////////////
-#ifdef FORK_DEVNET
-// CryptoPlatform starts with the latest supported protocol. Height 0 is the
-// special legacy-format genesis; all current rules govern every ordinary block.
-// AFTER_HEIGHT is exclusive. Keep the descriptor for future protocol upgrades.
-#define ZANO_HARDFORK_01_AFTER_HEIGHT                   0
-#define ZANO_HARDFORK_02_AFTER_HEIGHT                   0
-#define ZANO_HARDFORK_03_AFTER_HEIGHT                   0
-#define ZANO_HARDFORK_04_AFTER_HEIGHT                   0
-#define ZANO_HARDFORK_04_TIMESTAMP_ACTUAL               0ull // no historical HF4 timestamp on this network
-#define ZANO_HARDFORK_05_AFTER_HEIGHT                   0
-#define ZANO_HARDFORK_05_MIN_BUILD_VER                  382
-#define ZANO_HARDFORK_06_AFTER_HEIGHT                   0
-#define ZANO_HARDFORK_06_MIN_BUILD_VER                  501
-#define ZANO_HARDFORK_07_AFTER_HEIGHT                   0
-#define ZANO_HARDFORK_07_MIN_BUILD_VER                  600
-#elif !defined(TESTNET)
-// Mainnet
-#define ZANO_HARDFORK_01_AFTER_HEIGHT                   194624    // 2019-09-21 20:25:16
-#define ZANO_HARDFORK_02_AFTER_HEIGHT                   999999    // 2021-04-05 09:11:45
-#define ZANO_HARDFORK_03_AFTER_HEIGHT                   1082577   // 2021-06-01 23:28:10
-
-#define ZANO_HARDFORK_04_AFTER_HEIGHT                   2555000   // 2024-03-21 11:49:55
-#define ZANO_HARDFORK_04_TIMESTAMP_ACTUAL               1711021795ull // block 2555000, 2024-03-21 11:49:55 UTC
-
-#define ZANO_HARDFORK_05_AFTER_HEIGHT                   3076400   // 2025-03-18 15:13:39
-#define ZANO_HARDFORK_05_MIN_BUILD_VER                  382
-
-#define ZANO_HARDFORK_06_AFTER_HEIGHT                   3833000
-#define ZANO_HARDFORK_06_MIN_BUILD_VER                  501
-
-#define ZANO_HARDFORK_07_AFTER_HEIGHT                   3833000
-#define ZANO_HARDFORK_07_MIN_BUILD_VER                  600
-#else
-// Testnet
-#define ZANO_HARDFORK_01_AFTER_HEIGHT                   0
-#define ZANO_HARDFORK_02_AFTER_HEIGHT                   0
-#define ZANO_HARDFORK_03_AFTER_HEIGHT                   0
-
-#define ZANO_HARDFORK_04_AFTER_HEIGHT                   850
-#define ZANO_HARDFORK_04_TIMESTAMP_ACTUAL               1778000000ull // 2026-05-05 16:53:20 UTC
-
-#define ZANO_HARDFORK_05_AFTER_HEIGHT                   851
-#define ZANO_HARDFORK_05_MIN_BUILD_VER                  474
-
-#define ZANO_HARDFORK_06_AFTER_HEIGHT                   1050
-#define ZANO_HARDFORK_06_MIN_BUILD_VER                  474
-
-#define ZANO_HARDFORK_07_AFTER_HEIGHT                   500000
-#define ZANO_HARDFORK_07_MIN_BUILD_VER                  600
-
-#endif
-
-
-#define ZANO_HARDFORK_00_INITAL                         0
-#define ZANO_HARDFORK_01                                1
-#define ZANO_HARDFORK_02                                2
-#define ZANO_HARDFORK_03                                3
-#define ZANO_HARDFORK_04_ZARCANUM                       4
-#define ZANO_HARDFORK_05                                5
-#define ZANO_HARDFORK_06                                6
-#define ZANO_HARDFORK_07                                7
-#define ZANO_HARDFORKS_TOTAL                            8
-
-#define ZANO_ACTIVE_HARDFORKS_TOTAL                     8
-
+#define BLOCK_MAJOR_VERSION_GENESIS                     CURRENT_BLOCK_MAJOR_VERSION
+#define BLOCK_MINOR_VERSION_GENESIS                     CURRENT_BLOCK_MINOR_VERSION
 
 static_assert(CURRENCY_MINER_TX_MAX_OUTS <= CURRENCY_TX_MAX_ALLOWED_OUTS, "Miner tx must obey normal tx max outs limit");
 static_assert(PREMINE_AMOUNT / WALLET_MAX_ALLOWED_OUTPUT_AMOUNT < CURRENCY_MINER_TX_MAX_OUTS, "Premine can't be divided into reasonable number of outs");
-static_assert(WALLET_KDF_ROMIX_N_LOG2 <= WALLET_KDF_ROMIX_N_LOG2_MAX, "Default wallet KDF cost must fit the wallet-file load policy");
 
 #define CURRENCY_RELAY_TXS_MAX_COUNT                    5
-
-#ifdef FORK_DEVNET
-  #define WALLET_ASSETS_WHITELIST_URL                     ""
-#elif !defined(TESTNET)
-  #define WALLET_ASSETS_WHITELIST_URL                     "https://api.zano.org/assets_whitelist.json"
-#else
-  #define WALLET_ASSETS_WHITELIST_URL                     "https://api.zano.org/assets_whitelist_testnet.json"
-#endif
-
-
-#define WALLET_ASSETS_WHITELIST_VALIDATION_PUBLIC_KEY   "" //TODO@#@

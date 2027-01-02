@@ -1,3 +1,4 @@
+#include <cstring>
 // Copyright (c) 2014-2018 Zano Project
 // Copyright (c) 2014-2018 The Louisdor Project
 // Copyright (c) 2012-2013 The Cryptonote developers
@@ -12,6 +13,7 @@
 #include "account.h"
 #include "warnings.h"
 #include "crypto/crypto.h"
+#include "crypto/native_aead.h"
 #include "currency_core/currency_format_utils.h"
 #include "common/mnemonic-encoding.h"
 
@@ -65,17 +67,6 @@ namespace currency
     return m_keys;
   }
   //-----------------------------------------------------------------
-  void account_base::crypt_with_pass(const void* scr_data, std::size_t src_length, void* dst_data, const std::string& password)
-  {
-    crypto::chacha_key key{};
-    crypto::generate_chacha_key_legacy(password, key);
-    crypto::hash pass_hash = crypto::cn_fast_hash(password.data(), password.size());
-    crypto::chacha_iv iv{};
-    static_assert(sizeof(pass_hash) >= sizeof(iv), "Invalid configuration: hash size is less than keys_file_data.iv");
-    iv = *((crypto::chacha_iv*)&pass_hash);
-    crypto::chacha8(scr_data, src_length, key, iv, (char*)dst_data);
-  }
-  //-----------------------------------------------------------------
   std::string account_base::get_seed_phrase(const std::string& password) const
   {
     if (m_keys_seed_binary.empty())
@@ -88,15 +79,9 @@ namespace currency
     if (keys_seed_binary.empty())
       return "";
 
-    std::vector<unsigned char> processed_seed_binary = keys_seed_binary;
-    if (!password.empty())
-    {
-      CHECK_AND_ASSERT_THROW_MES(currency::validate_password(password), "seed phrase password contains invalid characters, seed phrase cannot be created with such a password");
-      //encrypt seed phrase binary data
-      crypt_with_pass(&keys_seed_binary[0], keys_seed_binary.size(), &processed_seed_binary[0], password);      
-    }
+    CHECK_AND_ASSERT_THROW_MES(keys_seed_binary.size() == BRAINWALLET_DEFAULT_SEED_SIZE, "Invalid native seed size");
+    CHECK_AND_ASSERT_THROW_MES(password.empty() || currency::validate_password(password), "Invalid seed password characters");
 
-    std::string keys_seed_text = tools::mnemonic_encoding::binary2text(processed_seed_binary);
     std::string timestamp_word = currency::get_word_from_timestamp(m_creation_timestamp, !password.empty());
 
     // floor creation time to WALLET_BRAIN_DATE_QUANTUM to make checksum calculation stable
@@ -123,7 +108,17 @@ namespace currency
     uint32_t auditable_flag_and_checksum = (auditable_flag & 1) | (checksum << 1);
     std::string auditable_flag_and_checksum_word = tools::mnemonic_encoding::word_by_num(auditable_flag_and_checksum);
 
-    return keys_seed_text + " " + timestamp_word + " " + auditable_flag_and_checksum_word;
+    std::vector<unsigned char> processed_seed_binary = keys_seed_binary;
+    if (!password.empty())
+    {
+      static_assert((BRAINWALLET_DEFAULT_SEED_SIZE + crypto::native_aead::salt_size + crypto::native_aead::overhead) / 4 * 3 + 2 == PROTECTED_SEED_PHRASE_WORDS_COUNT);
+      std::string encrypted;
+      CHECK_AND_ASSERT_THROW_MES(crypto::native_aead::seal_seed(
+        std::string_view(reinterpret_cast<const char*>(keys_seed_binary.data()), keys_seed_binary.size()),
+        password, timestamp_word + " " + auditable_flag_and_checksum_word, encrypted), "Failed to encrypt native seed backup");
+      processed_seed_binary.assign(encrypted.begin(), encrypted.end());
+    }
+    return tools::mnemonic_encoding::binary2text(processed_seed_binary) + " " + timestamp_word + " " + auditable_flag_and_checksum_word;
   }
   //-----------------------------------------------------------------
   std::string account_base::get_tracking_seed() const
@@ -150,95 +145,58 @@ namespace currency
     std::string seed_phrase = epee::string_tools::trim(seed_phrase_);
     boost::split(words, seed_phrase, boost::is_space(), boost::token_compress_on);
     
-    std::string keys_seed_text, timestamp_word, auditable_flag_and_checksum_word;
-    if (words.size() == SEED_PHRASE_V1_WORDS_COUNT)
-    {
-      // 24 seed words + one timestamp word = 25 total
-      timestamp_word = words.back();
-      words.erase(--words.end());
-      keys_seed_text = boost::algorithm::join(words, " ");
-    }
-    else if (words.size() == SEED_PHRASE_V2_WORDS_COUNT)
-    {
-      // 24 seed words + one timestamp word + one flags & checksum = 26 total
-      auditable_flag_and_checksum_word = words.back();
-      words.erase(--words.end());
-      timestamp_word = words.back();
-      words.erase(--words.end());
-      keys_seed_text = boost::algorithm::join(words, " ");
-    }
-    else
-    {
-      LOG_ERROR("Invalid seed words count: " << words.size());
-      return false;
-    }
-    
-    uint64_t auditable_flag_and_checksum = UINT64_MAX;
-    if (!auditable_flag_and_checksum_word.empty())
-    {
-      try {
-        auditable_flag_and_checksum = tools::mnemonic_encoding::num_by_word(auditable_flag_and_checksum_word);
-      }
-      catch (...)
-      {
-        return false;
-      }
-      
-    }
-      
+    const bool protected_format = words.size() == PROTECTED_SEED_PHRASE_WORDS_COUNT;
+    CHECK_AND_ASSERT_MES(words.size() == SEED_PHRASE_WORDS_COUNT || protected_format, false,
+      "Native seed backup must contain 26 unprotected or 62 protected words");
+    const std::string flags_word = words.back();
+    words.pop_back();
+    const std::string timestamp_word = words.back();
+    words.pop_back();
+    const std::string keys_seed_text = boost::algorithm::join(words, " ");
 
-    std::vector<unsigned char> keys_seed_binary = tools::mnemonic_encoding::text2binary(keys_seed_text);
-    std::vector<unsigned char> keys_seed_processed_binary = keys_seed_binary;
-
-
+    uint64_t flags_and_checksum = 0, timestamp = 0;
     bool has_password = false;
-    try {
-      m_creation_timestamp = get_timestamp_from_word(timestamp_word, has_password);
-    }
-    catch (...)
+    try
     {
-      return false;
+      flags_and_checksum = tools::mnemonic_encoding::num_by_word(flags_word);
+      timestamp = get_timestamp_from_word(timestamp_word, has_password);
     }
-    //double check is password setting from timestamp word match with passed parameters
-    CHECK_AND_ASSERT_MES(has_password != seed_password.empty(), false, "Seed phrase password wrong interpretation");
-    if (has_password)
+    catch (...) { return false; }
+    CHECK_AND_ASSERT_MES(has_password == protected_format && has_password != seed_password.empty(), false,
+      "Seed format/password mismatch; regenerate obsolete protected backups with the previous wallet");
+
+    std::vector<unsigned char> keys_seed_processed_binary = tools::mnemonic_encoding::text2binary(keys_seed_text);
+    CHECK_AND_ASSERT_MES(!keys_seed_processed_binary.empty() &&
+      tools::mnemonic_encoding::binary2text(keys_seed_processed_binary) == keys_seed_text, false, "Invalid native seed words");
+    if (protected_format)
     {
-      CHECK_AND_ASSERT_MES(!seed_password.empty(), false, "Seed phrase password wrong interpretation: internal error");
-      crypt_with_pass(&keys_seed_binary[0], keys_seed_binary.size(), &keys_seed_processed_binary[0], seed_password);
+      std::string clear;
+      CHECK_AND_ASSERT_MES(crypto::native_aead::open_seed(
+        std::string_view(reinterpret_cast<const char*>(keys_seed_processed_binary.data()), keys_seed_processed_binary.size()),
+        seed_password, timestamp_word + " " + flags_word, clear), false, "Seed authentication failed");
+      keys_seed_processed_binary.assign(clear.begin(), clear.end());
+      OPENSSL_cleanse(clear.data(), clear.size());
     }
+    CHECK_AND_ASSERT_MES(keys_seed_processed_binary.size() == BRAINWALLET_DEFAULT_SEED_SIZE, false, "Invalid seed size");
 
-    CHECK_AND_ASSERT_MES(keys_seed_processed_binary.size(), false, "text2binary failed to convert the given text"); // don't prints event incorrect seed into the log for security
-
-    bool auditable_flag = false;
-
-    // check the checksum if checksum word provided
-    if (auditable_flag_and_checksum != UINT64_MAX)
-    {
-      auditable_flag = (auditable_flag_and_checksum & 1) != 0; // auditable flag is the lower 1 bit
-      uint16_t checksum = static_cast<uint16_t>(auditable_flag_and_checksum >> 1); // checksum -- everything else
-      constexpr uint16_t checksum_max = tools::mnemonic_encoding::NUMWORDS >> 1; // maximum value of checksum
-      std::string binary_for_check_sum((const char*)&keys_seed_processed_binary[0], keys_seed_processed_binary.size());
-      binary_for_check_sum.append(seed_password);
-      crypto::hash h = crypto::cn_fast_hash(binary_for_check_sum.data(), binary_for_check_sum.size());
-      *reinterpret_cast<uint64_t*>(&h) = m_creation_timestamp;
-      h = crypto::cn_fast_hash(&h, sizeof h);
-      uint64_t h_64 = *reinterpret_cast<uint64_t*>(&h);
-      uint16_t checksum_calculated = h_64 % (checksum_max + 1);
-      
-      if (checksum_calculated == checksum_max) // workaround for incorrect checksum calculation (trying to keep the whole scheme untouched) -- sowle
-        checksum_calculated = 0;
-
-      if (checksum != checksum_calculated)
-      {
-        LOG_PRINT_L0("seed phase has invalid checksum: " << checksum_calculated << ", while " << checksum << " is expected, check your words");
-        return false;
-      }      
-    }
+    const bool auditable_flag = (flags_and_checksum & 1) != 0;
+    const uint16_t checksum = static_cast<uint16_t>(flags_and_checksum >> 1);
+    constexpr uint16_t checksum_max = tools::mnemonic_encoding::NUMWORDS >> 1;
+    std::string binary_for_check_sum(reinterpret_cast<const char*>(keys_seed_processed_binary.data()), keys_seed_processed_binary.size());
+    binary_for_check_sum.append(seed_password);
+    crypto::hash h = crypto::cn_fast_hash(binary_for_check_sum.data(), binary_for_check_sum.size());
+    *reinterpret_cast<uint64_t*>(&h) = timestamp;
+    h = crypto::cn_fast_hash(&h, sizeof h);
+    const uint64_t h_64 = *reinterpret_cast<uint64_t*>(&h);
+    uint16_t calculated = h_64 % (checksum_max + 1);
+    if (calculated == checksum_max) calculated = 0;
+    CHECK_AND_ASSERT_MES(checksum == calculated, false, "Invalid native seed checksum");
 
     bool r = restore_keys(keys_seed_processed_binary);
     CHECK_AND_ASSERT_MES(r, false, "restore_keys failed");
 
     m_keys_seed_binary = keys_seed_processed_binary;
+    m_creation_timestamp = timestamp;
 
     if (auditable_flag)
       m_keys.account_address.flags |= ACCOUNT_PUBLIC_ADDRESS_FLAG_AUDITABLE;
@@ -292,26 +250,13 @@ namespace currency
         return false;
     }
 
-    std::string timestamp_word;
-    if (words.size() == SEED_PHRASE_V1_WORDS_COUNT)
-    {
-      // 24 seed words + one timestamp word = 25 total
-      timestamp_word = words.back();
-    }
-    else if (words.size() == SEED_PHRASE_V2_WORDS_COUNT)
-    {
-      // 24 seed words + one timestamp word + one flags & checksum = 26 total
-      words.erase(--words.end());
-      timestamp_word = words.back();
-    }
-    else
-    {
+    const bool protected_format = words.size() == PROTECTED_SEED_PHRASE_WORDS_COUNT;
+    if (words.size() != SEED_PHRASE_WORDS_COUNT && !protected_format)
       return false;
-    }
-
-    get_timestamp_from_word(timestamp_word, is_password_protected);
-
-    return true;
+    words.pop_back();
+    try { get_timestamp_from_word(words.back(), is_password_protected); }
+    catch (...) { return false; }
+    return is_password_protected == protected_format;
   }
   //-----------------------------------------------------------------
   bool account_base::restore_from_tracking_seed(const std::string& tracking_seed)

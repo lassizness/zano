@@ -17,7 +17,6 @@ DISABLE_VS_WARNINGS(4503)
 
 #include "console_handler.h"
 #include "p2p/net_node.h"
-#include "currency_core/checkpoints_create.h"
 #ifndef MOBILE_WALLET_BUILD
   #include "currency_core/currency_core.h"
   #include "currency_core/bc_offers_service.h"
@@ -26,7 +25,6 @@ DISABLE_VS_WARNINGS(4503)
   #include "core_fast_rpc_proxy.h"
 #endif
 //#include "daemon/daemon_commands_handler.h"
-//#include "common/miniupnp_helper.h"
 #include "view_iface.h"
 #include "wallet2.h"
 #include "wallet_id_adapter.h"
@@ -109,12 +107,6 @@ public:
   std::string get_wallet_info(uint64_t wallet_id, view::wallet_info& wi);
   std::string get_wallet_info_unlocked(uint64_t wallet_id, view::wallet_info& wi);
   std::string get_wallet_info_extra(uint64_t wallet_id, view::wallet_info_extra& wi);
-  std::string get_contracts(size_t wallet_id, std::vector<tools::wallet_public::escrow_contract_details>& contracts);
-  std::string create_proposal(const view::create_proposal_param_gui& cpp);
-  std::string accept_proposal(size_t wallet_id, const crypto::hash& contract_id);
-  std::string release_contract(size_t wallet_id, const crypto::hash& contract_id, const std::string& contract_over_type);
-  std::string request_cancel_contract(size_t wallet_id, const crypto::hash& contract_id, uint64_t fee, uint64_t expiration_period);
-  std::string accept_cancel_contract(size_t wallet_id, const crypto::hash& contract_id);
   
   std::string get_connectivity_status();
   std::string get_wallet_info(wallet_vs_options& w, view::wallet_info& wi);
@@ -140,7 +132,6 @@ public:
   std::string get_wallet_restore_info(uint64_t wallet_id, std::string& seed_phrase, const std::string& seed_password);
   std::string backup_wallet(uint64_t wallet_id, const std::wstring& path);
   std::string reset_wallet_password(uint64_t wallet_id, const std::string& pass);
-  std::string use_whitelisting(uint64_t wallet_id, bool use);
   std::string is_wallet_password_valid(uint64_t wallet_id, const std::string& pass);
   std::string create_ionic_swap_proposal(uint64_t wallet_id, const tools::wallet_public::create_ionic_swap_proposal_request& proposal, std::string& result_proposal_hex);
   std::string get_ionic_swap_proposal_info(uint64_t wallet_id, std::string&raw_tx_template_hex, tools::wallet_public::ionic_swap_proposal_info& proposal);
@@ -171,7 +162,6 @@ public:
   void subscribe_to_core_events(currency::i_core_event_handler* pevents_handler);
   //void unsubscribe_to_core_events();
 #endif
-  void get_gui_options(view::gui_options& opt);
   std::string get_wallet_log_prefix(size_t wallet_id) const;
   bool is_qt_logs_enabled() const { return m_qt_logs_enbaled; }
   std::string get_qt_dev_tools_option() const { return m_qt_dev_tools; }
@@ -259,7 +249,6 @@ private:
 
   std::string m_daemon_address;
   std::string m_data_dir;
-  view::gui_options m_ui_opt;
   
 #ifndef MOBILE_WALLET_BUILD
   //daemon stuff
@@ -277,7 +266,6 @@ private:
 
   bool m_remote_node_mode;
   bool m_qt_logs_enbaled;
-  //bool m_allow_legacy_payment_id_size;
   std::string m_qt_dev_tools;
   std::atomic<bool> m_is_pos_allowed;
   std::atomic<bool> m_use_tor;

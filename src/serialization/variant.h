@@ -13,11 +13,18 @@
 #include <boost/mpl/front.hpp>
 #include <boost/mpl/pop_front.hpp>
 #include "serialization.h"
+#include <type_traits>
 
 template <class Archive, class T>
 struct variant_serialization_traits
 {
 };
+
+// A variant may restrict its wire alternatives while its internal type is
+// being simplified. Unrelated archive variants retain their usual behavior.
+template <class Variant, class T>
+struct variant_wire_allowed : std::true_type {};
+
 
 template <class Archive, class Variant, class TBegin, class TEnd>
 struct variant_reader
@@ -28,16 +35,23 @@ struct variant_reader
 
   static inline bool read(Archive &ar, Variant &v, variant_tag_type t)
   {
-    if (variant_serialization_traits<Archive, current_type>::get_tag() == t) {
+    if constexpr (!variant_wire_allowed<Variant, current_type>::value)
+    {
+      // The internal alternative has no wire tag in this protocol.
+      return variant_reader<Archive, Variant, TNext, TEnd>::read(ar, v, t);
+    }
+    else
+    {
+      if (variant_serialization_traits<Archive, current_type>::get_tag() != t)
+        return variant_reader<Archive, Variant, TNext, TEnd>::read(ar, v, t);
+
       current_type x;
-      if(!::do_serialize(ar, x))
+      if (!::do_serialize(ar, x))
       {
         ar.stream().setstate(std::ios::failbit);
         return false;
       }
       v = x;
-    } else {
-      return variant_reader<Archive, Variant, TNext, TEnd>::read(ar, v, t);
     }
     return true;
   }
@@ -93,15 +107,23 @@ struct serializer<Archive<true>, boost::variant<BOOST_VARIANT_ENUM_PARAMS(T)>>
     template <class T>
     bool operator ()(T &rv) const
     {
-      ar.begin_variant();
-      ar.write_variant_tag(variant_serialization_traits<Archive<true>, T>::get_tag());
-      if(!::do_serialize(ar, rv))
+      if constexpr (!variant_wire_allowed<variant_type, T>::value)
       {
         ar.stream().setstate(std::ios::failbit);
         return false;
       }
-      ar.end_variant();
-      return true;
+      else
+      {
+        ar.begin_variant();
+        ar.write_variant_tag(variant_serialization_traits<Archive<true>, T>::get_tag());
+        if(!::do_serialize(ar, rv))
+        {
+          ar.stream().setstate(std::ios::failbit);
+          return false;
+        }
+        ar.end_variant();
+        return true;
+      }
     }
   };
 

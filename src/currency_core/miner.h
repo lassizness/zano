@@ -7,9 +7,7 @@
 
 #pragma once 
 
-#if defined(TESTNET) || defined(FORK_DEVNET)
 #define CPU_MINING_ENABLED // Local CPU mining on development networks only.
-#endif
 
 #include <boost/atomic.hpp>
 #include <boost/program_options.hpp>

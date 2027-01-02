@@ -207,11 +207,6 @@ namespace currency
         return true;
       }
 
-      if (in_v.type() == typeid(txin_to_key))
-      {
-        result = boost::get<txin_to_key>(in_v).k_image;
-        return true;
-      }
     }
     catch(...)
     {
@@ -227,8 +222,6 @@ namespace currency
     if (in_v.type() == typeid(txin_zc_input))
       return boost::get<txin_zc_input>(in_v).k_image;
 
-    if (in_v.type() == typeid(txin_to_key))
-      return boost::get<txin_to_key>(in_v).k_image;
     
     CHECK_AND_ASSERT_THROW_MES(false, "[get_key_image_from_txin_v] Wrong type: " << in_v.type().name());
   }
@@ -239,8 +232,6 @@ namespace currency
     if (in_v.type() == typeid(txin_zc_input))
       return boost::get<txin_zc_input>(in_v).key_offsets;
 
-    if (in_v.type() == typeid(txin_to_key))
-      return boost::get<txin_to_key>(in_v).key_offsets;
     
     CHECK_AND_ASSERT_THROW_MES(false, "[get_key_offsets_from_txin_v] Wrong type: " << in_v.type().name());
   }
@@ -250,15 +241,6 @@ namespace currency
   {
     try
     {
-      if (out_v.type() == typeid(tx_out_bare))
-      {
-        const tx_out_bare& ob = boost::get<tx_out_bare>(out_v);
-        if (ob.target.type() == typeid(txout_to_key))
-        {
-          result = boost::get<txout_to_key>(ob.target).mix_attr;
-          return true;
-        }
-      }
     
       if (out_v.type() == typeid(tx_out_zarcanum))
       {
@@ -279,15 +261,6 @@ namespace currency
   {
     try
     {
-      if (out_v.type() == typeid(tx_out_bare))
-      {
-        const txout_target_v& target_v = boost::get<tx_out_bare>(out_v).target;
-        if (target_v.type() == typeid(txout_to_key))
-        {
-          result = boost::get<txout_to_key>(target_v).key;
-          return true;
-        }
-      }
       
       if (out_v.type() == typeid(tx_out_zarcanum))
       {
@@ -303,73 +276,22 @@ namespace currency
     return false;
   }
   //---------------------------------------------------------------
-  inline bool compare_variant_by_types(const txin_gateway& left, const txin_gateway& right)
-  {
-    return (left.gateway_addr < right.gateway_addr);
-  }
-  //---------------------------------------------------------------
-  inline bool compare_variant_by_types(const txin_multisig& left, const txin_multisig& right)
-  {
-    return (left.multisig_out_id < right.multisig_out_id);
-  }
-  //---------------------------------------------------------------
-  inline bool compare_variant_by_types(const txin_gen& left, const txin_gen& right)
-  {
-    //actually this should never happen, should we` leave it in case it happen in unit tests? @sowle 
-    return (left.height < right.height);
-  }
-  //---------------------------------------------------------------
-  template<typename type_with_kimage_t>
-  bool compare_variant_by_types(const type_with_kimage_t& left, const type_with_kimage_t& right)
-  {
-    return (left.k_image < right.k_image);
-  }
-  //---------------------------------------------------------------
-  template<typename t_type_left, typename t_type_right>
-  bool compare_variant_by_types(const t_type_left& left, const t_type_right& right)
-  {
-    if (typeid(t_type_left) == typeid(t_type_right))
-    {
-      ASSERT_MES_AND_THROW("[compare_varian_by_types] Left and Right types matched type " << typeid(t_type_left).name());
-    }
-    typedef binary_archive<true> bin_archive;
-    typedef variant_serialization_traits<bin_archive, t_type_left> traits_left;
-    typedef variant_serialization_traits<bin_archive, t_type_right> traits_right;
-    return (traits_left::get_tag() < traits_right::get_tag());
-  }
-  //---------------------------------------------------------------
-  template<typename t_type_left>
-  struct right_visitor : public boost::static_visitor<bool>
-  {
-    const t_type_left& m_rleft;
-
-    right_visitor(const t_type_left& left) : m_rleft(left)
-    {}
-    
-    template<typename t_type_right>
-    bool operator()(const t_type_right& right)const
-    {
-      return compare_variant_by_types(m_rleft, right);
-    }
-  };
-
-  struct left_visitor : public boost::static_visitor<bool>
-  {
-    const txin_v& m_rright;
-
-    left_visitor(const txin_v& right) : m_rright(right)
-    {}
-    template<typename t_type_left>
-    bool operator()(const t_type_left& left)const
-    {
-      return boost::apply_visitor(right_visitor<t_type_left>(left), m_rright);
-    }
-  };
-  //---------------------------------------------------------------
   inline bool less_txin_v(const txin_v& left, const txin_v& right)
   {
-    //predefined type hierarchy based on it's tags defined in currency_basic.h, call compare_variant_by_types via 2-level visitor
-    return boost::apply_visitor(left_visitor(right), left);
+    const auto* l_gen = boost::get<txin_gen>(&left);
+    const auto* r_gen = boost::get<txin_gen>(&right);
+    const auto* l_zc = boost::get<txin_zc_input>(&left);
+    const auto* r_zc = boost::get<txin_zc_input>(&right);
+    CHECK_AND_ASSERT_THROW_MES((l_gen || l_zc) && (r_gen || r_zc),
+      "Unsupported native input in canonical ordering");
+    // Generation precedes confidential spends; spends retain key-image order.
+    if (l_gen && r_gen)
+      return l_gen->height < r_gen->height;
+    if (l_gen)
+      return true;
+    if (r_gen)
+      return false;
+    return l_zc->k_image < r_zc->k_image;
   }
   //---------------------------------------------------------------
   template<typename variant_container_t>
@@ -480,7 +402,6 @@ namespace currency
 
   //---------------------------------------------------------------
   size_t get_object_blobsize(const transaction& t);
-  size_t get_object_blobsize_legacy(const transaction& t, uint64_t prefix_blob_size);
 
 
   inline

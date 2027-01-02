@@ -60,10 +60,6 @@ namespace currency
     m_critical_error_handler = handler;
   }
   //-----------------------------------------------------------------------------------
-  bool core::set_checkpoints(checkpoints&& chk_pts)
-  {
-    return m_blockchain_storage.set_checkpoints(std::move(chk_pts));
-  }
   //-----------------------------------------------------------------------------------
   void core::init_options(boost::program_options::options_description& desc)
   {
@@ -96,13 +92,9 @@ namespace currency
   //-----------------------------------------------------------------------------------------------
   uint64_t core::get_current_tx_version() const
   {
-    return get_tx_version(m_blockchain_storage.get_current_blockchain_size(), m_blockchain_storage.get_core_runtime_config().hard_forks);
+    return CURRENT_TRANSACTION_VERSION;
   }
   //-----------------------------------------------------------------------------------------------
-  size_t core::get_current_hardfork_id() const
-  {
-    return m_blockchain_storage.get_current_hardfork_id();
-  }
   //-----------------------------------------------------------------------------------------------
   uint64_t core::get_top_block_height() const
   {
@@ -164,7 +156,7 @@ namespace currency
     uint64_t available_space = 0;
     CHECK_AND_ASSERT_MES(!check_if_free_space_critically_low(&available_space), false, "free space in data folder is critically low: " << std::fixed << available_space / (1024 * 1024) << " MB");
 
-    r = m_mempool.init(m_config_folder, vm);
+    r = m_mempool.init(m_config_folder);
     CHECK_AND_ASSERT_MES(r, false, "Failed to initialize memory pool");
 
     r = m_blockchain_storage.init(m_config_folder, vm);
@@ -349,10 +341,6 @@ namespace currency
     return m_blockchain_storage.get_total_transactions();
   }
   //-----------------------------------------------------------------------------------------------
-  bool core::get_outs(uint64_t amount, std::list<crypto::public_key>& pkeys)
-  {
-    return m_blockchain_storage.get_outs(amount, pkeys);
-  }
   //-----------------------------------------------------------------------------------------------
   bool core::add_new_tx(const transaction& tx, const crypto::hash& tx_hash, size_t blob_size, tx_verification_context& tvc, bool kept_by_block)
   {
@@ -375,7 +363,7 @@ namespace currency
   //-----------------------------------------------------------------------------------------------
   bool core::get_block_template(block& b, const account_public_address& adr, const account_public_address& stakeholder_address, wide_difficulty_type& diffic, uint64_t& height, const blobdata& ex_nonce, bool pos, const pos_entry& pe)
   {
-    return m_blockchain_storage.create_block_template(adr, stakeholder_address, ex_nonce, pos, pe, nullptr, b, diffic, height);
+    return m_blockchain_storage.create_block_template(adr, stakeholder_address, ex_nonce, pos, pe, b, diffic, height);
   }
   //-----------------------------------------------------------------------------------------------
   bool core::get_block_template(const create_block_template_params& params, create_block_template_response& resp)
@@ -403,15 +391,8 @@ namespace currency
     m_blockchain_storage.print_blockchain_index();
   }
   //-----------------------------------------------------------------------------------------------
-  void core::print_blockchain_outs(const std::string& file)
-  {
-    m_blockchain_storage.print_blockchain_outs(file);
-  }
   //-----------------------------------------------------------------------------------------------
-  bool core::get_random_outs_for_amounts(const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::request& req, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::response& res)
-  {
-    return m_blockchain_storage.get_random_outs_for_amounts(req, res);
-  }
+
   //-----------------------------------------------------------------------------------------------
   bool core::get_tx_outputs_gindexs(const crypto::hash& tx_id, std::vector<uint64_t>& indexs)
   {
@@ -564,19 +545,6 @@ namespace currency
       if (r && bvc.m_added_to_main_chain)
       {
         uint64_t h = get_block_height(b);
-        if (h > 0)
-        {
-          auto& crc = m_blockchain_storage.get_core_runtime_config();
-          size_t hardfork_id_for_prev_block = crc.hard_forks.get_the_most_recent_hardfork_id_for_height(h);
-          size_t hardfork_id_for_curr_block = crc.hard_forks.get_the_most_recent_hardfork_id_for_height(h + 1);
-          if (hardfork_id_for_prev_block != hardfork_id_for_curr_block)
-          {
-            LOG_PRINT_GREEN("Hardfork " << hardfork_id_for_curr_block << " has been activated after the block at height " << h, LOG_LEVEL_0);
-            m_blockchain_storage.on_hardfork_activated(hardfork_id_for_curr_block);
-            m_pprotocol->on_hardfork_activated(hardfork_id_for_curr_block);
-          }
-        }
-
         if (h == m_stop_after_height)
         {
           LOG_PRINT_YELLOW("Reached block " << h << ", the daemon will now stop as requested", LOG_LEVEL_0);

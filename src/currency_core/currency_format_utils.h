@@ -22,7 +22,6 @@
 #include "crypto/hash.h"
 #include "difficulty.h"
 #include "rpc/core_rpc_server_commands_defs.h"
-#include "bc_payments_id_service.h"
 #include "bc_attachments_helpers_basic.h"
 #include "blockchain_storage_basic.h"
 #include "currency_format_utils_blocks.h"
@@ -30,24 +29,17 @@
 #include "core_runtime_config.h"
 #include "wallet/wallet_public_structs_defs.h"
 #include "bc_attachments_helpers.h"
-#include "bc_payments_id_service.h"
 #include "bc_offers_service_basic.h"
 
 
 // ------ get_tx_type_definition -------------
-#define       GUI_TX_TYPE_NORMAL                  0
-#define       GUI_TX_TYPE_PUSH_OFFER              1
-#define       GUI_TX_TYPE_UPDATE_OFFER            2
-#define       GUI_TX_TYPE_CANCEL_OFFER            3
-#define       GUI_TX_TYPE_NEW_ALIAS               4
-#define       GUI_TX_TYPE_UPDATE_ALIAS            5
-#define       GUI_TX_TYPE_COIN_BASE               6
-#define       GUI_TX_TYPE_ESCROW_PROPOSAL         7
-#define       GUI_TX_TYPE_ESCROW_TRANSFER         8
-#define       GUI_TX_TYPE_ESCROW_RELEASE_NORMAL   9
-#define       GUI_TX_TYPE_ESCROW_RELEASE_BURN     10
-#define       GUI_TX_TYPE_ESCROW_CANCEL_PROPOSAL  11
-#define       GUI_TX_TYPE_ESCROW_RELEASE_CANCEL   12
+#define       WALLET_TX_TYPE_NORMAL                  0
+#define       WALLET_TX_TYPE_PUSH_OFFER              1
+#define       WALLET_TX_TYPE_UPDATE_OFFER            2
+#define       WALLET_TX_TYPE_CANCEL_OFFER            3
+#define       WALLET_TX_TYPE_NEW_ALIAS               4
+#define       WALLET_TX_TYPE_UPDATE_ALIAS            5
+#define       WALLET_TX_TYPE_COIN_BASE               6
 
 
 
@@ -65,7 +57,6 @@ namespace currency
     std::string m_user_data_blob;
     extra_attachment_info m_attachment_info;
     asset_descriptor_operation m_asset_operation;
-    std::optional<gateway_address_descriptor_operation> m_opt_gateway_address_operation;
   };
 
   //---------------------------------------------------------------------------------------------------------------
@@ -142,21 +133,18 @@ namespace currency
 
   struct finalize_tx_param
   {
-    uint64_t unlock_time;
     std::vector<currency::extra_v> extra;
     std::vector<currency::attachment_v> attachments;
     currency::account_public_address crypt_address;
     uint8_t tx_outs_attr;
     bool shuffle;
     uint8_t flags;
-    crypto::hash multisig_id;
     std::vector<currency::tx_source_entry> sources;
     std::vector<uint64_t> selected_transfers;
     std::vector<currency::tx_destination_entry> prepared_destinations;
     uint64_t expiration_time;
     crypto::public_key spend_pub_key;  // only for validations
-    uint64_t tx_version;
-    size_t tx_hardfork_id = 0;
+    uint64_t tx_version = CURRENT_TRANSACTION_VERSION;
     uint64_t mode_separate_fee = 0;
     
     epee::misc_utils::events_dispatcher* pevents_dispatcher = nullptr;
@@ -167,21 +155,18 @@ namespace currency
 
 
     BEGIN_SERIALIZE_OBJECT()
-      FIELD(unlock_time)
       FIELD(extra)
       FIELD(attachments)
       FIELD(crypt_address)
       FIELD(tx_outs_attr)
       FIELD(shuffle)
       FIELD(flags)
-      FIELD(multisig_id)
       FIELD(sources)
       FIELD(selected_transfers)
       FIELD(prepared_destinations)
       FIELD(expiration_time)
       FIELD(spend_pub_key)
       FIELD(tx_version)
-      FIELD(tx_hardfork_id)
       FIELD(mode_separate_fee)
       if (flags & TX_FLAG_SIGNATURE_MODE_SEPARATE)
       {
@@ -196,7 +181,6 @@ namespace currency
     crypto::hash          tx_id;
     crypto::secret_key    one_time_key;
     finalize_tx_param     ftp;
-    std::string           htlc_origin;
     std::vector<serializable_pair<uint64_t, crypto::key_image>> outs_key_images; // pairs (out_index, key_image) for each change output
     crypto::key_derivation derivation;
     bool                  was_not_prepared = false; // true if tx was not prepared/created for some good reason (e.g. not enough outs for UTXO defragmentation tx). Because we decided not to throw exceptions for non-error cases. -- sowle
@@ -206,7 +190,6 @@ namespace currency
       FIELD(tx_id)
       FIELD(one_time_key)
       FIELD(ftp)
-      FIELD(htlc_origin)
       FIELD(outs_key_images)
       FIELD(derivation)
       FIELD(was_not_prepared)
@@ -272,7 +255,6 @@ namespace currency
   bool verify_asset_surjection_proof(const transaction& tx, const crypto::hash& tx_id) noexcept;
   bool generate_tx_balance_proof(const crypto::hash& tx_id, const tx_generation_context& ogc, uint64_t block_reward_for_miner_tx, transaction& tx_to_add_proof_to);
   bool generate_zc_outs_range_proof(const crypto::hash& context_hash, const tx_generation_context& outs_gen_context, transaction& tx_to_add_proof_to);
-  bool check_tx_bare_balance(const transaction& tx, uint64_t additional_inputs_amount_and_fees_for_mining_tx = 0);
   bool check_tx_balance(const transaction& tx, const crypto::hash& tx_id, uint64_t additional_inputs_amount_and_fees_for_mining_tx = 0);
   bool validate_asset_operation_amount_commitment(asset_op_verification_context& context);
   
@@ -282,8 +264,6 @@ namespace currency
   bool validate_asset_meta_info(const std::string& meta_info_name);
   bool validate_asset_ticker_full_name_and_meta_info(const asset_descriptor_base& adb);
   void replace_asset_ticker_and_full_name_if_invalid(asset_descriptor_base& adb, const crypto::public_key& asset_id);
-  bool validate_gateway_descriptor_base_limits(const gateway_address_descriptor_base& gadb);
-  bool validate_gateway_descriptor_operation_limits(const gateway_address_descriptor_operation& gado);
 
   //---------------------------------------------------------------
   bool construct_miner_tx(size_t height, size_t median_size, const boost::multiprecision::uint128_t& already_generated_coins, 
@@ -295,7 +275,6 @@ namespace currency
                                                              uint64_t& block_reward_without_fee,
                                                              uint64_t& block_reward,
                                                              uint64_t tx_version,
-                                                             size_t tx_hadrfork_id,
                                                              const blobdata& extra_nonce            = blobdata(), 
                                                              size_t max_outs                        = CURRENCY_MINER_TX_MAX_OUTS, 
                                                              bool pos                               = false,
@@ -313,54 +292,13 @@ namespace currency
   bool validate_password(const std::string& password); // validates allowed character set only
   bool validate_password(const std::string& password, size_t min_length, size_t max_length);
   void get_attachment_extra_info_details(const std::vector<attachment_v>& attachment, extra_attachment_info& eai);
-  bool construct_tx(const account_keys& sender_account_keys, 
-    const std::vector<tx_source_entry>& sources, 
-    const std::vector<tx_destination_entry>& destinations, 
-    const std::vector<attachment_v>& attachments,
-    transaction& tx, 
-    uint64_t tx_version,
-    size_t tx_hardfork_id,
-    uint64_t unlock_time, 
-    uint8_t tx_outs_attr = CURRENCY_TO_KEY_OUT_RELAXED, 
-    bool shuffle = true);
 
-  bool construct_tx(const account_keys& sender_account_keys, 
-    const std::vector<tx_source_entry>& sources, 
-    const std::vector<tx_destination_entry>& destinations,
-    const std::vector<extra_v>& extra,
-    const std::vector<attachment_v>& attachments,
-    transaction& tx, 
-    uint64_t tx_version,
-    size_t tx_hardfork_id,
-    crypto::secret_key& one_time_secret_key,
-    uint64_t unlock_time,
-    uint8_t tx_outs_attr = CURRENCY_TO_KEY_OUT_RELAXED, 
-    bool shuffle = true,
-    uint64_t flags = 0);
 
-  bool construct_tx(const account_keys& sender_account_keys,
-    const std::vector<tx_source_entry>& sources,
-    const std::vector<tx_destination_entry>& destinations,
-    const std::vector<extra_v>& extra,
-    const std::vector<attachment_v>& attachments,
-    transaction& tx,
-    uint64_t tx_version,
-    size_t tx_hardfork_id,
-    crypto::secret_key& one_time_secret_key,
-    uint64_t unlock_time,
-    const account_public_address& crypt_account,
-    uint64_t expiration_time,
-    uint8_t tx_outs_attr = CURRENCY_TO_KEY_OUT_RELAXED,
-    bool shuffle = true,
-    uint64_t flags = 0);
 
-  uint64_t get_tx_version_and_hardfork_id(uint64_t tx_expected_block_height, const hard_forks_descriptor& hfd, size_t& tx_hardfork_id); // returns tx version and tx hardfork id based on the height of the block where the transaction is expected to be
-  uint64_t get_tx_version(uint64_t tx_expected_block_height, const hard_forks_descriptor& hfd); // returns tx version based on the height of the block where the transaction is expected to be
   bool construct_tx(const account_keys& sender_account_keys,  const finalize_tx_param& param, finalized_tx& result);
   bool get_or_calculate_asset_id(const asset_descriptor_operation& ado, crypto::point_t* p_result_point, crypto::public_key* p_result_pub_key);
   const asset_descriptor_base& get_native_coin_asset_descriptor();
 
-  bool sign_multisig_input_in_tx(currency::transaction& tx, size_t ms_input_index, const currency::account_keys& keys, const currency::transaction& source_tx, bool *p_is_input_fully_signed = nullptr);
 
   bool sign_extra_alias_entry(extra_alias_entry& ai, const crypto::public_key& pkey, const crypto::secret_key& skey);
   crypto::hash get_sign_buff_hash_for_alias_update(const extra_alias_entry& ai);
@@ -372,13 +310,9 @@ namespace currency
   bool add_tx_fee_amount_to_extra(transaction& tx, uint64_t fee, bool make_sure_its_unique = true);
   bool add_tx_extra_userdata(transaction& tx, const blobdata& extra_nonce);
 
-  crypto::hash get_multisig_out_id(const transaction& tx, size_t n);
   bool decode_output_data(const tx_out_zarcanum& zo, const crypto::key_derivation& derivation, const size_t output_index, uint64_t& decoded_amount, crypto::public_key& decoded_asset_id, crypto::scalar_t& amount_blinding_mask, crypto::scalar_t& asset_id_blinding_mask, uint64_t& decoded_payment_id, crypto::scalar_t* derived_h_ptr = nullptr);
-  bool decode_output_data(const tx_out_gateway& gwo, const crypto::key_derivation& derivation, const size_t output_index, uint64_t& decoded_payment_id, crypto::scalar_t* derived_h_ptr = nullptr);
 
   bool decode_output_amount_and_asset_id(const tx_out_zarcanum& zo, const crypto::key_derivation& derivation, const size_t output_index, uint64_t& decoded_amount, crypto::public_key& decoded_asset_id, crypto::scalar_t& amount_blinding_mask, crypto::scalar_t& asset_id_blinding_mask, crypto::scalar_t* derived_h_ptr = nullptr);
-  bool is_out_to_acc(const account_public_address& addr, const txout_to_key& out_key, const crypto::key_derivation& derivation, size_t output_index);
-  bool is_out_to_acc(const account_public_address& addr, const txout_multisig& out_multisig, const crypto::key_derivation& derivation, size_t output_index);
   bool is_out_to_acc(const account_public_address& addr, const tx_out_zarcanum& zo, const crypto::key_derivation& derivation, size_t output_index, uint64_t& decoded_amount, crypto::public_key& decoded_asset_id, crypto::scalar_t& amount_blinding_mask, crypto::scalar_t& asset_id_blinding_mask, uint64_t& decoded_payment_id);
   bool lookup_acc_outs(const account_keys& acc, const transaction& tx, const crypto::public_key& tx_pub_key, std::vector<wallet_out_info>& outs, crypto::key_derivation& derivation);
   bool lookup_acc_outs(const account_keys& acc, const transaction& tx, std::vector<wallet_out_info>& outs, crypto::key_derivation& derivation);
@@ -397,28 +331,20 @@ namespace currency
 
   std::string short_hash_str(const crypto::hash& h);
   bool is_mixattr_applicable_for_fake_outs_counter(uint64_t out_tx_version, uint8_t out_mix_attr, uint64_t fake_outputs_count, const core_runtime_config& rtc);
-  bool is_tx_spendtime_unlocked(uint64_t unlock_time, uint64_t current_blockchain_size, uint64_t current_time);
   crypto::key_derivation get_encryption_key_derivation(bool is_income, const transaction& tx, const account_keys& acc_keys);
   bool decrypt_payload_items(bool is_income, const transaction& tx, const account_keys& acc_keys, std::vector<payload_items_v>& decrypted_items);
   bool decrypt_payload_items(bool is_income, const transaction& tx, const account_keys& acc_keys, std::vector<payload_items_v>& decrypted_items, crypto::key_derivation& derivation);
   void encrypt_payload_items(transaction& tx, const account_keys& sender_keys, const account_public_address& destination_addr, const keypair& tx_random_key, crypto::key_derivation& derivation);
   void encrypt_payload_items(transaction& tx, const account_keys& sender_keys, const account_public_address& destination_addr, const keypair& tx_random_key);
   bool is_derivation_used_to_encrypt(const transaction& tx, const crypto::key_derivation& derivation);
-  bool is_address_like_wrapped(const std::string& addr);
   void load_wallet_transfer_info_flags(tools::wallet_public::wallet_transfer_info& x);
   uint64_t get_tx_type(const transaction& tx);
-  size_t get_multisig_out_index(const std::vector<tx_out_v>& outs);
-  size_t get_multisig_in_index(const std::vector<txin_v>& inputs);
 
-  uint64_t get_reward_from_miner_tx(const transaction& tx);
 
   //bool get_transaction_hash(const transaction& t, crypto::hash& res, size_t& blob_size);
   bool generate_genesis_block(block& bl);
   const crypto::hash& get_genesis_hash(bool need_to_set = false, const crypto::hash& h = null_hash);
   bool parse_and_validate_block_from_blob(const blobdata& b_blob, block& b);
-  uint64_t get_inputs_money_amount(const transaction& tx);
-  bool get_inputs_money_amount(const transaction& tx, uint64_t& money);
-  uint64_t get_outs_money_amount(const transaction& tx, const currency::account_keys& acc_keys_for_hidden_amounts = currency::null_acc_keys);
   bool check_inputs_types_supported(const transaction& tx);
   bool additional_inputs_types_validations(const transaction& tx);
   bool check_outs_valid(const transaction& tx);
@@ -434,9 +360,6 @@ namespace currency
   uint64_t get_alias_coast_from_fee(const std::string& alias, uint64_t fee_median);
   //const crypto::public_key get_offer_secure_key_by_index_from_tx(const transaction& tx, size_t index);
 
-  bool check_bare_money_overflow(const transaction& tx);
-  bool check_bare_outs_overflow(const transaction& tx);
-  bool check_bare_inputs_overflow(const transaction& tx);
   uint64_t get_block_height(const transaction& coinbase);
   uint64_t get_block_height(const block& b);
   std::vector<txout_ref_v> relative_output_offsets_to_absolute(const std::vector<txout_ref_v>& off);
@@ -446,18 +369,14 @@ namespace currency
 
   // prints amount in format "3.14", "0.0"
   std::string print_money_brief(uint64_t amount, size_t decimal_point = CURRENCY_DISPLAY_DECIMAL_POINT);
-  uint64_t get_block_timestamp_from_miner_tx_extra(const block& b); // remove this function after HF4 -- sowle
   uint64_t get_block_datetime(const block& b);
   void set_block_datetime(uint64_t datetime, block& b);
 
   bool addendum_to_hexstr(const std::vector<crypto::hash>& add, std::string& hex_buff);
   bool hexstr_to_addendum(const std::string& hex_buff, std::vector<crypto::hash>& add);
-  bool set_payment_id_to_tx(std::vector<attachment_v>& att, const std::string& payment_id, bool is_in_hardfork4 = false);
   bool add_padding_to_tx(transaction& tx, size_t count);
   bool is_service_tx(const transaction& tx);
   bool does_tx_have_only_mixin_inputs(const transaction& tx);
-  uint64_t get_hf4_inputs_key_offsets_count(const transaction& tx);
-  bool is_showing_sender_addres(const transaction& tx);
   bool check_native_coins_amount_burnt_in_outs(const transaction& tx, const uint64_t amount, uint64_t* p_amount_burnt = nullptr);
   std::string print_stake_kernel_info(const stake_kernel& sk);
   std::string dump_ring_sig_data(const crypto::hash& hash_for_sig, const crypto::key_image& k_image, const std::vector<const crypto::public_key*>& output_keys_ptrs, const std::vector<crypto::signature>& sig);
@@ -475,19 +394,16 @@ namespace currency
   size_t get_service_attachments_count_in_tx(const transaction& tx);
   bool fill_tx_rpc_outputs(tx_rpc_extended_info& tei, const transaction& tx, const transaction_chain_entry* ptce);
 
-  bool fill_block_rpc_details(block_rpc_extended_info& pei_rpc, const block_extended_info& bei_chain, const crypto::hash& h);
-  void append_per_block_increments_for_tx(const transaction& tx, std::unordered_map<uint64_t, uint32_t>& gindices);
+  bool fill_block_rpc_details(block_rpc_extended_info& pei_rpc, const block_extended_info& bei_chain, const crypto::hash& h, uint64_t reward, bool reward_known);
+  void append_per_block_increments_for_tx(const transaction& tx, uint64_t& count);
   std::string get_word_from_timestamp(uint64_t timestamp, bool use_password);
   uint64_t get_timestamp_from_word(std::string word, bool& password_used, const std::string& buff);
   uint64_t get_timestamp_from_word(std::string word, bool& password_used);
   uint64_t round_timestamp_to_brain_date_quantum(uint64_t timestamp);
   bool parse_vote(const std::string& buff, std::list<std::pair<std::string, bool>>& votes);
   void prepare_wti_decrypted_attachments(tools::wallet_public::wallet_transfer_info& wti, const std::vector<currency::payload_items_v>& decrypted_att);
-  bool validate_ado_update_allowed(const asset_descriptor_base& a, const asset_descriptor_base& b, bool hf6_active = false);
-  bool validate_ado_initial(const asset_descriptor_base& a, bool hf6_active = false);
-  bool gateway_prepare_wti(const currency::gateway_address_id_type& gw_id, const crypto::hash& tx_id, const crypto::secret_key& decrypt_key, tools::wallet_public::wallet_transfer_info& wti, const transaction_chain_entry& tx_chain_entry);
-  bool gateway_prepare_wti_public(const currency::gateway_address_id_type& gw_id, const crypto::hash& tx_id, tools::wallet_public::wallet_transfer_info& wti, const transaction_chain_entry& tx_chain_entry, bool& out_decrypt_as_income, bool& out_found);
-  bool gateway_decrypt_wti(const crypto::secret_key& view_secret_key, const currency::gateway_address_id_type& gw_id, tools::wallet_public::wallet_transfer_info& wti);
+  bool validate_ado_update_allowed(const asset_descriptor_base& a, const asset_descriptor_base& b);
+  bool validate_ado_initial(const asset_descriptor_base& a);
   void normalize_asset_operation_for_hashing(asset_descriptor_operation& op);
   crypto::hash get_signature_hash_for_asset_operation(const asset_descriptor_operation& ado);
 
@@ -496,11 +412,7 @@ namespace currency
   {
     static typename std::conditional<std::is_const<t_txin_v>::value, const std::vector<txin_etc_details_v>, std::vector<txin_etc_details_v> >::type stub;
 
-    if (in.type() == typeid(txin_to_key))
-      return boost::get<txin_to_key>(in).etc_details;
-    else if (in.type() == typeid(txin_multisig))
-      return boost::get<txin_multisig>(in).etc_details;
-    else if (in.type() == typeid(txin_zc_input))
+    if (in.type() == typeid(txin_zc_input))
       return boost::get<txin_zc_input>(in).etc_details;
     else
        return stub;
@@ -509,8 +421,6 @@ namespace currency
   template<typename out_t>
   inline bool is_out_burned(const out_t& out)           { CHECK_AND_ASSERT_THROW_MES(false, "incorrect out type: " << typeid(out).name()); }
   template<>
-  inline bool is_out_burned(const txout_to_key& o)      { return o.key == null_pkey; }
-  template<>
   inline bool is_out_burned(const tx_out_zarcanum& o)   { return o.stealth_address == null_pkey; }
   struct zz_is_out_burned_helper_visitor : boost::static_visitor<bool>
   {
@@ -518,11 +428,7 @@ namespace currency
     bool operator()(const T& v) const { return is_out_burned(v); }
   };
   template<>
-  inline bool is_out_burned(const txout_target_v& v)    { return boost::apply_visitor(zz_is_out_burned_helper_visitor(), v); }
-  template<>
   inline bool is_out_burned(const tx_out_v& v)          { return boost::apply_visitor(zz_is_out_burned_helper_visitor(), v); }
-  template<>
-  inline bool is_out_burned(const tx_out_bare& o)       { return is_out_burned(o.target); }
   
   template<class t_extra_container>
   bool add_attachments_info_to_extra(t_extra_container& extra_container, const std::vector<attachment_v>& attachments)
@@ -543,11 +449,11 @@ namespace currency
   size_t get_max_block_size();
   size_t get_max_tx_size();
   uint64_t get_block_reward(uint64_t height, size_t median_block_size, size_t current_block_size);
-  bool get_block_reward(bool is_pos, size_t median_size, size_t current_block_size, const boost::multiprecision::uint128_t& already_generated_coins, uint64_t &reward, uint64_t height);
+  bool get_block_reward(size_t median_size, size_t current_block_size, uint64_t &reward, uint64_t height);
   uint64_t get_base_block_reward(uint64_t height);
-  bool is_payment_id_size_ok(const payment_id_t& payment_id, bool allow_legacy_payment_id_size = true);
+  bool is_native_payment_id(const payment_id_t& payment_id);
+  payment_id_t generate_payment_id();
   std::string get_account_address_as_str(const account_public_address& addr, const payment_id_t& payment_id = payment_id_t{});
-  std::string get_account_address_as_str(const gateway_address_id_type& addr, const payment_id_t& payment_id = payment_id_t{});
   std::string get_account_address_as_str(const address_v& addr, const payment_id_t& payment_id = payment_id_t{});
   bool get_account_address_from_str(account_public_address& addr, const std::string& str);
   bool get_account_address_from_str(address_v& addr, const std::string& str);
@@ -576,13 +482,6 @@ namespace currency
   }
 
   //---------------------------------------------------------------
-  template<class tx_out_t>
-  bool is_out_to_acc(const account_keys& acc, const tx_out_t& out_key, const crypto::public_key& tx_pub_key, size_t output_index)
-  {
-    crypto::key_derivation derivation;
-    generate_key_derivation(tx_pub_key, acc.view_secret_key, derivation);
-    return is_out_to_acc(acc, out_key, derivation, output_index);
-  }
   //----------------------------------------------------------------------------------------------------
   template<class t_container>
   bool validate_attachment_info(const t_container& container, const std::vector<attachment_v>& attachments, bool allow_no_info_for_non_empty_attachments_container)
@@ -719,27 +618,6 @@ namespace currency
     return get_or_add_field_to_variant_vector<extra_t>(extra);
   }
   //---------------------------------------------------------------
-  template<typename t_container>
-  bool get_tx_wide_payment_id_from_decrypted_container(const t_container& att, std::string& payment_id)
-  {
-    tx_service_attachment sa{};
-    if (bc_services::get_first_service_attachment_by_id(att, BC_PAYMENT_ID_SERVICE_ID, "", sa))
-    {
-      payment_id = sa.body;
-      return true;
-    }
-    return false;
-  }
-  //---------------------------------------------------------------
-  inline bool has_tx_wide_payment_id(const transaction& tx)
-  {
-    if (bc_services::has_service_attachment_with_given_id(tx.extra, BC_PAYMENT_ID_SERVICE_ID))
-      return true;
-    if (bc_services::has_service_attachment_with_given_id(tx.attachment, BC_PAYMENT_ID_SERVICE_ID))
-      return true;
-    return false;
-  }
-  //---------------------------------------------------------------
   // 62387455827 -> 455827 + 7000000 + 80000000 + 300000000 + 2000000000 + 60000000000, where 455827 <= dust_threshold
   template<typename chunk_handler_t, typename dust_handler_t>
   void decompose_amount_into_digits(uint64_t amount, uint64_t dust_threshold, const chunk_handler_t& chunk_handler, const dust_handler_t& dust_handler, uint64_t max_output_allowed, size_t max_outs_count, size_t outs_count = 0)
@@ -857,129 +735,15 @@ namespace currency
   }
 
   //---------------------------------------------------------------
-  /*
-  inline size_t get_input_expected_signatures_count(const txin_v& tx_in)
-  {
-    struct txin_signature_size_visitor : public boost::static_visitor<size_t>
-    {
-      size_t operator()(const txin_gen& txin) const           { return 0; }
-      size_t operator()(const txin_to_key& txin) const            { return txin.key_offsets.size(); }
-      size_t operator()(const txin_multisig& txin) const          { return txin.sigs_count; }
-      size_t operator()(const txin_zc_input& txin) const          { throw std::runtime_error("Not implemented yet"); }
-    };
-
-    return boost::apply_visitor(txin_signature_size_visitor(), tx_in);
-  }*/
-  //---------------------------------------------------------------
-  inline size_t get_input_expected_signature_size(const txin_v& tx_in, bool last_input_in_separately_signed_tx)
-  {
-    struct txin_signature_size_visitor : public boost::static_visitor<size_t>
-    {
-      txin_signature_size_visitor(size_t add) : a(add) {}
-      size_t a;
-      size_t operator()(const txin_gen& /*txin*/) const   { return 0; }
-      size_t operator()(const txin_to_key& txin) const    { return tools::get_varint_packed_size(txin.key_offsets.size() + a) + sizeof(crypto::signature) * (txin.key_offsets.size() + a); }
-      size_t operator()(const txin_multisig& txin) const  { return tools::get_varint_packed_size(txin.sigs_count + a) + sizeof(crypto::signature) * (txin.sigs_count + a); }
-      size_t operator()(const txin_zc_input& txin) const  { return 97 + tools::get_varint_packed_size(txin.key_offsets.size()) + txin.key_offsets.size() * 32; }
-      size_t operator()(const txin_gateway& txin) const   { throw(std::runtime_error("Not implemented yet")); }
-    };
-
-    return boost::apply_visitor(txin_signature_size_visitor(last_input_in_separately_signed_tx ? 1 : 0), tx_in);
-  }
-  //---------------------------------------------------------------
   template<class txin_t>
   typename std::conditional<std::is_const<txin_t>::value, const std::vector<txin_etc_details_v>, std::vector<txin_etc_details_v> >::type*
     get_input_etc_details(txin_t& in)
   {
-    if (in.type() == typeid(txin_to_key))
-      return &boost::get<txin_to_key>(in).etc_details;
-    if (in.type() == typeid(txin_multisig))
-      return &boost::get<txin_multisig>(in).etc_details;
     if (in.type() == typeid(txin_zc_input))
       return &boost::get<txin_zc_input>(in).etc_details;
     return nullptr;
   }
   //---------------------------------------------------------------
-  struct input_amount_getter : public boost::static_visitor<uint64_t>
-  {
-    template<class t_input>
-    uint64_t operator()(const t_input& i)             const { return i.amount; }
-    uint64_t operator()(const txin_zc_input&)         const { return 0; }
-    uint64_t operator()(const txin_gen& i)            const { return 0; }
-    uint64_t operator()(const txin_dummy&)            const { return 0; } // TODO@#@# replace with gateway -- sowle
-  };
-  inline uint64_t get_amount_from_variant(const txin_v& v) noexcept
-  {
-    try
-    {
-      return boost::apply_visitor(input_amount_getter(), v);
-    }
-    catch(...)
-    {
-      return 0;
-    }
-  }
-  //---------------------------------------------------------------
-  struct output_amount_getter : public boost::static_visitor<uint64_t>
-  {
-    template<class out_t>
-    uint64_t operator()(const out_t&)                 const { return 0; }
-    uint64_t operator()(const tx_out_bare& ob)        const { return ob.amount; }
-  };
-  inline uint64_t get_amount_from_variant(const tx_out_v& out_v)
-  {
-    return boost::apply_visitor(output_amount_getter(), out_v);
-  }
-  //---------------------------------------------------------------
-  inline const tx_out_bare& get_tx_out_bare_from_out_v(const tx_out_v& o)
-  {
-    //this function will throw if type is not matching
-    return boost::get<tx_out_bare>(o);
-  }
-  //---------------------------------------------------------------
-  template <typename container_t>
-  void create_and_add_tx_payer_to_container_from_address(container_t& container, const account_public_address& addr, uint64_t top_block_height, const core_runtime_config& crc)
-  {
-    if (crc.is_hardfork_active_for_height(2, top_block_height))
-    {
-      // after hardfork 2
-      //tx_payer result = AUTO_VAL_INIT(result);
-      //result.acc_addr = addr;
-      //container.push_back(result);
-    }
-    else
-    {
-      // before hardfork 2 -- add only if addr is not auditable
-      if (!addr.is_auditable())
-      {
-        tx_payer_old result = AUTO_VAL_INIT(result);
-        result.acc_addr = addr.to_old();
-        container.push_back(result);
-      }
-    }
-  }
-  //---------------------------------------------------------------
-  template <typename container_t>
-  void create_and_add_tx_receiver_to_container_from_address(container_t& container, const account_public_address& addr, uint64_t top_block_height, const core_runtime_config& crc)
-  {
-    if (crc.is_hardfork_active_for_height(2, top_block_height))
-    {
-      // after hardfork 2
-      //tx_receiver result = AUTO_VAL_INIT(result);
-      //result.acc_addr = addr;
-      //container.push_back(result);
-    }
-    else
-    {
-      // before hardfork 2 -- add only if addr is not auditable
-      if (!addr.is_auditable())
-      {
-        tx_receiver_old result = AUTO_VAL_INIT(result);
-        result.acc_addr = addr.to_old();
-        container.push_back(result);
-      }
-    }
-  }
   /*
   //---------------------------------------------------------------
   template<typename invocable_t>
@@ -990,7 +754,6 @@ namespace currency
   }
   */
   //---------------------------------------------------------------
-  std::ostream& operator <<(std::ostream& o, const ref_by_id& r);
   std::ostream& operator <<(std::ostream& o, const std::type_info& ti);
   //---------------------------------------------------------------
 #ifndef MOBILE_WALLET_BUILD
@@ -1005,13 +768,9 @@ namespace currency
     wide_difficulty_type pow_diff;
   };
 
-  boost::multiprecision::uint1024_t get_a_to_b_relative_cumulative_difficulty(const wide_difficulty_type& difficulty_pos_at_split_point,
-    const wide_difficulty_type& difficulty_pow_at_split_point,
-    const difficulties& a_diff, 
-    const difficulties& b_diff
-  );
 
-  boost::multiprecision::uint1024_t get_a_to_b_relative_cumulative_difficulty_hf6(const wide_difficulty_type& difficulty_pos_at_split_point,
+
+  boost::multiprecision::uint1024_t get_a_to_b_relative_cumulative_difficulty_native(const wide_difficulty_type& difficulty_pos_at_split_point,
     const wide_difficulty_type& difficulty_pow_at_split_point,
     const difficulties& a_diff,
     const difficulties& b_diff
@@ -1040,7 +799,7 @@ namespace currency
           CHECK_AND_ASSERT_MES(r, false, "Failed to unpack");
           pfinalbuff = &deflated_buff;
         }
-        if (ee.service_id == BC_PAYMENT_ID_SERVICE_ID || ee.service_id == BC_OFFERS_SERVICE_ID)
+        if (ee.service_id == BC_OFFERS_SERVICE_ID)
           tv.details_view = *pfinalbuff;
         else
           tv.details_view = "BINARY DATA";
@@ -1052,37 +811,7 @@ namespace currency
       tv.type = "crypto_checksum";
       tv.short_view = std::string("derivation_hash: ") + epee::string_tools::pod_to_hex(ee.derivation_hash);
       tv.details_view = std::string("derivation_hash: ") + epee::string_tools::pod_to_hex(ee.derivation_hash) + "\n"
-        + "encrypted_key_derivation: " + epee::string_tools::pod_to_hex(ee.encrypted_key_derivation);
-
-      return true;
-    }
-    bool operator()(const etc_tx_time& ee)
-    {
-      tv.type = "pos_time";
-      tv.short_view = std::string("timestamp: ") + std::to_string(ee.v) + " " + epee::misc_utils::get_internet_time_str(ee.v);
-      return true;
-    }
-    bool operator()(const etc_tx_details_unlock_time& ee)
-    {
-      tv.type = "unlock_time";
-      if (ee.v < CURRENCY_MAX_BLOCK_NUMBER)
-        tv.short_view = std::string("height: ") + std::to_string(ee.v);
-      else
-        tv.short_view = std::string("timestamp: ") + std::to_string(ee.v) + " " + epee::misc_utils::get_internet_time_str(ee.v);
-
-      return true;
-    }
-    bool operator()(const etc_tx_details_unlock_time2& ee)
-    {
-      tv.type = "unlock_time";
-      std::stringstream ss;
-      ss << "[";
-      for (auto v : ee.unlock_time_array)
-      {
-        ss << " " << v;
-      }
-      ss << "]";
-      tv.short_view = ss.str();
+        + "encrypted_key_derivation: " + epee::string_tools::buff_to_hex_nodelimer(ee.encrypted_key_derivation);
 
       return true;
     }
@@ -1123,10 +852,6 @@ namespace currency
 
       return true;
     }
-    bool operator()(const extra_alias_entry_old& ee)
-    {
-      return operator()(static_cast<const extra_alias_entry&>(ee));
-    }
     bool operator()(const extra_user_data& ee)
     {
       tv.type = "user_data";
@@ -1156,36 +881,6 @@ namespace currency
       tv.type = "comment";
       tv.short_view = std::to_string(ee.comment.size()) + " bytes(encrypted)";
       tv.details_view = epee::string_tools::buff_to_hex_nodelimer(ee.comment);
-
-      return true;
-    }
-    bool operator()(const tx_payer& ee)
-    {
-      //const tx_payer& ee = boost::get<tx_payer>(extra);
-      tv.type = "payer";
-      tv.short_view = "(encrypted)";
-
-      return true;
-    }
-    bool operator()(const tx_payer_old&)
-    {
-      tv.type = "payer_old";
-      tv.short_view = "(encrypted)";
-
-      return true;
-    }
-    bool operator()(const tx_receiver& ee)
-    {
-      //const tx_payer& ee = boost::get<tx_payer>(extra);
-      tv.type = "receiver";
-      tv.short_view = "(encrypted)";
-
-      return true;
-    }
-    bool operator()(const tx_receiver_old& ee)
-    {
-      tv.type = "receiver_old";
-      tv.short_view = "(encrypted)";
 
       return true;
     }

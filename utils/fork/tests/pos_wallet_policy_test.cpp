@@ -6,11 +6,6 @@
 
 using namespace fork_pos_policy;
 
-static_assert(!legacy_age_ready(104, 94, 10));
-static_assert(legacy_age_ready(105, 94, 10));
-static_assert(!legacy_age_ready(0, 0, 10));
-static_assert(!legacy_age_ready(1, 2, 10));
-static_assert(legacy_age_ready(11, 0, 10));
 
 int main()
 {

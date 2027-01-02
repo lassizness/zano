@@ -17,18 +17,15 @@ using namespace epee;
 #include "crypto/hash.h"
 #include "console_handler.h"
 #include "p2p/net_node.h"
-#include "currency_core/checkpoints_create.h"
 #include "currency_core/currency_core.h"
 #include "rpc/core_rpc_server.h"
 #include "stratum/stratum_server.h"
 #include "currency_protocol/currency_protocol_handler.h"
 #include "daemon_commands_handler.h"
-#include "common/miniupnp_helper.h"
 #include "version.h"
 #include "currency_core/core_tools.h"
 #include "currency_core/currency_format_utils.h"
 #include "common/callstack_helper.h"
-#include "common/pre_download.h"
 
 #include <cstdlib>
 
@@ -154,7 +151,6 @@ int main(int argc, char* argv[])
   command_line::add_arg(desc_cmd_sett, command_line::arg_data_dir, tools::get_default_data_dir());
   command_line::add_arg(desc_cmd_only, command_line::arg_stop_after_height);
   command_line::add_arg(desc_cmd_only, command_line::arg_config_file);
-  command_line::add_arg(desc_cmd_only, command_line::arg_disable_upnp);
 
   command_line::add_arg(desc_cmd_sett, command_line::arg_log_dir);
   command_line::add_arg(desc_cmd_sett, command_line::arg_log_level);
@@ -165,12 +161,6 @@ int main(int argc, char* argv[])
   command_line::add_arg(desc_cmd_sett, command_line::arg_disable_stop_on_low_free_space);
   command_line::add_arg(desc_cmd_sett, command_line::arg_enable_offers_service);
 
-  command_line::add_arg(desc_cmd_sett, command_line::arg_no_predownload);
-  command_line::add_arg(desc_cmd_sett, command_line::arg_force_predownload);
-  command_line::add_arg(desc_cmd_sett, command_line::arg_process_predownload_from_path);
-  command_line::add_arg(desc_cmd_sett, command_line::arg_validate_predownload);
-  command_line::add_arg(desc_cmd_sett, command_line::arg_predownload_link);
-  command_line::add_arg(desc_cmd_sett, command_line::arg_disable_ntp);
 
   command_line::add_arg(desc_cmd_sett, arg_rpc_server_threads);
   command_line::add_arg(desc_cmd_sett, arg_do_warp_mode); 
@@ -187,7 +177,6 @@ int main(int argc, char* argv[])
 #endif
   bc_services::bc_offers_service::init_options(desc_cmd_sett);
   currency::stratum_server::init_options(desc_cmd_sett);
-  tools::db::db_backend_selector::init_options(desc_cmd_sett);
 
   po::options_description desc_options("Allowed options");
   desc_options.add(desc_cmd_only).add(desc_cmd_sett);
@@ -241,7 +230,6 @@ int main(int argc, char* argv[])
   if (exit_requested)
     return EXIT_SUCCESS;
 
-#ifdef FORK_DEVNET
   // Fail before opening logs, peers, pool or storage in a legacy devnet directory.
   const boost::filesystem::path selected_dir(epee::string_encoding::utf8_to_wstring(
     command_line::get_arg(vm, command_line::arg_data_dir)));
@@ -252,9 +240,10 @@ int main(int argc, char* argv[])
     for (; !dir_ec && it != end; it.increment(dir_ec))
     {
       const auto name = it->path().filename().string<std::string>();
-      if (name.find("forkdev-blockchain") == 0 || name.find("forkdev-poolstate") == 0)
+      if (name.find("forkdev-blockchain") == 0 || name.find("forkdev-poolstate") == 0 ||
+          name.find("forkmodern-blockchain") == 0 || name.find("forkmodern-poolstate") == 0)
       {
-        std::cerr << "Legacy CryptoPlatform devnet directory; use a new data directory for the modern protocol." << std::endl;
+        std::cerr << "Legacy CryptoPlatform devnet directory; use a new data directory for the native protocol." << std::endl;
         return EXIT_FAILURE;
       }
     }
@@ -264,7 +253,6 @@ int main(int argc, char* argv[])
     std::cerr << "Cannot inspect CryptoPlatform data directory: " << dir_ec.message() << std::endl;
     return EXIT_FAILURE;
   }
-#endif
 
   //set up logging options
   std::string log_dir = data_dir;
@@ -281,11 +269,9 @@ int main(int argc, char* argv[])
     return EXIT_SUCCESS;
   }
 
-#ifdef FORK_DEVNET
   currency::block fork_genesis = AUTO_VAL_INIT(fork_genesis);
   if (!currency::generate_genesis_block(fork_genesis))
     return EXIT_FAILURE;
-#endif
   LOG_PRINT_L0("Starting...");
 
   // stratum server is enabled if any of its options present
@@ -334,42 +320,12 @@ int main(int argc, char* argv[])
 
   bool res = false;
 
-  //do pre_download if needed
-#ifndef FORK_DEVNET
-  if (!command_line::has_arg(vm, command_line::arg_no_predownload) || command_line::has_arg(vm, command_line::arg_force_predownload))
-  {
-    auto is_stop_signal_sent = [&p2psrv]() -> bool {
-      return static_cast<nodetool::i_p2p_endpoint<currency::t_currency_protocol_handler<currency::core>::connection_context>*>(&p2psrv)->is_stop_signal_sent();
-    };
-
-    if (!tools::process_predownload(vm, [&](uint64_t total_bytes, uint64_t received_bytes) { return is_stop_signal_sent(); }))
-    {
-      return EXIT_FAILURE;
-    }
-    
-    if (is_stop_signal_sent())
-      return 1;
-  }
-
-
-#endif
-
   //initialize objects
   LOG_PRINT_L0("Initializing p2p server...");
   res = p2psrv.init(vm);
   CHECK_AND_ASSERT_MES(res, 1, "Failed to initialize p2p server.");
   LOG_PRINT_L0("P2p server initialized OK on port: " << p2psrv.get_this_peer_port());
 
-#ifndef FORK_DEVNET
-  tools::miniupnp_helper upnp_helper;
-
-  if (!command_line::get_arg(vm, command_line::arg_disable_upnp))
-  {
-    LOG_PRINT_L0("Starting UPnP");
-    upnp_helper.start_regular_mapping(p2psrv.get_this_peer_port(), p2psrv.get_this_peer_port(), 20*60*1000);
-  }
-
-#endif
 
   LOG_PRINT_L0("Initializing currency protocol...");
   res = cprotocol.init(vm);
@@ -404,11 +360,7 @@ int main(int argc, char* argv[])
     CHECK_AND_ASSERT_MES(res, 1, "Failed to initialize core: resync_market");
   }
 
-  currency::checkpoints checkpoints;
-  res = currency::create_checkpoints(checkpoints);
-  CHECK_AND_ASSERT_MES(res, 1, "Failed to initialize checkpoints");
-  res = ccore.set_checkpoints(std::move(checkpoints));
-  CHECK_AND_ASSERT_MES(res, 1, "Failed to initialize core");
+
 
 
   //do full warp mode if needed

@@ -8,7 +8,7 @@
 using namespace epee;
 
 #include "core_rpc_server.h"
-#include "gateway_rpc_validation.h"
+#include "native_block_sync_rpc.h"
 #include "common/command_line.h"
 #include "currency_core/currency_format_utils.h"
 #include "currency_core/account.h"
@@ -25,8 +25,7 @@ using namespace epee;
 
 
 #define RPC_LIMIT_COMMAND_RPC_GET_BLOCKS_DIRECT_BLOCK_IDS                                       4000
-#define RPC_LIMIT_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS                                    CURRENCY_TX_MAX_ALLOWED_INPUTS * (CURRENCY_HF4_MANDATORY_DECOY_SET_SIZE + 1) * 2 // 2 - over
-#define RPC_LIMIT_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3                                   300
+#define RPC_LIMIT_CONFIDENTIAL_DECOYS                                    CURRENCY_TX_MAX_ALLOWED_INPUTS * (CURRENCY_NATIVE_MIN_DECOYS + 1) * 2 // 2 - over
 #define RPC_LIMIT_COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES_TXIDS                               100
 #define RPC_LIMIT_COMMAND_RPC_CHECK_KEYIMAGES_IMAGES                                            1000
 #define RPC_LIMIT_COMMAND_RPC_GET_TRANSACTIONS_TXS_HASHES                                       5000
@@ -48,7 +47,6 @@ namespace currency
   {
     const command_line::arg_descriptor<std::string> arg_rpc_bind_ip         ("rpc-bind-ip",         "", "127.0.0.1");
     const command_line::arg_descriptor<std::string> arg_rpc_bind_port       ("rpc-bind-port",       "", std::to_string(RPC_DEFAULT_PORT));
-    const command_line::arg_descriptor<bool> arg_rpc_ignore_offline_status  ("rpc-ignore-offline",  "Let rpc calls despite online/offline status");
     const command_line::arg_descriptor<bool> arg_rpc_enable_admin_api       ("rpc-enable-admin-api", "Enable API commands that can alter pool or daemon state (reset pool, remove txs, etc.)");
 
   }
@@ -57,9 +55,7 @@ namespace currency
   {
     command_line::add_arg(desc, arg_rpc_bind_ip);
     command_line::add_arg(desc, arg_rpc_bind_port);
-    command_line::add_arg(desc, arg_rpc_ignore_offline_status);
     command_line::add_arg(desc, arg_rpc_enable_admin_api);
-    command_line::add_arg(desc, command_line::arg_allow_legacy_payment_id_size);
   }
   //------------------------------------------------------------------------------------------------------------------------------
   core_rpc_server::core_rpc_server(core& cr, nodetool::node_server<currency::t_currency_protocol_handler<currency::core> >& p2p,
@@ -80,15 +76,12 @@ namespace currency
                 << "proxies that are properly configured with security measures--such as rate limiting--to protect the service.", LOG_LEVEL_0, LOG_COLOR_RED);
     }
     m_port = command_line::get_arg(vm, arg_rpc_bind_port);
-    if (command_line::has_arg(vm, arg_rpc_ignore_offline_status))
-    {
-      m_ignore_offline_status = command_line::get_arg(vm, arg_rpc_ignore_offline_status);
-    }
+    CHECK_AND_ASSERT_MES(!m_p2p.is_offline_mode() || m_bind_ip == "127.0.0.1" || m_bind_ip == "::1",
+      false, "Offline mode requires a loopback RPC bind address");
     if (command_line::has_arg(vm, arg_rpc_enable_admin_api))
     {
       m_enabled_admin_api = command_line::get_arg(vm, arg_rpc_enable_admin_api);
     }
-    m_allow_legacy_payment_id_size = command_line::has_arg(vm, command_line::arg_allow_legacy_payment_id_size);
 
     return true;
   }
@@ -112,15 +105,13 @@ namespace currency
   //------------------------------------------------------------------------------------------------------------------------------
   bool core_rpc_server::check_core_ready_(const std::string& calling_method)
   {
-#ifndef TESTNET
-    if (m_ignore_offline_status)
+    if (m_p2p.is_offline_mode())
       return true;
-    if(!m_p2p.get_payload_object().is_synchronized())
+    if (!m_p2p.get_payload_object().is_synchronized() || !m_p2p.get_payload_object().get_synchronized_connections_count())
     {
       LOG_PRINT_L0("[" << calling_method << "]Core busy cz is_synchronized");
       return false;
     }
- #endif
     return true;
   }
 #define check_core_ready() check_core_ready_(LOCAL_FUNCTION_DEF__)
@@ -140,6 +131,7 @@ namespace currency
     //
     // unconditional values 
     //
+    res.protocol_version = CURRENT_TRANSACTION_VERSION;
     res.height = m_core.get_current_blockchain_size();
     res.tx_count = m_core.get_blockchain_storage().get_total_transactions() - res.height; //without coinbase
     res.tx_pool_size = m_core.get_pool_transactions_count();
@@ -154,45 +146,32 @@ namespace currency
     res.alias_count = m_core.get_blockchain_storage().get_aliases_count();
     res.current_max_allowed_block_size = m_core.get_blockchain_storage().get_current_comulative_blocksize_limit();
     res.version = PROJECT_VERSION_LONG;
-    if(m_ignore_offline_status)
-    { 
+    if (m_p2p.is_offline_mode())
+      res.daemon_network_state = COMMAND_RPC_GET_INFO::daemon_network_state_offline;
+    else if (!total_conn)
+      res.daemon_network_state = COMMAND_RPC_GET_INFO::daemon_network_state_connecting;
+    else if (m_p2p.get_payload_object().is_synchronized() && res.synchronized_connections_count)
       res.daemon_network_state = COMMAND_RPC_GET_INFO::daemon_network_state_online;
-    }
     else
-    {
-      if (!res.outgoing_connections_count)
-        res.daemon_network_state = COMMAND_RPC_GET_INFO::daemon_network_state_connecting;
-      else if (m_p2p.get_payload_object().is_synchronized())
-        res.daemon_network_state = COMMAND_RPC_GET_INFO::daemon_network_state_online;
-      else
-        res.daemon_network_state = COMMAND_RPC_GET_INFO::daemon_network_state_synchronizing;
-    }
+      res.daemon_network_state = COMMAND_RPC_GET_INFO::daemon_network_state_synchronizing;
     res.max_net_seen_height = std::max(m_p2p.get_payload_object().get_max_seen_height(), res.height);
     res.synchronization_start_height = std::min(m_p2p.get_payload_object().get_core_inital_height(), res.max_net_seen_height);
 
-    m_p2p.get_maintainers_info(res.mi);
-    res.pos_allowed = m_core.get_blockchain_storage().is_pos_allowed();
+    res.pos_allowed = true;
     wide_difficulty_type pos_diff = m_core.get_blockchain_storage().get_cached_next_difficulty(true);
     res.pos_difficulty = pos_diff.convert_to<std::string>();
     res.pow_difficulty = m_core.get_blockchain_storage().get_cached_next_difficulty(false).convert_to<uint64_t>();
     res.default_fee = m_core.get_blockchain_storage().get_core_runtime_config().tx_default_fee;
     res.minimum_fee = m_core.get_blockchain_storage().get_core_runtime_config().tx_pool_min_fee;
 
-    auto & hf = m_core.get_blockchain_storage().get_core_runtime_config().hard_forks.m_height_the_hardfork_n_active_after;
-    for (size_t i = 0; i != hf.size(); i++)
-    {
-      res.is_hardfok_active.push_back(m_core.get_blockchain_storage().is_hardfork_active(i));
-    }
-
-    res.pre_hf_tx_freeze_period_active = m_core.get_blockchain_storage().is_pre_hardfork_tx_freeze_period_active();
 
     //
     // conditional values 
     //
     if (req.flags&COMMAND_RPC_GET_INFO_FLAG_NET_TIME_DELTA_MEDIAN)
     {
-      int64_t last_median2local_time_diff, last_ntp2local_time_diff;
-      if (!m_p2p.get_payload_object().get_last_time_sync_difference(last_median2local_time_diff, last_ntp2local_time_diff))
+      int64_t last_median2local_time_diff;
+      if (!m_p2p.get_payload_object().get_last_time_sync_difference(last_median2local_time_diff))
         res.net_time_delta_median = 1;
     }
     if (req.flags&COMMAND_RPC_GET_INFO_FLAG_CURRENT_NETWORK_HASHRATE_50)
@@ -204,7 +183,7 @@ namespace currency
     if (req.flags&COMMAND_RPC_GET_INFO_FLAG_SECONDS_FOR_30_BLOCKS)
       res.seconds_for_30_blocks = m_core.get_blockchain_storage().get_seconds_between_last_n_block(30);
     if (req.flags&COMMAND_RPC_GET_INFO_FLAG_TRANSACTIONS_DAILY_STAT)
-      m_core.get_blockchain_storage().get_transactions_daily_stat(res.transactions_cnt_per_day, res.transactions_volume_per_day);
+      m_core.get_blockchain_storage().get_transactions_daily_stat(res.transactions_cnt_per_day);
     if (req.flags&COMMAND_RPC_GET_INFO_FLAG_LAST_POS_TIMESTAMP)
     {
       auto pos_bl_ptr = m_core.get_blockchain_storage().get_last_block_of_type(true);
@@ -243,8 +222,9 @@ namespace currency
     {
       res.block_reward = currency::get_base_block_reward(res.height);
       currency::block b = AUTO_VAL_INIT(b);
-      m_core.get_blockchain_storage().get_top_block(b);
-      res.last_block_total_reward = currency::get_reward_from_miner_tx(b.miner_tx);
+      const bool have_top = m_core.get_blockchain_storage().get_top_block(b);
+      res.last_block_total_reward = 0;
+      res.last_block_reward_known = have_top && m_core.get_blockchain_storage().get_block_reward_by_hash(get_block_hash(b), res.last_block_total_reward);
       res.pos_diff_total_coins_rate = (pos_diff / (total_coins - PREMINE_AMOUNT + 1)).convert_to<uint64_t>();
       res.last_block_timestamp = b.timestamp;
       res.last_block_hash = string_tools::pod_to_hex(get_block_hash(b));
@@ -256,8 +236,8 @@ namespace currency
       if (last_pos_block_ptr)
         res.pos_block_ts_shift_vs_actual = last_pos_block_ptr->bl.timestamp - get_block_datetime(last_pos_block_ptr->bl);
     }
-    if (req.flags&COMMAND_RPC_GET_INFO_FLAG_OUTS_STAT)
-      m_core.get_blockchain_storage().get_outs_index_stat(res.outs_stat);
+    if (req.flags&COMMAND_RPC_GET_INFO_FLAG_CONFIDENTIAL_OUTPUTS_COUNT)
+      res.confidential_outputs_count = m_core.get_blockchain_storage().get_confidential_outputs_count();
 
     if (req.flags&COMMAND_RPC_GET_INFO_FLAG_PERFORMANCE)
     {
@@ -337,13 +317,14 @@ namespace currency
   //------------------------------------------------------------------------------------------------------------------------------
   bool core_rpc_server::on_get_blocks_direct(const COMMAND_RPC_GET_BLOCKS_DIRECT::request& req, COMMAND_RPC_GET_BLOCKS_DIRECT::response& res, connection_context& cntx)
   {
+    initialize_block_sync_response(res, m_core.get_blockchain_storage().get_current_blockchain_size(), CURRENT_TRANSACTION_VERSION);
     CHECK_CORE_READY();
     CHECK_RPC_LIMITS(req.block_ids.size(), RPC_LIMIT_COMMAND_RPC_GET_BLOCKS_DIRECT_BLOCK_IDS);
 
-    if(!req.m_return_compact)
+    if (req.protocol_version != CURRENT_TRANSACTION_VERSION)
     {
-      // if not compact than it's an old client, drop connection, m_return_compact is now only a compatibility flag
-      res.status = API_RETURN_CODE_GENESIS_MISMATCH;
+      // A wrong protocol is not a genesis mismatch.
+      res.status = API_RETURN_CODE_BAD_ARG;
       return true;
     }
 
@@ -373,7 +354,6 @@ namespace currency
       res.status = API_RETURN_CODE_FAIL;
       return false;
     }
-    res.current_hardfork = m_core.get_blockchain_storage().get_core_runtime_config().hard_forks.get_the_most_recent_hardfork_id_for_height(res.current_height);
 
     for(auto& b: bs)
     {
@@ -389,19 +369,18 @@ namespace currency
   //------------------------------------------------------------------------------------------------------------------------------
   bool core_rpc_server::on_get_blocks(const COMMAND_RPC_GET_BLOCKS_FAST::request& req, COMMAND_RPC_GET_BLOCKS_FAST::response& res, connection_context& cntx)
   {
+    initialize_block_sync_response(res, m_core.get_blockchain_storage().get_current_blockchain_size(), CURRENT_TRANSACTION_VERSION);
     CHECK_CORE_READY();
     CHECK_RPC_LIMITS(req.block_ids.size(), RPC_LIMIT_COMMAND_RPC_GET_BLOCKS_DIRECT_BLOCK_IDS);
-    if (!req.m_return_compact)
+    if (req.protocol_version != CURRENT_TRANSACTION_VERSION)
     {
-      // if not compact than it's an old client, drop connection, m_return_compact is now only a compatibility flag
-      res.status = API_RETURN_CODE_GENESIS_MISMATCH;
+      // A wrong protocol is not a genesis mismatch.
+      res.status = API_RETURN_CODE_BAD_ARG;
       return true;
     }
 
     LOG_PRINT_L2("[on_get_blocks]: Prevalidating....");
 
-    res.current_height   = m_core.get_blockchain_storage().get_current_blockchain_size();
-    res.current_hardfork = m_core.get_blockchain_storage().get_core_runtime_config().hard_forks.get_the_most_recent_hardfork_id_for_height(res.current_height);
 
     if (req.block_ids.empty())
     {
@@ -435,7 +414,7 @@ namespace currency
     {
       res.blocks.emplace_back();
       auto& entry = res.blocks.back();
-      entry.compact = !req.m_return_legacy_full;
+      entry.compact = !req.include_proofs;
       if (entry.compact)
       {
         block compact_block = b.first->bl;
@@ -472,92 +451,17 @@ namespace currency
     return true;
   }
   //------------------------------------------------------------------------------------------------------------------------------
-  bool core_rpc_server::on_get_random_outs(const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS_LEGACY::request& req, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS_LEGACY::response& res, connection_context& cntx)
-  {
-    CHECK_CORE_READY();
-    CHECK_RPC_LIMITS(req.amounts.size(), RPC_LIMIT_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS);
-    
-    res.status = API_RETURN_CODE_FAIL;
-
-    COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::request req_native = AUTO_VAL_INIT(req_native);
-    req_native.amounts = req.amounts;
-    req_native.decoys_count = req.outs_count;
-    req_native.use_forced_mix_outs = req.use_forced_mix_outs;
-    COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::response res_native = AUTO_VAL_INIT(res_native);
-
-    if(!m_core.get_random_outs_for_amounts(req_native, res_native))
-    {
-      return true;
-    }
-
-    for (const auto& item : res_native.outs)
-    {      
-      res.outs.push_back(COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS_LEGACY::outs_for_amount());
-      res.outs.back().amount = item.amount;
-      for (const auto& subitem : item.outs)
-      {
-        res.outs.back().outs.push_back(COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS_LEGACY::out_entry { subitem.global_amount_index, subitem.stealth_address });
-      }
-    }
-    
-
-    res.status = API_RETURN_CODE_OK;
-
-    /*
-    std::stringstream ss;
-    typedef COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount outs_for_amount;
-    typedef COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry out_entry;
-    std::for_each(res.outs.begin(), res.outs.end(), [&](outs_for_amount& ofa)
-    {
-      ss << "[" << ofa.amount << "]:";
-      CHECK_AND_ASSERT_MES(ofa.outs.size(), ;, "internal error: ofa.outs.size() is empty for amount " << ofa.amount);
-      std::for_each(ofa.outs.begin(), ofa.outs.end(), [&](out_entry& oe)
-          {
-            ss << oe.global_amount_index << " ";
-          });
-      ss << ENDL;
-    });
-    std::string s = ss.str();
-    LOG_PRINT_L2("COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS: " << ENDL << s);
-    */
-
-    return true;
-  }
-
-  //------------------------------------------------------------------------------------------------------------------------------
-  bool core_rpc_server::on_get_random_outs3(const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3::request& req, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS3::response& res, connection_context& cntx)
-  {
-    CHECK_CORE_READY();
-    CHECK_RPC_LIMITS(req.amounts.size(), RPC_LIMIT_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS);
-    for (const auto& item : req.amounts)
-    {
-      CHECK_RPC_LIMITS(item.global_offsets.size(), RPC_LIMIT_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS);      
-    }
-
-    res.status = API_RETURN_CODE_FAIL;
-    if (!m_core.get_blockchain_storage().get_random_outs_for_amounts3(req, res))
-    {
-      return true;
-    }
-
-    res.status = API_RETURN_CODE_OK;
-    return true;
-  }
-  //------------------------------------------------------------------------------------------------------------------------------
-  bool core_rpc_server::on_get_random_outs4(const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::request& req, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS4::response& res, connection_context& cntx)
+  bool core_rpc_server::on_get_confidential_decoys(const COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::request& req, COMMAND_RPC_GET_CONFIDENTIAL_DECOYS::response& res, connection_context& cntx)
   {
     CHECK_CORE_READY();
     size_t total_requested_items = 0;
     for(size_t i = 0; i < req.batches.size(); ++i)
     {
-      CHECK_RPC_LIMITS(req.batches[i].heights.size(), RPC_LIMIT_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS - total_requested_items);
+      CHECK_RPC_LIMITS(req.batches[i].heights.size(), RPC_LIMIT_CONFIDENTIAL_DECOYS - total_requested_items);
       total_requested_items += req.batches[i].heights.size();
-      CHECK_RPC_LIMITS(req.batches[i].global_offsets.size(), RPC_LIMIT_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS - total_requested_items);
-      total_requested_items += req.batches[i].global_offsets.size();
-      CHECK_RPC_LIMITS(req.batches[i].ring_size, RPC_LIMIT_COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS);
     }
     res.status = API_RETURN_CODE_FAIL;
-    if (!m_core.get_blockchain_storage().get_random_outs_for_amounts4(req, res))
+    if (!m_core.get_blockchain_storage().get_confidential_decoys(req, res))
     {
       return true;
     }
@@ -586,17 +490,7 @@ namespace currency
     return true;
   }
   //------------------------------------------------------------------------------------------------------------------------------
-  bool core_rpc_server::on_set_maintainers_info(const COMMAND_RPC_SET_MAINTAINERS_INFO::request& req, COMMAND_RPC_SET_MAINTAINERS_INFO::response& res, connection_context& cntx)
-  {
-    if(!m_p2p.handle_maintainers_entry(req))
-    {
-      res.status = "Failed to get call handle_maintainers_entry()";
-      return true;
-    }
 
-    res.status = API_RETURN_CODE_OK;
-    return true;
-  }
   //------------------------------------------------------------------------------------------------------------------------------
   bool core_rpc_server::on_get_tx_pool(const COMMAND_RPC_GET_TX_POOL::request& req, COMMAND_RPC_GET_TX_POOL::response& res, connection_context& cntx)
   {
@@ -704,840 +598,7 @@ namespace currency
     crypto::hash data_hash = crypto::cn_fast_hash(req.buff.data(), req.buff.size());
     crypto::hash h = crypto::hash_helper_t::h(CRYPTO_HDS_WALLET_GENERIC_SIGN_WITH_SPK, data_hash);
 
-    res.sig_format = "v2";
-    bool sig_check_res = crypto::check_signature(h, pkey, req.sig);
-    if (!sig_check_res)
-    {
-      // fallback to old-style validation without HDS
-      res.sig_format = "legacy";
-      sig_check_res = crypto::check_signature(data_hash, pkey, req.sig);
-      if (!sig_check_res)
-      {
-        res.sig_format = "";
-        res.status = API_RETURN_CODE_FAIL;
-        return true;
-      }
-    }
-    res.status = API_RETURN_CODE_OK;
-    return true;
-  }
-  //------------------------------------------------------------------------------------------------------------------------------
-  bool gateway_descriptor_api_info::from_gateway_address_descriptor_base(const gateway_address_descriptor_base& gadb)
-  {
-    meta_info = gadb.meta_info;
-    VARIANT_SWITCH_BEGIN(gadb.owner_key);
-      VARIANT_CASE_CONST(crypto::public_key, owner_key)
-        opt_owner_custom_schnorr_pub_key = owner_key;
-      VARIANT_CASE_CONST(crypto::eth_public_key, owner_key)
-        opt_owner_ecdsa_pub_key = owner_key;
-      VARIANT_CASE_CONST(crypto::eddsa_public_key, owner_key)
-        opt_owner_eddsa_pub_key = owner_key;
-      VARIANT_CASE_OTHER();
-        return false;
-    VARIANT_SWITCH_END();
-    return true;
-  }
-  //------------------------------------------------------------------------------------------------------------------------------
-  bool core_rpc_server::on_gateway_get_address_info(const COMMAND_RPC_GATEWAY_GET_ADDRESS_INFO::request& req, COMMAND_RPC_GATEWAY_GET_ADDRESS_INFO::response& res, connection_context& cntx)
-  {
-    currency::gateway_address_id_type addr_id = {};
-    address_v v_addr = {};
-
-    bool r = currency::get_account_address_and_payment_id_from_str(v_addr, res.payment_id, req.gateway_address);
-    if(!r)
-    {
-      res.status = API_RETURN_CODE_BAD_ARG_INVALID_ADDRESS;
-      return true;
-    }
-    if (v_addr.type() == typeid(currency::gateway_address_id_type))
-    {
-      addr_id = boost::get<currency::gateway_address_id_type>(v_addr);
-    }
-    else
-    {
-      res.status = API_RETURN_CODE_BAD_ARG_INVALID_ADDRESS_TYPE;
-      return true;
-    }
-
-    auto addr_data_ptr = m_core.get_blockchain_storage().get_gateway_address_info(addr_id);
-
-    if (!addr_data_ptr) 
-    {
-      res.status = API_RETURN_CODE_NOT_FOUND;
-      return true;
-    }
-
-    res.gateway_view_pub_key = addr_id;
-    if (!addr_data_ptr->info_history.size())
-    {
-      res.status = API_RETURN_CODE_INTERNAL_ERROR;
-      return true;
-    }
-
-    const auto& last_info = addr_data_ptr->info_history.back();
-    if (!res.descriptor_info.from_gateway_address_descriptor_base(last_info))
-    {
-      res.status = API_RETURN_CODE_INTERNAL_ERROR;
-      return true;
-    }
-
-    for (const auto& [asset_id, balance_entry] : addr_data_ptr->balances)
-    {
-      gateway_balance_entry be = {};
-      be.asset_id = asset_id;
-      be.amount = balance_entry.amount;
-      res.balances.push_back(be);
-    }
-    
-    res.status = API_RETURN_CODE_OK;
-    return true;
-  }
-  //------------------------------------------------------------------------------------------------------------------------------
-  bool core_rpc_server::on_gateway_create_transfer(const COMMAND_RPC_GATEWAY_CREATE_TRANSFER::request& req, COMMAND_RPC_GATEWAY_CREATE_TRANSFER::response& res, connection_context& cntx)
-  {
-    CHECK_CORE_READY();
-
-    //TODO: Some of the code presented here might need to be moved to separate library/module as it touch privacy-sensitive operations
-
-    if (req.gateway_view_secret_key == currency::null_skey)
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "gateway_view_secret_key is required, must be a non-null secret";
-      return true;
-    }
-
-    crypto::public_key gateway_view_public_key = null_pkey;
-    if (!crypto::secret_key_to_public_key(req.gateway_view_secret_key, gateway_view_public_key) || gateway_view_public_key != req.origin_gateway_id)
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "gateway_view_secret_key does not match origin_gateway_id";
-      return true;
-    }
-
-    const uint64_t minimum_fee = m_core.get_blockchain_storage().get_core_runtime_config().tx_pool_min_fee;
-    if (req.fee < minimum_fee)
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "Transaction fee is below the current minimum";
-      return true;
-    }
-
-    if (req.destinations.empty() || req.destinations.size() > CURRENCY_TX_MAX_ALLOWED_OUTS)
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "Destinations count is outside the allowed range";
-      return true;
-    }
-
-    // gw has no real spend_secret_key; we put view_secret_key into the spend slot
-    // so encrypt_payload_items produces a tx_crypto_checksum the scanner can actually undo
-    currency::account_keys gw_sender_keys = {};
-    gw_sender_keys.spend_secret_key = req.gateway_view_secret_key;
-    currency::finalize_tx_param ftp = {};
-    currency::finalized_tx ftx = {};
-
-    if (m_core.get_blockchain_storage().is_pre_hardfork_tx_freeze_period_active())
-    {
-      res.status = API_RETURN_CODE_TX_FREEZE_PERIOD;
-      res.status_error = "Pre hardfork freeze period is in effect, sending transactions is not allowed till the next hardfork. Please, try again after the hardfork activation.";
-      LOG_PRINT_L0("[on_gateway_create_transfer]: pre hardfork freeze period is in effect.");
-      return true;
-    }
-
-
-
-    std::unordered_map<crypto::public_key, uint64_t> total_coins_needed; //asset_id -> amount
-    for(const auto& dest : req.destinations)
-    {
-      const crypto::public_key asset_id = dest.asset_id == null_pkey ? currency::native_coin_asset_id : dest.asset_id;
-      if (!crypto::check_key(asset_id))
-      {
-        res.status = API_RETURN_CODE_BAD_ARG;
-        res.status_error = "Destination contains an invalid asset id";
-        return true;
-      }
-      uint64_t& total_amount = total_coins_needed[asset_id];
-      if (!assign_add_with_overflow_check(dest.amount, total_amount))
-      {
-        res.status = API_RETURN_CODE_BAD_ARG;
-        res.status_error = "Destination amount overflow";
-        return true;
-      }
-    }
-
-    uint64_t& native_coins_needed = total_coins_needed[currency::native_coin_asset_id];
-    if (!assign_add_with_overflow_check(req.fee, native_coins_needed))
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "Destination amounts and fee overflow";
-      return true;
-    }
-
-
-    for (const auto& [asset_id, amount] : total_coins_needed)
-    {
-      tx_source_entry source = {};
-      source.asset_id = asset_id;
-      source.amount = amount;
-      source.gateway_origin = req.origin_gateway_id;
-      ftp.sources.push_back(source);
-    }
-
-    //check the balance
-    auto addr_data_ptr = m_core.get_blockchain_storage().get_gateway_address_info(req.origin_gateway_id);
-
-    if (!addr_data_ptr)
-    {
-      res.status = API_RETURN_CODE_NOT_FOUND;
-      res.status_error = std::string("Gateway address ") + epee::string_tools::pod_to_hex(req.origin_gateway_id) + " not found";
-      return true;
-    }
-    if (addr_data_ptr->info_history.empty())
-    {
-      res.status = API_RETURN_CODE_INTERNAL_ERROR;
-      res.status_error = "Gateway address has no owner history";
-      return true;
-    }
-    for ( const auto& [asset_id, amount] : total_coins_needed)
-    {
-      auto it = addr_data_ptr->balances.find(asset_id);
-      if (it == addr_data_ptr->balances.end() || it->second.amount < amount)
-      {
-        res.status = API_RETURN_CODE_NOT_ENOUGH_MONEY;
-        res.status_error = std::string("Insufficient funds for asset_id ") + epee::string_tools::pod_to_hex(asset_id);
-        return true;
-      }
-    }
-
-    //fill destinations
-    std::string legacy_tx_wide_payment_id;
-    epee::json_rpc::error er_local{};
-    bool r = rpc_fill_destinations_helper(req.destinations, ftp.prepared_destinations, ftp.extra, true, er_local, legacy_tx_wide_payment_id, false, req.origin_gateway_id, [&](const std::string& address, currency::address_v& addr_v, std::string& embedded_payment_id) {
-      tools::core_fast_rpc_proxy tmp_proxy(*this);
-      if (!tmp_proxy.get_transfer_address(address, addr_v, embedded_payment_id))
-      {
-        er_local.code = WALLET_RPC_ERROR_CODE_WRONG_ADDRESS;
-        er_local.message = std::string("WALLET_RPC_ERROR_CODE_WRONG_ADDRESS: ") + address;
-        return false;
-      }
-      return true;
-    });
-    if (!r)
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = er_local.message;
-      return true;
-    }
-
-    if(!ftp.prepared_destinations.size() || ftp.prepared_destinations.begin()->addr.size() != 1)
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "No valid destinations were found after processing";
-      return true;
-    }
-    
-    if (ftp.prepared_destinations.size() < CURRENCY_TX_MIN_ALLOWED_OUTS)
-    {
-      tx_destination_entry de = ftp.prepared_destinations.back();
-      ftp.prepared_destinations.pop_back();
-      size_t items_to_be_added = CURRENCY_TX_MIN_ALLOWED_OUTS - ftp.prepared_destinations.size();
-      currency::decompose_amount_randomly(de.amount, [&](uint64_t amount)
-      {
-        de.amount = amount;
-        ftp.prepared_destinations.push_back(de);
-      }, items_to_be_added);
-      CHECK_AND_ASSERT_MES(ftp.prepared_destinations.size() >= CURRENCY_TX_MIN_ALLOWED_OUTS, false,
-        "decompose_amount_randomly failed to produce enough outputs: " << ftp.prepared_destinations.size());
-    }
-
-    const address_v& addr = ftp.prepared_destinations.begin()->addr.back();
-    VARIANT_SWITCH_BEGIN(addr);
-    VARIANT_CASE_CONST(account_public_address, a_pub_addr)
-    {
-      ftp.crypt_address = a_pub_addr;
-    }
-    VARIANT_CASE_CONST(gateway_address_id_type, a_gw_address)
-    {
-      ftp.crypt_address.view_public_key = a_gw_address;
-      ftp.crypt_address.spend_public_key = a_gw_address;
-    }
-    VARIANT_CASE_THROW_ON_OTHER();
-    VARIANT_SWITCH_END();
-
-    ftp.tx_outs_attr  = CURRENCY_TO_KEY_OUT_RELAXED;
-    ftp.tx_version    = m_core.get_current_tx_version();
-    ftp.spend_pub_key = req.origin_gateway_id;
-    ftp.tx_hardfork_id = m_core.get_current_hardfork_id();
-
-    if (req.service_entries_permanent)
-      ftp.extra.insert(ftp.extra.end(), req.service_entries.begin(), req.service_entries.end());
-    else
-      ftp.attachments.insert(ftp.attachments.end(), req.service_entries.begin(), req.service_entries.end());
-
-    if (!req.comment.empty())
-    {
-      currency::tx_comment tc{};
-      tc.comment = req.comment;
-      ftp.extra.push_back(tc);
-    }
-
-    r = currency::construct_tx(gw_sender_keys, ftp, ftx);
-    if(!r)
-    {
-      res.status = API_RETURN_CODE_FAIL;
-      res.status_error = "Failed to construct transaction";
-      return true;
-    }
-
-    blobdata tx_blob = t_serializable_object_to_blob(ftx.tx);
-    const crypto::hash tx_id = get_transaction_hash(ftx.tx);
-    std::string validation_error;
-    if (!gateway_rpc_validation::prevalidate_transaction(ftx.tx, tx_blob, tx_id, m_core.get_blockchain_storage(), validation_error))
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = validation_error;
-      return true;
-    }
-
-    res.tx_blob = std::move(tx_blob);
-    res.tx_id = tx_id;
-    res.tx_secret_key = ftx.one_time_key;
-    for(const auto& de : ftp.prepared_destinations)
-      if (de.addr.size() == 1)
-        res.outputs_addresses.push_back(currency::get_account_address_as_str(de.addr.back()));
-
-    crypto::hash tx_hash_for_input_sig = currency::prepare_prefix_hash_for_sign(ftx.tx, 0, res.tx_id);
-    if (tx_hash_for_input_sig == currency::null_hash)
-    {
-      res.status = API_RETURN_CODE_FAIL;
-      res.status_error = "prepare prefix hash for sign failed";
-      return true;
-    }
-    res.tx_hash_to_sign = crypto::hash_helper_t::h(CRYPTO_HDS_GW_INPUT_SIGNATURE, tx_hash_for_input_sig);
-
-    res.status = API_RETURN_CODE_OK;
-    return true;
-  }
-  //------------------------------------------------------------------------------------------------------------------------------
-  bool core_rpc_server::on_gateway_sign_transfer(const COMMAND_RPC_GATEWAY_SIGN_TRANSFER::request& req, COMMAND_RPC_GATEWAY_SIGN_TRANSFER::response& res, connection_context& cntx)
-  {
-    CHECK_CORE_READY();
-
-    if (req.tx_blob.size() >= CURRENCY_MAX_TRANSACTION_BLOB_SIZE)
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "Transaction blob is too large";
-      return true;
-    }
-
-    transaction tx = {};
-
-    bool r = t_unserializable_object_from_blob(tx, req.tx_blob);
-    if (!r)
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "Failed to deserialize transaction blob";
-      return true;
-    }
-
-    crypto::hash tx_id = get_transaction_hash(tx);
-    if(tx_id != req.tx_id)
-    {
-      LOG_ERROR("Transaction hash mismatch in on_gateway_sign_transfer: " << tx_id << " != " << req.tx_id);
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "Transaction hash mismatch";
-      return true;
-    }
-
-    size_t gw_sig_count = 0;
-    gateway_signature_v gw_sig;
-    if(req.opt_ecdsa_signature)
-    {
-      gw_sig = req.opt_ecdsa_signature.value();
-      gw_sig_count++;
-    }
-    if(req.opt_custom_schnorr_signature)
-    {
-      gw_sig = req.opt_custom_schnorr_signature.value();
-      gw_sig_count++;
-    }
-    if(req.opt_eddsa_signature)
-    {
-      gw_sig = req.opt_eddsa_signature.value();
-      gw_sig_count++;
-    }
-
-    if(gw_sig_count != 1)
-    {
-      LOG_ERROR("Expected exactly one gateway signature in on_gateway_sign_transfer, got: " << gw_sig_count);
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "Expected exactly one signature";
-      return true;
-    }
-
-    if (count_type_in_variant_container<gateway_address_descriptor_operation>(tx.extra) != 0 ||
-        count_type_in_variant_container<asset_descriptor_operation>(tx.extra) != 0 ||
-        count_type_in_variant_container<extra_alias_entry>(tx.extra) != 0 ||
-        count_type_in_variant_container<gateway_address_ownership_proof>(tx.proofs) != 0)
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "gateway_sign_transfer accepts regular gateway transfers only";
-      return true;
-    }
-
-    for(auto& sig : tx.signatures)
-    {
-      if (sig.type() == typeid(gateway_sig))
-      {
-        gateway_sig& gw_sig_in_tx = boost::get<gateway_sig>(sig);
-        gw_sig_in_tx.s = gw_sig;
-      }
-      else
-      {
-        // Right now we assume that gateway-originated tx might have only gateway_inputs in it
-        LOG_ERROR("Unexpected signature type in on_gateway_sign_transfer");
-        res.status = API_RETURN_CODE_BAD_ARG;
-        res.status_error = "Unexpected signature type in transaction";
-        return true;
-      }
-    }
-
-    gateway_address_id_type gateway_id = null_pkey;
-    gateway_owner_key_v owner_key;
-    std::string validation_error;
-    if (!gateway_rpc_validation::validate_input_signatures(tx, tx_id, m_core.get_blockchain_storage(), gateway_id, owner_key, validation_error))
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = validation_error;
-      return true;
-    }
-
-    blobdata signed_tx_blob = t_serializable_object_to_blob(tx);
-    if (!gateway_rpc_validation::prevalidate_signed_transaction(tx, signed_tx_blob, tx_id, m_core.get_blockchain_storage(), validation_error))
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = validation_error;
-      return true;
-    }
-
-    res.signed_tx_blob = std::move(signed_tx_blob);
-    res.status = API_RETURN_CODE_OK;
-    return true;
-  }
-  //------------------------------------------------------------------------------------------------------------------------------
-  bool core_rpc_server::on_gateway_create_owner_change(const COMMAND_RPC_GATEWAY_CREATE_OWNER_CHANGE::request& req, COMMAND_RPC_GATEWAY_CREATE_OWNER_CHANGE::response& res, connection_context& cntx)
-  {
-    CHECK_CORE_READY();
-
-    if (m_core.get_blockchain_storage().is_pre_hardfork_tx_freeze_period_active())
-    {
-      LOG_PRINT_L0("[on_gateway_create_owner_change]: pre hardfork freeze period is in effect.");
-      res.status = API_RETURN_CODE_TX_FREEZE_PERIOD;
-      res.status_error = "Pre hardfork freeze period is in effect, sending transactions is not allowed till the next hardfork.";
-      return true;
-    }
-
-    size_t count_keys = 0;
-    if (req.new_descriptor_info.opt_owner_custom_schnorr_pub_key)
-      count_keys++;
-    if (req.new_descriptor_info.opt_owner_eddsa_pub_key)
-      count_keys++;
-    if (req.new_descriptor_info.opt_owner_ecdsa_pub_key)
-      count_keys++;
-
-    if (count_keys != 1)
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "Expected exactly one owner key (ecdsa, eddsa, or custom schnorr)";
-      return true;
-    }
-
-    auto addr_data_ptr = m_core.get_blockchain_storage().get_gateway_address_info(req.address_id);
-    if (!addr_data_ptr)
-    {
-      res.status = API_RETURN_CODE_NOT_FOUND;
-      res.status_error = std::string("Gateway address ") + epee::string_tools::pod_to_hex(req.address_id) + " not found";
-      return true;
-    }
-    if (addr_data_ptr->info_history.empty())
-    {
-      res.status = API_RETURN_CODE_INTERNAL_ERROR;
-      res.status_error = "Gateway address has no owner history";
-      return true;
-    }
-
-    uint64_t fee = req.fee ? req.fee : TX_DEFAULT_FEE;
-
-    if (fee < m_core.get_blockchain_storage().get_core_runtime_config().tx_pool_min_fee)
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "Transaction fee is below the current minimum";
-      return true;
-    }
-
-    auto it = addr_data_ptr->balances.find(currency::native_coin_asset_id);
-    if (it == addr_data_ptr->balances.end() || it->second.amount < fee)
-    {
-      res.status = API_RETURN_CODE_NOT_ENOUGH_MONEY;
-      res.status_error = "Insufficient native coin balance for fee";
-      return true;
-    }
-
-    gateway_address_descriptor_operation_update gao_upd{};
-    gao_upd.address_id = req.address_id;
-    gao_upd.descriptor.meta_info = req.new_descriptor_info.meta_info;
-
-    if (req.new_descriptor_info.opt_owner_custom_schnorr_pub_key)
-      gao_upd.descriptor.owner_key = req.new_descriptor_info.opt_owner_custom_schnorr_pub_key.value();
-    else if (req.new_descriptor_info.opt_owner_eddsa_pub_key)
-      gao_upd.descriptor.owner_key = req.new_descriptor_info.opt_owner_eddsa_pub_key.value();
-    else if (req.new_descriptor_info.opt_owner_ecdsa_pub_key)
-      gao_upd.descriptor.owner_key = req.new_descriptor_info.opt_owner_ecdsa_pub_key.value();
-
-    if (!validate_gateway_descriptor_base_limits(gao_upd.descriptor))
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "New gateway descriptor does not satisfy the current limits";
-      return true;
-    }
-
-    gateway_address_descriptor_operation gwdo{};
-    gwdo.operation = gao_upd;
-
-    currency::account_keys dummy_keys = {};
-    currency::finalize_tx_param ftp = {};
-    currency::finalized_tx ftx = {};
-
-    tx_source_entry source = {};
-    source.asset_id = currency::native_coin_asset_id;
-    source.amount = fee;
-    source.gateway_origin = req.address_id;
-    ftp.sources.push_back(source);
-
-    ftp.crypt_address.view_public_key = req.address_id;
-    ftp.crypt_address.spend_public_key = req.address_id;
-
-    ftp.tx_outs_attr = CURRENCY_TO_KEY_OUT_RELAXED;
-    ftp.tx_version = m_core.get_current_tx_version();
-    ftp.spend_pub_key = req.address_id;
-    ftp.tx_hardfork_id = m_core.get_current_hardfork_id();
-    ftp.extra.push_back(gwdo);
-
-    bool r = currency::construct_tx(dummy_keys, ftp, ftx);
-    if (!r)
-    {
-      res.status = API_RETURN_CODE_FAIL;
-      res.status_error = "Failed to construct transaction";
-      return true;
-    }
-
-    blobdata tx_blob = t_serializable_object_to_blob(ftx.tx);
-    const crypto::hash tx_id = get_transaction_hash(ftx.tx);
-    std::string validation_error;
-    if (!gateway_rpc_validation::prevalidate_transaction(ftx.tx, tx_blob, tx_id, m_core.get_blockchain_storage(), validation_error))
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = validation_error;
-      return true;
-    }
-
-    res.tx_blob = std::move(tx_blob);
-    res.tx_id = tx_id;
-    res.tx_secret_key = ftx.one_time_key;
-
-    crypto::hash tx_hash_for_input_sig = currency::prepare_prefix_hash_for_sign(ftx.tx, 0, res.tx_id);
-    if (tx_hash_for_input_sig == currency::null_hash)
-    {
-      res.status = API_RETURN_CODE_FAIL;
-      res.status_error = "prepare_prefix_hash_for_sign failed";
-      return true;
-    }
-    res.hash_to_sign_transfer  = crypto::hash_helper_t::h(CRYPTO_HDS_GW_INPUT_SIGNATURE, tx_hash_for_input_sig);
-    res.hash_to_sign_ownership = crypto::hash_helper_t::h(CRYPTO_HDS_GW_CHANGE_OWNER_SIGNATURE, res.tx_id);
-
-    res.status = API_RETURN_CODE_OK;
-    return true;
-  }
-  //------------------------------------------------------------------------------------------------------------------------------
-  bool core_rpc_server::on_gateway_submit_owner_change(const COMMAND_RPC_GATEWAY_SUBMIT_OWNER_CHANGE::request& req, COMMAND_RPC_GATEWAY_SUBMIT_OWNER_CHANGE::response& res, connection_context& cntx)
-  {
-    CHECK_CORE_READY();
-
-    if (!m_ignore_offline_status && !m_p2p.get_payload_object().get_synchronized_connections_count())
-    {
-      res.status = API_RETURN_CODE_DISCONNECTED;
-      res.status_error = "Daemon is not connected to the network";
-      return true;
-    }
-
-    if (m_core.get_blockchain_storage().is_pre_hardfork_tx_freeze_period_active())
-    {
-      res.status = API_RETURN_CODE_TX_FREEZE_PERIOD;
-      res.status_error = "Pre hardfork freeze period is in effect, sending transactions is not allowed till the next hardfork.";
-      LOG_PRINT_L0("on_gateway_submit_owner_change: pre hardfork freeze period is in effect.");
-      return true;
-    }
-
-    if (req.tx_blob.size() >= CURRENCY_MAX_TRANSACTION_BLOB_SIZE)
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "Transaction blob is too large";
-      return true;
-    }
-
-    transaction tx = {};
-
-    bool r = t_unserializable_object_from_blob(tx, req.tx_blob);
-    if (!r)
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "Failed to deserialize transaction blob";
-      return true;
-    }
-
-    crypto::hash tx_id = get_transaction_hash(tx);
-    if (tx_id != req.tx_id)
-    {
-      LOG_ERROR("Transaction hash mismatch in on_gateway_submit_owner_change: " << tx_id << " != " << req.tx_id);
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "Transaction hash mismatch";
-      return true;
-    }
-
-    size_t sig_count = 0;
-    gateway_signature_v gw_sig;
-    gateway_owner_signature_v ownership_sig;
-    if (req.opt_transfer_ecdsa_signature)
-    {
-      if (!req.opt_ownership_ecdsa_signature)
-      {
-        LOG_ERROR("on_gateway_submit_owner_change: transfer is ecdsa, ownership must be ecdsa too");
-        res.status = API_RETURN_CODE_BAD_ARG;
-        res.status_error = "Ownership signature type does not match transfer signature type (expected ecdsa)";
-        return true;
-      }
-      gw_sig = req.opt_transfer_ecdsa_signature.value();
-      ownership_sig = req.opt_ownership_ecdsa_signature.value();
-      sig_count++;
-    }
-    if (req.opt_transfer_custom_schnorr_signature)
-    {
-      if (!req.opt_ownership_custom_schnorr_signature)
-      {
-        LOG_ERROR("on_gateway_submit_owner_change: transfer is custom schnorr, ownership must be custom schnorr too");
-        res.status = API_RETURN_CODE_BAD_ARG;
-        res.status_error = "Ownership signature type does not match transfer signature type (expected custom schnorr)";
-        return true;
-      }
-      gw_sig = req.opt_transfer_custom_schnorr_signature.value();
-      ownership_sig = req.opt_ownership_custom_schnorr_signature.value();
-      sig_count++;
-    }
-    if (req.opt_transfer_eddsa_signature)
-    {
-      if (!req.opt_ownership_eddsa_signature)
-      {
-        LOG_ERROR("on_gateway_submit_owner_change: transfer is eddsa, ownership must be eddsa too");
-        res.status = API_RETURN_CODE_BAD_ARG;
-        res.status_error = "Ownership signature type does not match transfer signature type (expected eddsa)";
-        return true;
-      }
-      gw_sig = req.opt_transfer_eddsa_signature.value();
-      ownership_sig = req.opt_ownership_eddsa_signature.value();
-      sig_count++;
-    }
-
-    if (sig_count != 1)
-    {
-      LOG_ERROR("Expected exactly one transfer signature in on_gateway_submit_owner_change, got: " << sig_count);
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "Expected exactly one transfer signature";
-      return true;
-    }
-
-    size_t ownership_sig_count = 0;
-    if (req.opt_ownership_ecdsa_signature)
-      ownership_sig_count++;
-    if (req.opt_ownership_custom_schnorr_signature)
-      ownership_sig_count++;
-    if (req.opt_ownership_eddsa_signature)
-      ownership_sig_count++;
-
-    if (ownership_sig_count != 1)
-    {
-      LOG_ERROR("Expected exactly one ownership signature in on_gateway_submit_owner_change, got: " << ownership_sig_count);
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "Expected exactly one ownership signature";
-      return true;
-    }
-
-    if (tx.vin.size() != 1 || tx.vin.front().type() != typeid(txin_gateway) || boost::get<txin_gateway>(tx.vin.front()).asset_id != native_coin_asset_id_1div8)
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "Owner change transaction must contain exactly one native-coin gateway input";
-      return true;
-    }
-
-    if (count_type_in_variant_container<gateway_address_descriptor_operation>(tx.extra) != 1 ||
-        count_type_in_variant_container<asset_descriptor_operation>(tx.extra) != 0 ||
-        count_type_in_variant_container<extra_alias_entry>(tx.extra) != 0 ||
-        count_type_in_variant_container<gateway_address_ownership_proof>(tx.proofs) != 0)
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "Transaction does not contain exactly one unsigned gateway owner change";
-      return true;
-    }
-
-    gateway_address_descriptor_operation descriptor_operation{};
-    if (!get_type_in_variant_container(tx.extra, descriptor_operation) ||
-        descriptor_operation.operation.type() != typeid(gateway_address_descriptor_operation_update))
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "Transaction does not contain a gateway owner update";
-      return true;
-    }
-
-    // apply gateway input signatures (for fee)
-    for (auto& sig : tx.signatures)
-    {
-      if (sig.type() == typeid(gateway_sig))
-      {
-        gateway_sig& gw_sig_in_tx = boost::get<gateway_sig>(sig);
-        gw_sig_in_tx.s = gw_sig;
-      }
-      else
-      {
-        LOG_ERROR("Unexpected signature type in on_gateway_submit_owner_change");
-        res.status = API_RETURN_CODE_BAD_ARG;
-        res.status_error = "Unexpected signature type in transaction";
-        return true;
-      }
-    }
-
-    gateway_address_id_type gateway_id = null_pkey;
-    gateway_owner_key_v current_owner_key;
-    std::string validation_error;
-    if (!gateway_rpc_validation::validate_input_signatures(tx, tx_id, m_core.get_blockchain_storage(), gateway_id, current_owner_key, validation_error))
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = validation_error;
-      return true;
-    }
-
-    const gateway_address_descriptor_operation_update& owner_update = boost::get<gateway_address_descriptor_operation_update>(descriptor_operation.operation);
-    if (!validate_gateway_descriptor_base_limits(owner_update.descriptor))
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "New gateway descriptor does not satisfy the current limits";
-      return true;
-    }
-    if (owner_update.address_id != gateway_id)
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "Gateway owner update address does not match the transaction input";
-      return true;
-    }
-
-    const crypto::hash ownership_hash = crypto::hash_helper_t::h(CRYPTO_HDS_GW_CHANGE_OWNER_SIGNATURE, tx_id);
-    if (!gateway_rpc_validation::verify_owner_signature(ownership_hash, current_owner_key, ownership_sig))
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = "Gateway ownership signature is not valid for the current owner key";
-      return true;
-    }
-
-    // add ownership proof to tx.proofs
-    gateway_address_ownership_proof gaoop{};
-    gaoop.sign = ownership_sig;
-    tx.proofs.push_back(gaoop);
-
-    blobdata signed_tx_blob = t_serializable_object_to_blob(tx);
-
-    if (!gateway_rpc_validation::prevalidate_signed_transaction(tx, signed_tx_blob, tx_id, m_core.get_blockchain_storage(), validation_error))
-    {
-      res.status = API_RETURN_CODE_BAD_ARG;
-      res.status_error = validation_error;
-      return true;
-    }
-
-    // broadcast tx
-    tx_verification_context tvc = AUTO_VAL_INIT(tvc);
-    if (!m_core.handle_incoming_tx(signed_tx_blob, tvc, false))
-    {
-      LOG_ERROR("[on_gateway_submit_owner_change]: Failed to process signed tx");
-      res.status = API_RETURN_CODE_FAIL;
-      res.status_error = "Failed to process signed transaction";
-      return true;
-    }
-    if (tvc.m_verification_failed)
-    {
-      LOG_ERROR("[on_gateway_submit_owner_change]: signed tx verification failed");
-      res.status = API_RETURN_CODE_FAIL;
-      res.status_error = "Signed transaction verification failed";
-      return true;
-    }
-    if (!tvc.m_should_be_relayed && !tvc.m_already_existed)
-    {
-      res.status = API_RETURN_CODE_FAIL;
-      res.status_error = "Signed transaction was not accepted for relay";
-      return true;
-    }
-
-    NOTIFY_OR_INVOKE_NEW_TRANSACTIONS::request ntx_req;
-    ntx_req.txs.push_back(signed_tx_blob);
-
-    currency_connection_context fake_context = AUTO_VAL_INIT(fake_context);
-    m_core.get_protocol()->relay_transactions(ntx_req, fake_context);
-
-    res.signed_tx_blob = signed_tx_blob;
-    res.status = API_RETURN_CODE_OK;
-    return true;
-  }
-  //------------------------------------------------------------------------------------------------------------------------------
-  bool core_rpc_server::on_gateway_get_address_history(const COMMAND_RPC_GATEWAY_GET_ADDRESS_HISTORY::request& req, COMMAND_RPC_GATEWAY_GET_ADDRESS_HISTORY::response& res, connection_context& cntx)
-  {
-    CHECK_RPC_LIMITS(req.count, RPC_LIMIT_COMMAND_RPC_GATEWAY_GET_ADDRESS_HISTORY);
-
-    currency::gateway_address_id_type addr_id = {};
-    address_v v_addr = {};
-    payment_id_t dummy_payment_id = {};
-
-    bool r = currency::get_account_address_and_payment_id_from_str(v_addr, dummy_payment_id, req.gateway_address);
-    if (!r)
-    {
-      res.status = API_RETURN_CODE_BAD_ARG_INVALID_ADDRESS;
-      return true;
-    }
-    if (v_addr.type() == typeid(currency::gateway_address_id_type))
-    {
-      addr_id = boost::get<currency::gateway_address_id_type>(v_addr);
-    }
-    else
-    {
-      res.status = API_RETURN_CODE_BAD_ARG_INVALID_ADDRESS_TYPE;
-      return true;
-    }
-
-    //read balances
-    auto addr_data_ptr = m_core.get_blockchain_storage().get_gateway_address_info(addr_id);
-
-    if (!addr_data_ptr)
-    {
-      res.status = API_RETURN_CODE_NOT_FOUND;
-      return true;
-    }
-
-    for (const auto& [asset_id, balance_entry] : addr_data_ptr->balances)
-    {
-      gateway_balance_entry be = {};
-      be.asset_id = asset_id;
-      be.amount = balance_entry.amount;
-      res.balances.push_back(be);
-    }
-
-    //read history
-    r = m_core.get_blockchain_storage().gateway_get_address_history(addr_id, req, res);
-    if(!r)
+    if (!crypto::check_signature(h, pkey, req.sig))
     {
       res.status = API_RETURN_CODE_FAIL;
       return true;
@@ -1545,25 +606,21 @@ namespace currency
     res.status = API_RETURN_CODE_OK;
     return true;
   }
+  //------------------------------------------------------------------------------------------------------------------------------
   //------------------------------------------------------------------------------------------------------------------------------
   bool core_rpc_server::on_get_pos_mining_details(const COMMAND_RPC_GET_POS_MINING_DETAILS::request& req, COMMAND_RPC_GET_POS_MINING_DETAILS::response& res, connection_context& cntx)
   {
-    if (!m_ignore_offline_status && !m_p2p.get_connections_count())
+    if (!m_p2p.is_offline_mode() && !m_p2p.get_connections_count())
     {
       res.status = API_RETURN_CODE_DISCONNECTED;
       return true;
     }
-    res.pos_mining_allowed = m_core.get_blockchain_storage().is_pos_allowed();
-    if (!res.pos_mining_allowed)
-    {
-      res.status = API_RETURN_CODE_NOT_FOUND;
-      return true;
-    }
+    CHECK_CORE_READY();
+    res.pos_mining_allowed = true;
 
     res.pos_sequence_factor_is_good = true;
-    uint64_t new_block_expected_height = m_core.get_blockchain_storage().get_top_block_height() + 1;
     size_t new_block_expected_sequence_factor = m_core.get_blockchain_storage().get_current_sequence_factor(true);
-    if (new_block_expected_height > BLOCKCHAIN_HEIGHT_FOR_POS_STRICT_SEQUENCE_LIMITATION && new_block_expected_sequence_factor > BLOCK_POS_STRICT_SEQUENCE_LIMIT)
+    if (new_block_expected_sequence_factor > BLOCK_POS_STRICT_SEQUENCE_LIMIT)
       res.pos_sequence_factor_is_good = false;
 
     res.pos_basic_difficulty = m_core.get_blockchain_storage().get_next_diff_conditional(true).convert_to<std::string>();
@@ -1614,6 +671,28 @@ namespace currency
     return true;
   }
   //------------------------------------------------------------------------------------------------------------------------------
+  bool core_rpc_server::on_get_proof_anchor(const COMMAND_RPC_GET_PROOF_ANCHOR::request& req, COMMAND_RPC_GET_PROOF_ANCHOR::response& res, epee::json_rpc::error& error_resp, connection_context& cntx)
+  {
+    CHECK_CORE_READY();
+    crypto::hash id{}, block_id{}, genesis_id{};
+    if (req.tx_hash.size() != 2 * sizeof(id) || !epee::string_tools::hex_to_pod(req.tx_hash, id))
+    {
+      error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
+      error_resp.message = "Invalid transaction hash";
+      return false;
+    }
+    if (!m_core.get_blockchain_storage().get_proof_anchor(id, res.root, res.height,
+        block_id, res.confirmations, genesis_id))
+    {
+      res.status = API_RETURN_CODE_NOT_FOUND;
+      return true;
+    }
+    res.block_hash = epee::string_tools::pod_to_hex(block_id);
+    res.genesis_hash = epee::string_tools::pod_to_hex(genesis_id);
+    res.status = API_RETURN_CODE_OK;
+    return true;
+  }
+  //------------------------------------------------------------------------------------------------------------------------------
   bool core_rpc_server::on_search_by_id(const COMMAND_RPC_SERARCH_BY_ID::request& req, COMMAND_RPC_SERARCH_BY_ID::response& res, connection_context& cntx)
   {
     crypto::hash id = null_hash;
@@ -1625,18 +704,9 @@ namespace currency
     return true;
   }
   //------------------------------------------------------------------------------------------------------------------------------
-  bool core_rpc_server::on_get_out_info(const COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES_BY_AMOUNT::request& req, COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES_BY_AMOUNT::response& res, connection_context& cntx)
+  bool core_rpc_server::on_get_confidential_output(const COMMAND_RPC_GET_CONFIDENTIAL_OUTPUT::request& req, COMMAND_RPC_GET_CONFIDENTIAL_OUTPUT::response& res, connection_context& cntx)
   {
     if (!m_core.get_blockchain_storage().get_global_index_details(req, res))
-      res.status = API_RETURN_CODE_NOT_FOUND;
-    else
-      res.status = API_RETURN_CODE_OK;
-    return true;
-  }
-  //------------------------------------------------------------------------------------------------------------------------------
-  bool core_rpc_server::on_get_multisig_info(const COMMAND_RPC_GET_MULTISIG_INFO::request& req, COMMAND_RPC_GET_MULTISIG_INFO::response& res, connection_context& cntx)
-  {
-    if (!m_core.get_blockchain_storage().get_multisig_id_details(req, res))
       res.status = API_RETURN_CODE_NOT_FOUND;
     else
       res.status = API_RETURN_CODE_OK;
@@ -1777,16 +847,6 @@ namespace currency
           decoded_out.address = req.outputs_addresses[addr_idx];
           crypto::scalar_t amount_blinding_mask{}, asset_id_blinding_mask{};
           return currency::decode_output_data(zo, derivation, out_idx, decoded_out.amount, decoded_out.asset_id, amount_blinding_mask, asset_id_blinding_mask, decoded_out.payment_id);
-        VARIANT_CASE_CONST(tx_out_gateway, gwo)
-          if (addr_v.type() != typeid(gateway_address_id_type))
-            return false;
-          auto& decoded_out = res.decoded_outputs.emplace_back();
-          decoded_out.out_index = out_idx;
-          decoded_out.address = req.outputs_addresses[addr_idx];
-          decoded_out.amount = gwo.amount;
-          if (!crypto::pub_key_mul8(gwo.asset_id, decoded_out.asset_id))
-            decoded_out.asset_id = currency::null_pkey;
-          return currency::decode_output_data(gwo, derivation, out_idx, decoded_out.payment_id);
         VARIANT_CASE_OTHER()
           unknown_output_type = true;
           return false;
@@ -1881,22 +941,6 @@ namespace currency
     res.verified_tx_id    = std::move(dtd_res.verified_tx_id);
 
     size_t sensitive_operations = 0;
-    // find out whether it normal transfer or ownership change
-    gateway_address_descriptor_operation gado{};
-    if (get_type_in_variant_container<gateway_address_descriptor_operation>(dtd_res.tx.extra, gado))
-    {
-      ++sensitive_operations;
-      if (gado.operation.type() == typeid(gateway_address_descriptor_operation_update))
-      {
-        // found gateway operation update
-        gateway_address_descriptor_operation_update& gadou = boost::get<gateway_address_descriptor_operation_update>(gado.operation);
-        res.gw_update.emplace();
-        res.gw_update->decoded_outputs = std::move(dtd_res.decoded_outputs);
-        res.gw_update->gw_updated_descriptor.emplace();
-        res.gw_update->gw_updated_descriptor->from_gateway_address_descriptor_base(gadou.descriptor);
-        res.gw_update->gw_updated_descriptor->opt_gateway_address.emplace(get_account_address_as_str(gadou.address_id));
-      }
-    }
 
     asset_descriptor_operation ado{};
     if (get_type_in_variant_container<asset_descriptor_operation>(dtd_res.tx.extra, ado))
@@ -1910,7 +954,7 @@ namespace currency
       }
     }
 
-    LOCAL_CHECK(sensitive_operations <= 1, "more the one sensitive operation (gw update, asset update) found in this transaction");
+    LOCAL_CHECK(sensitive_operations <= 1, "more than one asset operation found in this transaction");
 
     if (sensitive_operations == 0)
     {
@@ -1982,19 +1026,13 @@ namespace currency
       tx_blob = req.tx_as_base64;
     }
 
-    if (!m_ignore_offline_status && !m_p2p.get_payload_object().get_synchronized_connections_count())
+    if (!m_p2p.is_offline_mode() && !m_p2p.get_payload_object().get_synchronized_connections_count())
     {
       LOG_PRINT_L0("[on_send_raw_tx]: Failed to send, daemon not connected to net");
       res.status = API_RETURN_CODE_DISCONNECTED;
       return true;
     }
 
-    if (m_p2p.get_payload_object().get_core().get_blockchain_storage().is_pre_hardfork_tx_freeze_period_active())
-    {
-      LOG_PRINT_L0("[on_send_raw_tx]: pre hardfork freeze period is in effect, sending transactions is not allowed till the next hardfork. Please, try again after the hardfork activation.");
-      res.status = API_RETURN_CODE_TX_FREEZE_PERIOD;
-      return true;
-    }
 
     currency_connection_context fake_context = AUTO_VAL_INIT(fake_context);
     tx_verification_context tvc = AUTO_VAL_INIT(tvc);
@@ -2168,7 +1206,6 @@ namespace currency
     params.pe = req.pe;
     //params.pe.keyimage key image will be set in the wallet
     //params.pe.wallet_index is not included in serialization map, TODO: refactoring here
-    params.pcustom_fill_block_template_func = nullptr;
     if (req.explicit_transaction.size())
     {
       transaction tx = AUTO_VAL_INIT(tx);
@@ -2239,52 +1276,8 @@ namespace currency
     return true;
   }
   //------------------------------------------------------------------------------------------------------------------------------
-  bool core_rpc_server::on_submitblock(const COMMAND_RPC_SUBMITBLOCK::request& req, COMMAND_RPC_SUBMITBLOCK::response& res, epee::json_rpc::error& error_resp, connection_context& cntx)
-  {
-    CHECK_CORE_READY_WE();
-    if(req.size()!=1)
-    {
-      error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
-      error_resp.message = "Wrong param";
-      return false;
-    }
-    blobdata blockblob;
-    if(!string_tools::parse_hexstr_to_binbuff(req[0], blockblob))
-    {
-      error_resp.code = CORE_RPC_ERROR_CODE_WRONG_BLOCKBLOB;
-      error_resp.message = "Wrong block blob";
-      return false;
-    }
-    
-    block b = AUTO_VAL_INIT(b);
-    if(!parse_and_validate_block_from_blob(blockblob, b))
-    {
-      error_resp.code = CORE_RPC_ERROR_CODE_WRONG_BLOCKBLOB;
-      error_resp.message = "Wrong block blob";
-      return false;
-    }
-
-    block_verification_context bvc = AUTO_VAL_INIT(bvc);
-    if(!m_core.handle_block_found(b, &bvc))
-    {
-      if (bvc.m_added_to_altchain)
-      {
-        error_resp.code = CORE_RPC_ERROR_CODE_BLOCK_ADDED_AS_ALTERNATIVE;
-        error_resp.message = "Block added as alternative";
-        return false;
-      }
-      error_resp.code = CORE_RPC_ERROR_CODE_BLOCK_NOT_ACCEPTED;
-      error_resp.message = "Block not accepted";
-
-      do_explicit_block_simulations();
-      return false;
-    }
-
-    res.status = "OK";
-    return true;
-  }  
   //------------------------------------------------------------------------------------------------------------------------------
-  bool core_rpc_server::on_submitblock2(const COMMAND_RPC_SUBMITBLOCK2::request& req, COMMAND_RPC_SUBMITBLOCK2::response& res, epee::json_rpc::error& error_resp, connection_context& cntx)
+  bool core_rpc_server::on_submitblock(const COMMAND_RPC_SUBMITBLOCK::request& req, COMMAND_RPC_SUBMITBLOCK::response& res, epee::json_rpc::error& error_resp, connection_context& cntx)
   {
     CHECK_CORE_READY_WE();
 
@@ -2379,28 +1372,8 @@ namespace currency
     LOG_PRINT_MAGENTA("Explicit simulation done, iterations: " << sim_count, LOG_LEVEL_0);
   }
   //------------------------------------------------------------------------------------------------------------------------------
-  uint64_t core_rpc_server::get_block_reward(const block& blk, const crypto::hash& h)
-  {
-    if (blk.miner_tx.version >= TRANSACTION_VERSION_POST_HF4)
-    {
-      uint64_t reward_with_fee = 0;
-      m_core.get_blockchain_storage().get_block_reward_by_hash(h, reward_with_fee);
-      return reward_with_fee;
-    }
-
-    // legacy version, pre HF4
-    uint64_t reward = 0;
-    BOOST_FOREACH(const auto& out, blk.miner_tx.vout)
-    {
-      VARIANT_SWITCH_BEGIN(out);
-      VARIANT_CASE_CONST(tx_out_bare, out)
-        reward += out.amount;
-      VARIANT_SWITCH_END();
-    }
-    return reward;
-  }
   //------------------------------------------------------------------------------------------------------------------------------
-  bool core_rpc_server::fill_block_header_response(const block& blk, bool orphan_status, block_header_response& response)
+  bool core_rpc_server::fill_block_header_response(const block& blk, block_header_response& response)
   {
     crypto::hash block_hash = get_block_hash(blk);
     response.major_version = blk.major_version;
@@ -2408,13 +1381,19 @@ namespace currency
     response.timestamp = blk.timestamp;
     response.prev_hash = string_tools::pod_to_hex(blk.prev_id);
     response.nonce = blk.nonce;
-    response.orphan_status = orphan_status;
-    response.height = get_block_height(blk);
-    response.depth = m_core.get_current_blockchain_size() - response.height - 1;
+    auto& storage = m_core.get_blockchain_storage();
+    block_extended_info bei{};
+    if (!storage.get_block_extended_info_by_hash(block_hash, bei))
+      return false;
+    response.height = bei.height;
+    const auto chain_size = m_core.get_current_blockchain_size();
+    response.orphan_status = response.height >= chain_size || storage.get_block_id_by_height(response.height) != block_hash;
+    response.depth = response.orphan_status ? 0 : chain_size - response.height - 1;
     response.hash = string_tools::pod_to_hex(block_hash);
-    response.difficulty = m_core.get_blockchain_storage().block_difficulty(response.height).convert_to<std::string>();
-    response.reward = get_block_reward(blk, block_hash);
-    return true;
+    response.difficulty = bei.difficulty.convert_to<std::string>();
+    response.reward = 0;
+    response.reward_known = !response.orphan_status && storage.get_block_reward_by_hash(block_hash, response.reward);
+    return response.orphan_status || response.reward_known;
   }
   //------------------------------------------------------------------------------------------------------------------------------
   bool core_rpc_server::on_get_last_block_header(const COMMAND_RPC_GET_LAST_BLOCK_HEADER::request& req, COMMAND_RPC_GET_LAST_BLOCK_HEADER::response& res, epee::json_rpc::error& error_resp, connection_context& cntx)
@@ -2433,7 +1412,7 @@ namespace currency
       error_resp.message = "Internal error: can't get last block hash.";
       return false;
     }
-    bool response_filled = fill_block_header_response(last_block, false, res.block_header);
+    bool response_filled = fill_block_header_response(last_block, res.block_header);
     if (!response_filled)
     {
       error_resp.code = CORE_RPC_ERROR_CODE_INTERNAL_ERROR;
@@ -2474,7 +1453,7 @@ namespace currency
       return false;
     }
     //uint64_t block_height = boost::get<txin_gen>(blk.miner_tx.vin.front()).height;
-    bool response_filled = fill_block_header_response(blk, false, res.block_header);
+    bool response_filled = fill_block_header_response(blk, res.block_header);
     if (!response_filled)
     {
       error_resp.code = CORE_RPC_ERROR_CODE_INTERNAL_ERROR;
@@ -2501,7 +1480,7 @@ namespace currency
     block blk = AUTO_VAL_INIT(blk);
     m_core.get_blockchain_storage().get_block_by_height(req.height, blk);
     
-    bool response_filled = fill_block_header_response(blk, false, res.block_header);
+    bool response_filled = fill_block_header_response(blk, res.block_header);
     if (!response_filled)
     {
       error_resp.code = CORE_RPC_ERROR_CODE_INTERNAL_ERROR;
@@ -2750,18 +1729,17 @@ namespace currency
       return false;
     }
 
-    if (!currency::is_payment_id_size_ok(payment_id, m_allow_legacy_payment_id_size))
+    if (!currency::is_native_payment_id(payment_id))
     {
       res.status = API_RETURN_CODE_BAD_ARG;
       error_resp.code = WALLET_RPC_ERROR_CODE_WRONG_PAYMENT_ID;
-      error_resp.message = std::string("given payment id is too long: \'") + req.payment_id + "\'";
+      error_resp.message = std::string("payment ID must be exactly eight bytes and not all zero: \'") + req.payment_id + "\'";
       return false;
     }
 
     if (payment_id.empty())
     {
-      payment_id = std::string(8, ' ');
-      crypto::generate_random_bytes(payment_id.size(), &payment_id.front());
+      payment_id = currency::generate_payment_id();
     }
 
 
@@ -2771,14 +1749,14 @@ namespace currency
     {
       res.status = API_RETURN_CODE_BAD_ARG;
       error_resp.code = WALLET_RPC_ERROR_CODE_WRONG_ADDRESS;
-      error_resp.message = std::string("invalid address provided: \'") + req.regular_address + "\', Zano address expected";
+      error_resp.message = std::string("invalid address provided: \'") + req.regular_address + "\', CryptoPlatform address expected";
       return false;
     }
     if (payment_id_from_provided_addr.size())
     {
       res.status = API_RETURN_CODE_BAD_ARG;
       error_resp.code = WALLET_RPC_ERROR_CODE_WRONG_ADDRESS;
-      error_resp.message = std::string("invalid address provided: \'") + req.regular_address + "\', Zano address expected be regular and NOT integrated address";
+      error_resp.message = std::string("invalid address provided: \'") + req.regular_address + "\', CryptoPlatform address expected be regular and NOT integrated address";
       return false;
     }
 
@@ -2797,12 +1775,6 @@ namespace currency
       return true;
     }
 
-    if (addr_v.type() == typeid(gateway_address_id_type))
-    {
-      res.status = API_RETURN_CODE_NOT_FOUND;
-      return true;
-    }
-    
     const account_public_address& addr = boost::get<account_public_address>(addr_v);
     //res.alias = m_core.get_blockchain_storage().get_alias_by_address(addr);
     COMMAND_RPC_GET_ALIAS_DETAILS::request req2 = AUTO_VAL_INIT(req2);

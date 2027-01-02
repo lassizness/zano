@@ -25,9 +25,9 @@ namespace currency
       output_entry(const txout_ref_v& out_reference, const crypto::public_key& stealth_address, const crypto::public_key& concealing_point, const crypto::public_key& amount_commitment, const crypto::public_key& blinded_asset_id)
         : out_reference(out_reference), stealth_address(stealth_address), concealing_point(concealing_point), amount_commitment(amount_commitment), blinded_asset_id(blinded_asset_id) {}
 
-      txout_ref_v         out_reference;      // either global output index or ref_by_id
+      txout_ref_v         out_reference;      // global output index
       crypto::public_key  stealth_address;    // a.k.a output's one-time public key
-      crypto::public_key  concealing_point;   // only for ZC outputs
+      crypto::public_key  concealing_point = null_pkey;   // only for ZC outputs
       crypto::public_key  amount_commitment;  // only for ZC outputs
       crypto::public_key  blinded_asset_id;   // only for ZC outputs
 
@@ -42,7 +42,6 @@ namespace currency
       END_SERIALIZE()
     };
 
-    //typedef serializable_pair<txout_ref_v, crypto::public_key> output_entry; // txout_ref_v is either global output index or ref_by_id; public_key - is output's stealth address
 
     std::vector<output_entry> outputs;
     uint64_t real_output = 0;                                 //index in outputs vector of real output_entry
@@ -52,21 +51,18 @@ namespace currency
     size_t real_output_in_tx_index = 0;                       //index in transaction outputs vector
     uint64_t amount = 0;                                      //money
     uint64_t transfer_index = 0;                              //index in m_transfers
-    crypto::hash multisig_id = currency::null_hash;           //if txin_multisig: multisig output id
-    size_t ms_sigs_count = 0;                                 //if txin_multisig: must be equal to output's minimum_sigs
-    size_t ms_keys_count = 0;                                 //if txin_multisig: must be equal to size of output's keys container
     bool separately_signed_tx_complete = false;               //for separately signed tx only: denotes the last source entry in complete tx to explicitly mark the final step of tx creation
-    std::string htlc_origin;                                  //for htlc, specify origin
     crypto::public_key asset_id = currency::native_coin_asset_id; //asset id (not blinded, not premultiplied by 1/8) TODO @#@# consider changing to crypto::point_t
     
-    currency::gateway_address_id_type gateway_origin = {}; // for gateway transfers, the source gateway address id
 
 
-    bool is_multisig() const    { return ms_sigs_count > 0; }
-    bool is_zc() const          { return !real_out_amount_blinding_mask.is_zero(); }
-    bool is_gw() const          { return gateway_origin != currency::null_pkey; }
+    // A confidential output can intentionally have a zero amount blinding mask.
+    // Identify its format by the real ring member, not the secret mask.
+    bool is_zc() const
+    {
+      return real_output < outputs.size() && outputs[real_output].concealing_point != null_pkey;
+    }
     bool is_native_coin() const { return asset_id == currency::native_coin_asset_id; }
-    uint64_t amount_for_global_output_index() const { return is_zc() ? 0 : amount; } // amount value for global outputs index, it's zero for outputs with hidden amounts
 
     BEGIN_SERIALIZE_OBJECT()
       FIELD(outputs)
@@ -77,28 +73,12 @@ namespace currency
       FIELD(real_output_in_tx_index)
       FIELD(amount)
       FIELD(transfer_index)
-      FIELD(multisig_id)
-      FIELD(ms_sigs_count)
-      FIELD(ms_keys_count)
       FIELD(separately_signed_tx_complete)
-      FIELD(htlc_origin)
       FIELD(asset_id)
-      FIELD(gateway_origin)
     END_SERIALIZE()
   };
 
 
-  //if this struct is present, then creating htlc out, expiration -> number of blocks that htlc proposal is active
-  struct destination_option_htlc_out
-  {
-    uint64_t expiration = 0;
-    crypto::hash htlc_hash = currency::null_hash;
-
-    BEGIN_SERIALIZE_OBJECT()
-      FIELD(expiration)
-      FIELD(htlc_hash)
-    END_SERIALIZE()
-  };
 
 
   enum tx_destination_entry_flags
@@ -112,11 +92,8 @@ namespace currency
   struct tx_destination_entry
   {
     uint64_t amount = 0;                                // money
-    std::list<address_v>   addr;                        // destination address, in case of 1 address - txout_to_key, in case of more - txout_multisig
-    size_t   minimum_sigs = 0;                          // if txout_multisig: minimum signatures that are required to spend this output (minimum_sigs <= addr.size())  IF txout_to_key - not used
+    std::list<address_v>   addr;                        // destination address (one per output)
     uint64_t amount_to_provide = 0;                     // amount money that provided by initial creator of tx, used with partially created transactions
-    uint64_t unlock_time = 0;
-    destination_option_htlc_out htlc_options;           // htlc options    
     crypto::public_key asset_id = currency::native_coin_asset_id; // not blinded, not premultiplied
     uint64_t flags = 0;                                 // set of flags (see tx_destination_entry_flags)
     uint64_t payment_id = 0;                            // intrinsic payment id
@@ -124,15 +101,14 @@ namespace currency
     tx_destination_entry() = default;
     tx_destination_entry(uint64_t a, const account_public_address& ad) : amount(a), addr(1, ad) {}
     tx_destination_entry(uint64_t a, const account_public_address& ad, const crypto::public_key& aid) : amount(a), addr(1, ad), asset_id(aid) {}
-    tx_destination_entry(uint64_t a, const account_public_address& ad, uint64_t ut) : amount(a), addr(1, ad), unlock_time(ut) {}
     tx_destination_entry(uint64_t a, const address_v& addr) : amount(a), addr(1, addr) {}
     tx_destination_entry(uint64_t a, const address_v& addr, const crypto::public_key& aid) : amount(a), addr(1, addr), asset_id(aid) {}
 
-    tx_destination_entry(uint64_t a, const std::list<address_v>& addr) : amount(a), addr(addr), minimum_sigs(addr.size()) {}
-    tx_destination_entry(uint64_t a, const std::list<address_v>& addr, const crypto::public_key& aid) : amount(a), addr(addr), minimum_sigs(addr.size()), asset_id(aid) {}
+    tx_destination_entry(uint64_t a, const std::list<address_v>& addr) : amount(a), addr(addr) {}
+    tx_destination_entry(uint64_t a, const std::list<address_v>& addr, const crypto::public_key& aid) : amount(a), addr(addr), asset_id(aid) {}
 
-    tx_destination_entry(uint64_t a, const std::list<account_public_address>& addr);// : amount(a), addr(addr), minimum_sigs(addr.size()){}
-    tx_destination_entry(uint64_t a, const std::list<account_public_address>& addr, const crypto::public_key& aid);// : amount(a), addr(addr), minimum_sigs(addr.size()), asset_id(aid) {}
+    tx_destination_entry(uint64_t a, const std::list<account_public_address>& addr);// : amount(a), addr(addr){}
+    tx_destination_entry(uint64_t a, const std::list<account_public_address>& addr, const crypto::public_key& aid);// : amount(a), addr(addr), asset_id(aid) {}
 
     bool is_native_coin() const { return asset_id == currency::native_coin_asset_id; }
 
@@ -140,10 +116,7 @@ namespace currency
     BEGIN_SERIALIZE_OBJECT()
       FIELD(amount)
       FIELD(addr)
-      FIELD(minimum_sigs)
       FIELD(amount_to_provide)
-      FIELD(unlock_time)
-      FIELD(htlc_options)
       FIELD(asset_id)
       FIELD(flags)
       FIELD(payment_id)
@@ -196,20 +169,14 @@ namespace currency
     update_or_add_field_to_extra(tx.extra, e);
   }
   //---------------------------------------------------------------
-  uint64_t get_tx_unlock_time(const transaction& tx, uint64_t o_i);
-  uint64_t get_tx_max_unlock_time(const transaction& tx);
-  bool get_tx_max_min_unlock_time(const transaction& tx, uint64_t& max_unlock_time, uint64_t& min_unlock_time);
-  inline bool should_unlock_value_be_treated_as_block_height(uint64_t v) { return v < CURRENCY_MAX_BLOCK_NUMBER; }
   inline uint64_t get_tx_flags(const transaction& tx) { return get_tx_x_detail<etc_tx_details_flags>(tx); }
   inline uint64_t get_tx_expiration_time(const transaction& tx) {return get_tx_x_detail<etc_tx_details_expiration_time>(tx); }
-  inline void set_tx_unlock_time(transaction& tx, uint64_t v) { set_tx_x_detail<etc_tx_details_unlock_time>(tx, v); }
   inline void set_tx_flags(transaction& tx, uint64_t v) { set_tx_x_detail<etc_tx_details_flags>(tx, v); }
   inline void set_tx_expiration_time(transaction& tx, uint64_t v) { set_tx_x_detail<etc_tx_details_expiration_time>(tx, v); }
   account_public_address get_crypt_address_from_destinations(const account_keys& sender_account_keys, const std::vector<tx_destination_entry>& destinations);
   //-----------------------------------------------------------------------------------------------
 
   bool is_tx_expired(const transaction& tx, uint64_t expiration_ts_median);
-  uint64_t get_burned_amount(const transaction& tx);
   void get_transaction_prefix_hash(const transaction_prefix& tx, crypto::hash& h);
   crypto::hash get_transaction_prefix_hash(const transaction_prefix& tx);
   bool parse_and_validate_tx_from_blob(const blobdata& tx_blob, transaction& tx, crypto::hash& tx_hash);
@@ -358,7 +325,6 @@ namespace currency
       FIELD(tx_key.sec)
       FIELD(tx_pub_key_p)
       
-      END_VERSION_UNDER(1)
 
       FIELD(tx_outs_attr)
     END_SERIALIZE()
@@ -366,10 +332,8 @@ namespace currency
 
   bool validate_tx_details_against_tx_generation_context(const transaction& tx, const tx_generation_context& gen_context);
 
-  bool generate_tx_balance_proof_hf4(const transaction &tx, const crypto::hash& tx_id, const tx_generation_context& ogc, uint64_t block_reward_for_miner_tx, currency::zc_balance_proof& proof);
-  bool generate_tx_balance_proof_hf6(const crypto::hash& tx_id, const tx_generation_context& ogc, uint64_t block_reward_for_miner_tx, transaction &tx);
-  bool verify_balance_proof_hf4(const transaction& tx, const crypto::hash& tx_id, uint64_t additional_inputs_amount_and_fees_for_mining_tx = 0);
-  bool verify_balance_proof_hf6(const transaction& tx, const crypto::hash& tx_id, uint64_t additional_inputs_amount_and_fees_for_mining_tx = 0) noexcept;
+  bool generate_tx_balance_proof_native(const crypto::hash& tx_id, const tx_generation_context& ogc, uint64_t block_reward_for_miner_tx, transaction &tx);
+  bool verify_balance_proof_native(const transaction& tx, const crypto::hash& tx_id, uint64_t additional_inputs_amount_and_fees_for_mining_tx = 0) noexcept;
 
   std::string transform_tx_to_str(const transaction& tx);
   transaction transform_str_to_tx(const std::string& tx_str);

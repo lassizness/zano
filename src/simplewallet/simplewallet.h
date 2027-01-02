@@ -93,7 +93,6 @@ namespace currency
     bool sign_transfer(const std::vector<std::string> &args);
     bool submit_transfer(const std::vector<std::string> &args);
     bool sweep_below(const std::vector<std::string> &args);
-    bool sweep_bare_outs(const std::vector<std::string> &args);
     bool tor_enable(const std::vector<std::string> &args);
     bool tor_disable(const std::vector<std::string> &args);
     bool deploy_new_asset(const std::vector<std::string> &args);
@@ -109,13 +108,11 @@ namespace currency
     bool get_ionic_swap_proposal_info(const std::vector<std::string> &args);
     bool accept_ionic_swap_proposal(const std::vector<std::string> &args);
 
-    bool validate_wrap_status(uint64_t amount);
 
     bool get_alias_from_daemon(const std::string& alias_name, currency::extra_alias_entry_base& ai);
     bool get_transfer_address(const std::string& adr_str, currency::account_public_address& addr);
 
     uint64_t get_daemon_blockchain_height(std::string& err);
-    bool is_freeze_period_active(std::string& err);
     bool try_connect_to_daemon();
     bool check_whether_tx_send_possible();
 
@@ -208,15 +205,12 @@ namespace currency
     std::string m_restore_wallet;
     std::string m_voting_config_file;
     bool m_no_password_confirmations = false;
-    bool m_no_whitelist = false;
-    bool m_allow_weak_password = false;
     std::string m_restore_ki_in_wo_wallet;
     std::string m_enable_tx_socks5_relay_proxy;
     std::string m_tx_relay_url;
     std::string m_enable_block_socks5_relay_proxy;
     std::string m_block_relay_url;
     bool m_concise_mode = false;
-    bool m_allow_legacy_payment_id_size = false;
     
     crypto::hash m_password_hash;
     uint64_t m_password_salt;

@@ -18,7 +18,6 @@
 #include "static_helpers.h"
 #include "wallet_helpers.h"
 
-#define ANDROID_PACKAGE_NAME    "com.zano_mobile"
 
 #define LOGS_FOLDER             "logs"
 
@@ -140,25 +139,15 @@ namespace plain_wallet
   
   std::string get_wallets_folder()
   {
-#ifdef CAKEWALLET    
-    std::string path = "";    
-#elif WIN32
     std::string path = get_bundle_working_dir() + "/" + WALLETS_FOLDER_NAME + "/";
-#else
-    std::string path = get_bundle_working_dir() + "/" + WALLETS_FOLDER_NAME + "/";
-#endif // WIN32
+
     return path;
   }
 
   std::string get_app_config_folder()
   {
-#ifdef CAKEWALLET    
-    std::string path = "";
-#elif WIN32
     std::string path = get_bundle_working_dir() + "/" + APP_CONFIG_FOLDER + "/";
-#else
-    std::string path = get_bundle_working_dir() + "/" + APP_CONFIG_FOLDER + "/";
-#endif // WIN32
+
     return path;
   }
 #ifdef ANDROID_BUILD
@@ -289,7 +278,6 @@ namespace plain_wallet
     LOG_PRINT_L0("[INIT PLAIN_WALLET_INSTANCE] Ver:" << PROJECT_VERSION_LONG << "(" << BUILD_TYPE << ")" << ENDL << "Working dir: " << working_dir << ENDL << "URL: " << ip << ",  port: " << port);
 
 
-#ifndef CAKEWALLET
     std::string wallets_folder = get_wallets_folder();
     boost::system::error_code ec;
     boost::filesystem::create_directories(wallets_folder, ec);
@@ -310,15 +298,11 @@ namespace plain_wallet
       err_result.error.message = LOCATION_STR + " \nmessage:" + ec.message();
       return sanitized_store_to_json(err_result);
     }
-#endif
     std::atomic_store(&ginstance_ptr, ptr);
-#ifndef CAKEWALLET
     epee::json_rpc::response<view::api_responce_return_code, epee::json_rpc::dummy_error> ok_response = AUTO_VAL_INIT(ok_response);
     ok_response.result.return_code = API_RETURN_CODE_OK;
     return sanitized_store_to_json(ok_response);
-#else
-    return API_RETURN_CODE_OK;
-#endif
+
   }
 
   std::string init(const std::string& address, const std::string& working_dir, int log_level)
@@ -427,7 +411,7 @@ namespace plain_wallet
   {
     const std::string src_folder_path = get_bundle_working_dir();
     boost::system::error_code ec;
-    const std::string full_target_path = target_dir + "/Zano_export" + std::to_string(epee::misc_utils::get_tick_count());
+    const std::string full_target_path = target_dir + "/CryptoPlatform_export" + std::to_string(epee::misc_utils::get_tick_count());
     boost::filesystem::create_directory(full_target_path, ec);
     if (ec)
     {
@@ -463,30 +447,12 @@ namespace plain_wallet
   {
     currency::account_public_address apa = AUTO_VAL_INIT(apa);
     currency::payment_id_t pid = AUTO_VAL_INIT(pid);
-    bool valid = false;
-    bool wrap = false;
-    while (true)
-    {
-      if (currency::is_address_like_wrapped(addr))
-      {
-        wrap = true;
-        valid = true;
-        break;
-      }
-
-      if (currency::get_account_address_and_payment_id_from_str(apa, pid, addr))
-      {
-        valid = true;
-      }
-      break;
-    }
-
+    const bool valid = currency::get_account_address_and_payment_id_from_str(apa, pid, addr);
     //lazy to make struct for it
     std::stringstream res;
     res << "{ \"valid\": " << (valid?"true":"false") << ", \"auditable\": "
       << (apa.is_auditable() ? "true" : "false")
       << ",\"payment_id\": " << (pid.size() ? "true" : "false") 
-      << ",\"wrap\": " << (wrap ? "true" : "false")
       << "}";
     return res.str();
   }

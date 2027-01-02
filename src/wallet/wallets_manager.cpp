@@ -15,9 +15,6 @@
 #include "string_coding.h"
 #include "wallet_helpers.h"
 #include "core_default_rpc_proxy.h"
-#include "common/db_backend_selector.h"
-#include "common/pre_download.h"
-#include "wallet/wrap_service.h"
 #include "wallet_rpc_server_error_codes.h"
 
 #define GET_WALLET_OPT_BY_ID(wallet_id, name) \
@@ -47,14 +44,11 @@
 
 const command_line::arg_descriptor<bool> arg_alloc_win_console  ( "alloc-win-console", "Allocates debug console with GUI", false );
 const command_line::arg_descriptor<std::string> arg_html_folder  ( "html-path", "Manually set GUI html folder path");
-const command_line::arg_descriptor<bool> arg_enable_gui_debug_mode  ( "gui-debug-mode", "Enable debug options in GUI");
 const command_line::arg_descriptor<uint32_t> arg_qt_remote_debugging_port  ( "remote-debugging-port", "Specify port for Qt remote debugging");
 const command_line::arg_descriptor<std::string> arg_remote_node  ( "remote-node", "Switch GUI to work with remote node instead of local daemon");
 const command_line::arg_descriptor<bool> arg_enable_qt_logs  ( "enable-qt-logs", "Forward Qt log messages into main log");
 const command_line::arg_descriptor<bool> arg_disable_logs_init("disable-logs-init", "Disable log initialization in GUI");
 const command_line::arg_descriptor<std::string> arg_qt_dev_tools  ( "qt-dev-tools", "Enable main web page inspection with Chromium DevTools, <vertical|horizontal>[,scale], e.g. \"horizontal,1.3\"", "");
-const command_line::arg_descriptor<bool> arg_disable_price_fetch("gui-disable-price-fetch", "Disable price fetching in UI(for privacy matter)");
-const command_line::arg_descriptor<bool> arg_allow_weak_password("allow-weak-password", "Allow setting a wallet password that doesn't meet the password policy");
 
 
 const command_line::arg_descriptor<std::string> arg_xcode_stub("-NSDocumentRevisionsDebugMode", "Substitute for xcode bug");
@@ -76,14 +70,12 @@ wallets_manager::wallets_manager():m_pview(&m_view_stub),
                        
                                  m_last_daemon_height(0),                                 
                                  m_wallet_id_counter(0),
-                                 m_ui_opt(AUTO_VAL_INIT(m_ui_opt)), 
                                  m_remote_node_mode(false),
                                  m_is_pos_allowed(false),
                                  m_qt_logs_enbaled(false), 
                                  m_dont_save_wallet_at_stop(false), 
                                  m_use_deffered_global_outputs(false), 
                                  m_use_tor(true)
-                                 //, m_allow_legacy_payment_id_size(false)
 {
 #ifndef MOBILE_WALLET_BUILD
   m_offers_service.set_disabled(true);
@@ -183,27 +175,17 @@ bool wallets_manager::init_command_line(int argc, char* argv[], std::string& fai
   command_line::add_arg(desc_cmd_sett, command_line::arg_log_level);
   command_line::add_arg(desc_cmd_sett, command_line::arg_console);
   command_line::add_arg(desc_cmd_only, command_line::arg_show_details);
-  command_line::add_arg(desc_cmd_sett, command_line::arg_no_predownload);
-  command_line::add_arg(desc_cmd_sett, command_line::arg_force_predownload);
-  command_line::add_arg(desc_cmd_sett, command_line::arg_process_predownload_from_path);
-  command_line::add_arg(desc_cmd_sett, command_line::arg_validate_predownload);
-  command_line::add_arg(desc_cmd_sett, command_line::arg_predownload_link);
   command_line::add_arg(desc_cmd_only, command_line::arg_deeplink);
-  command_line::add_arg(desc_cmd_sett, command_line::arg_disable_ntp);
   
   command_line::add_arg(desc_cmd_sett, arg_alloc_win_console);
   command_line::add_arg(desc_cmd_sett, arg_sandbox_disable);
   command_line::add_arg(desc_cmd_sett, arg_html_folder);
   command_line::add_arg(desc_cmd_only, arg_xcode_stub);
-  command_line::add_arg(desc_cmd_sett, arg_enable_gui_debug_mode);
   command_line::add_arg(desc_cmd_sett, arg_qt_remote_debugging_port);
   command_line::add_arg(desc_cmd_sett, arg_remote_node);
   command_line::add_arg(desc_cmd_sett, arg_enable_qt_logs);
   command_line::add_arg(desc_cmd_sett, arg_disable_logs_init);
   command_line::add_arg(desc_cmd_sett, arg_qt_dev_tools);
-  command_line::add_arg(desc_cmd_sett, arg_disable_price_fetch);
-  command_line::add_arg(desc_cmd_only, arg_allow_weak_password);
-  command_line::add_arg(desc_cmd_sett, command_line::arg_unsecure_disable_extension_id_check);
   
   command_line::add_arg(desc_cmd_sett, command_line::arg_enable_tx_socks5_relay_proxy);
   command_line::add_arg(desc_cmd_sett, command_line::arg_tx_relay_url);
@@ -221,7 +203,6 @@ bool wallets_manager::init_command_line(int argc, char* argv[], std::string& fai
   currency::miner::init_options(desc_cmd_sett);
 #endif
   bc_services::bc_offers_service::init_options(desc_cmd_sett);
-  tools::db::db_backend_selector::init_options(desc_cmd_sett);
 #endif
 
   po::options_description desc_options("Allowed options");
@@ -325,25 +306,10 @@ bool wallets_manager::init(view::i_view* pview_handler)
   {
     log_space::log_singletone::get_set_log_detalisation_level(true, command_line::get_arg(m_vm, command_line::arg_log_level));
   }
-  if (command_line::has_arg(m_vm, arg_enable_gui_debug_mode) && command_line::get_arg(m_vm, arg_enable_gui_debug_mode))
-  {
-    m_ui_opt.use_debug_mode = true;
-  }
-  if (command_line::has_arg(m_vm, arg_disable_price_fetch) && command_line::get_arg(m_vm, arg_disable_price_fetch))
-  {
-    m_ui_opt.disable_price_fetch = true;
-  }
-  if(command_line::has_arg(m_vm, command_line::arg_unsecure_disable_extension_id_check) && command_line::get_arg(m_vm, command_line::arg_unsecure_disable_extension_id_check))
-  {
-#ifndef MOBILE_WALLET_BUILD
-    m_wallet_rpc_server.get_origin_verifier().set_enabled(false);
-#endif
-  }
 
-  //if (command_line::has_arg(m_vm, command_line::arg_allow_legacy_payment_id_size))
-  //{
-  //  m_allow_legacy_payment_id_size = true;
-  //}
+
+
+
   
 
   //set up logging options
@@ -567,35 +533,7 @@ bool wallets_manager::init_local_daemon()
   dsi.daemon_network_state = currency::COMMAND_RPC_GET_INFO::daemon_network_state_loading_core;
   m_pview->update_daemon_status(dsi);
 
-  // pre-downloading handling
-  tools::db::db_backend_selector dbbs;
-  bool res = dbbs.init(m_vm);
-  CHECK_AND_ASSERT_AND_SET_GUI(res,  "Failed to initialize db_backend_selector");
-  if (!command_line::has_arg(m_vm, command_line::arg_no_predownload) || command_line::has_arg(m_vm, command_line::arg_force_predownload))
-  {
-    auto last_update = std::chrono::system_clock::now();
-    res = tools::process_predownload(m_vm, [&](uint64_t total_bytes, uint64_t received_bytes){
-      auto dif = std::chrono::system_clock::now() - last_update;
-      if (dif > std::chrono::milliseconds(300))
-      {
-        dsi.download_total_data_size = total_bytes;
-        dsi.downloaded_bytes = received_bytes;
-        dsi.daemon_network_state = currency::COMMAND_RPC_GET_INFO::daemon_network_state_downloading_database;
-        m_pview->update_daemon_status(dsi);
-        last_update = std::chrono::system_clock::now();
-      }
-
-      return static_cast<bool>(m_stop_singal_sent);
-    });
-    if (!res)
-    {
-      LOG_PRINT_RED("pre-downloading failed, continue with normal network synchronization", LOG_LEVEL_0);
-    }
-  }
-
-
-
-
+  bool res = false;
   //initialize core here
   LOG_PRINT_L0("Initializing core...");
   dsi.daemon_network_state = currency::COMMAND_RPC_GET_INFO::daemon_network_state_loading_core;
@@ -617,11 +555,7 @@ bool wallets_manager::init_local_daemon()
     if (ph) ph->on_clear_events();
   }
 
-  currency::checkpoints checkpoints;
-  res = currency::create_checkpoints(checkpoints);
-  CHECK_AND_ASSERT_MES(res, false, "Failed to initialize checkpoints");
-  res = m_ccore.set_checkpoints(std::move(checkpoints));
-  CHECK_AND_ASSERT_AND_SET_GUI(res, "Failed to initialize core: set_checkpoints failed");
+
 
   //initialize objects
   LOG_PRINT_L0("Initializing p2p server...");
@@ -630,8 +564,6 @@ bool wallets_manager::init_local_daemon()
   CHECK_AND_ASSERT_AND_SET_GUI(res, "Failed to initialize p2p server.");
   LOG_PRINT_L0("P2p server initialized OK on port: " << m_p2psrv.get_this_peer_port());
 
-  //LOG_PRINT_L0("Starting UPnP");
-  //upnp_helper.run_port_mapping_loop(p2psrv.get_this_peer_port(), p2psrv.get_this_peer_port(), 20*60*1000);
 
   LOG_PRINT_L0("Initializing currency protocol...");
   m_pview->update_daemon_status(dsi);
@@ -646,7 +578,6 @@ bool wallets_manager::init_local_daemon()
   CHECK_AND_ASSERT_AND_SET_GUI(res, "Failed to initialize core rpc server.");
   LOG_PRINT_GREEN("Core rpc server initialized OK on port: " << m_rpc_server.get_bound_port(), LOG_LEVEL_0);
 
-  m_ui_opt.rpc_port = m_rpc_server.get_bound_port();
 
 
   //chain calls to rpc server
@@ -854,25 +785,6 @@ bool wallets_manager::update_state_info()
   dsi.is_pos_allowed = inf.pos_allowed;
   dsi.expiration_median_timestamp = inf.expiration_median_timestamp; 
 
-  dsi.last_build_available = std::to_string(inf.mi.ver_major)
-    + "." + std::to_string(inf.mi.ver_minor)
-    + "." + std::to_string(inf.mi.ver_revision)
-    + "." + std::to_string(inf.mi.build_no);
-
-  if (inf.mi.mode)
-  {
-    dsi.last_build_displaymode = inf.mi.mode + 1;
-  }
-  else
-  {
-    if (inf.mi.build_no > PROJECT_VERSION_BUILD_NO)
-      dsi.last_build_displaymode = view::ui_last_build_displaymode::ui_lb_dm_new;
-    else
-    {
-      dsi.last_build_displaymode = view::ui_last_build_displaymode::ui_lb_dm_actual;
-    }
-  }
-  
   get_last_blocks(dsi);
   m_last_daemon_network_state = dsi.daemon_network_state;
   m_last_daemon_height = dsi.height = inf.height;
@@ -931,7 +843,6 @@ void wallets_manager::init_wallet_entry(wallet_vs_options& wo, uint64_t id)
   wo.pview = m_pview;  
   wo.has_related_alias_in_unconfirmed = false;
   wo.rpc_wrapper.reset(new tools::wallet_rpc_server(wo.w.unlocked_get()));
-  wo.rpc_wrapper->set_flag_allow_legacy_payment_id_size(true); // always treas as --allow-legacy-payment-id-size
   if (m_remote_node_mode)
   {
     wo.w.unlocked_get()->set_compact_sync(true);
@@ -1183,7 +1094,6 @@ std::string wallets_manager::open_wallet(const std::wstring& path, const std::st
       w->get_recent_transfers_history(owr.recent_history.history, 0, txs_to_return, owr.recent_history.total_history_items, owr.recent_history.last_item_index, exclude_mining_txs);
       //w->get_unconfirmed_transfers(owr.recent_history.unconfirmed);      
       w->get_unconfirmed_transfers(owr.recent_history.history, exclude_mining_txs);
-      w->set_use_assets_whitelisting(true);
       owr.wallet_local_bc_size = w->get_blockchain_current_size();
 
       //workaround for missed fee
@@ -1266,7 +1176,7 @@ std::string wallets_manager::get_recent_transfers(size_t wallet_id, uint64_t off
   w->get()->get_recent_transfers_history(tr_hist.history, offset, count, tr_hist.total_history_items, tr_hist.last_item_index, exclude_mining_txs);
 
   auto fix_tx = [](tools::wallet_public::wallet_transfer_info& wti) -> void {
-    wti.show_sender = currency::is_showing_sender_addres(wti.tx);
+    wti.show_sender = false;
     if (!wti.fee && !currency::is_coinbase(wti.tx))
       wti.fee = currency::get_tx_fee(wti.tx);
   };
@@ -1393,10 +1303,6 @@ std::string wallets_manager::get_seed_phrase_info(const std::string& seed_phrase
 }
 
 
-void wallets_manager::get_gui_options(view::gui_options& opt)
-{
-  opt = m_ui_opt;
-}
 
 std::string wallets_manager::restore_wallet(const std::wstring& path, const std::string& password, const std::function<bool(tools::wallet2&)>& cb, view::open_wallet_response& owr)
 {
@@ -1827,117 +1733,6 @@ std::string wallets_manager::get_wallet_info_extra(uint64_t wallet_id, view::wal
   return API_RETURN_CODE_OK;
 }
 
-std::string wallets_manager::get_contracts(size_t wallet_id, std::vector<tools::wallet_public::escrow_contract_details>& contracts)
-{
-  tools::escrow_contracts_container cc;
-  GET_WALLET_OPT_BY_ID(wallet_id, w);
-  try
-  {
-    w.w->get()->get_contracts(cc);
-  }
-  catch (...)
-  {
-    return API_RETURN_CODE_FAIL;
-  }
-
-  contracts.resize(cc.size());
-  size_t i = 0;
-  for (auto& c: cc)
-  {
-    static_cast<tools::wallet_public::escrow_contract_details_basic&>(contracts[i]) = c.second;
-    contracts[i].contract_id = c.first; 
-    i++;
-  }
-
-  return API_RETURN_CODE_OK;
-}
-std::string wallets_manager::create_proposal(const view::create_proposal_param_gui& cpp)
-{
-  //tools::escrow_contracts_container cc;
-  GET_WALLET_OPT_BY_ID(cpp.wallet_id, w);
-  currency::transaction tx = AUTO_VAL_INIT(tx);
-  currency::transaction template_tx = AUTO_VAL_INIT(template_tx);
-
-  std::string api_return_code_result = API_RETURN_CODE_FAIL;
-  do_exception_safe_call(
-    [&]() {
-      w.w->get()->send_escrow_proposal(cpp, tx, template_tx);
-      api_return_code_result = API_RETURN_CODE_OK;
-    },
-    [&]() { return get_wallet_log_prefix(cpp.wallet_id) + "send_escrow_proposal error: "; },
-    api_return_code_result
-    );
-  return api_return_code_result;
-}
-
-std::string wallets_manager::accept_proposal(size_t wallet_id, const crypto::hash& contract_id)
-{
-  GET_WALLET_OPT_BY_ID(wallet_id, w);
-
-  std::string api_return_code_result = API_RETURN_CODE_FAIL;
-  do_exception_safe_call(
-    [&]() {
-      w.w->get()->accept_proposal(contract_id, TX_DEFAULT_FEE);
-      api_return_code_result = API_RETURN_CODE_OK;
-    },
-    [&]() { return get_wallet_log_prefix(wallet_id) + "accept_proposal error: "; },
-    api_return_code_result
-    );
-  return api_return_code_result;
-}
-
-std::string wallets_manager::release_contract(size_t wallet_id, const crypto::hash& contract_id, const std::string& contract_over_type)
-{
-  GET_WALLET_OPT_BY_ID(wallet_id, w);
-
-  std::string api_return_code_result = API_RETURN_CODE_FAIL;
-  do_exception_safe_call(
-    [&]() {
-      w.w->get()->finish_contract(contract_id, contract_over_type);
-      api_return_code_result = API_RETURN_CODE_OK;
-    },
-    [&]() { return get_wallet_log_prefix(wallet_id) + "release_contract error: "; },
-    api_return_code_result
-    );
-  return api_return_code_result;
-}
-
-std::string wallets_manager::request_cancel_contract(size_t wallet_id, const crypto::hash& contract_id, uint64_t fee, uint64_t expiration_period)
-{
-  GET_WALLET_OPT_BY_ID(wallet_id, w);
-
-  std::string api_return_code_result = API_RETURN_CODE_FAIL;
-  do_exception_safe_call(
-    [&]() {
-      w.w->get()->request_cancel_contract(contract_id, fee, expiration_period);
-      api_return_code_result = API_RETURN_CODE_OK;
-    },
-    [&]() { return get_wallet_log_prefix(wallet_id) + "request_cancel_contract error: "; },
-    api_return_code_result
-    );
-  return api_return_code_result;
-}
-
-std::string wallets_manager::accept_cancel_contract(size_t wallet_id, const crypto::hash& contract_id)
-{
-  GET_WALLET_OPT_BY_ID(wallet_id, w);
-
-  std::string api_return_code_result = API_RETURN_CODE_FAIL;
-  do_exception_safe_call(
-    [&]() {
-      TIME_MEASURE_START_MS(timing1);
-      w.w->get()->accept_cancel_contract(contract_id);
-      TIME_MEASURE_FINISH_MS(timing1);
-      if (timing1 > 500)
-        LOG_PRINT_RED_L0(get_wallet_log_prefix(wallet_id) + "[daemon_backend::accept_cancel_contract] LOW PERFORMANCE: " << timing1);
-      api_return_code_result = API_RETURN_CODE_OK;
-    },
-    [&]() { return get_wallet_log_prefix(wallet_id) + "accept_cancel_contract error: "; },
-    api_return_code_result
-  );
-  return api_return_code_result;
-}
-
 std::string wallets_manager::backup_wallet(uint64_t wallet_id, const std::wstring& path)
 {
   GET_WALLET_OPT_BY_ID(wallet_id, w);
@@ -1959,12 +1754,7 @@ std::string wallets_manager::reset_wallet_password(uint64_t wallet_id, const std
   else
     return API_RETURN_CODE_FAIL;
 }
-std::string wallets_manager::use_whitelisting(uint64_t wallet_id, bool use)
-{
-  GET_WALLET_OPT_BY_ID(wallet_id, w);  
-  w.w->get()->set_use_assets_whitelisting(use);
-  return API_RETURN_CODE_OK;
-}
+
 std::string wallets_manager::add_custom_asset_id(uint64_t wallet_id, const crypto::public_key& asset_id, currency::asset_descriptor_base& asset_descriptor)
 {
   GET_WALLET_OPT_BY_ID(wallet_id, w);
@@ -2032,9 +1822,7 @@ void wallets_manager::prepare_wallet_status_info(wallet_vs_options& wo, view::wa
   wsi.wallet_id = wo.wallet_id;
   wsi.is_alias_operations_available = !wo.has_related_alias_in_unconfirmed;
   wo.w->get()->balance(wsi.balances, wsi.minied_total);
-  wsi.has_bare_unspent_outputs = wo.w->get()->has_bare_unspent_outputs();
   wsi.current_pos_attempts = wo.w->get()->get_current_pos_attempts();
-  wsi.est_iterations_per_pos_block = tools::estimate_iterations_per_pos_block(wsi.balances);
 }
 std::string wallets_manager::check_available_sources(uint64_t wallet_id, std::list<uint64_t>& amounts)
 {
@@ -2143,11 +1931,7 @@ std::string wallets_manager::get_offers_ex(const bc_services::core_offers_filter
 std::string wallets_manager::validate_address(const std::string& addr_str, std::string& payment_id)
 {
   currency::account_public_address acc = AUTO_VAL_INIT(acc);
-  if (currency::is_address_like_wrapped(addr_str))
-  {
-    return API_RETURN_CODE_WRAP;
-  }
-  else if (currency::get_account_address_and_payment_id_from_str(acc, payment_id, addr_str))
+  if (currency::get_account_address_and_payment_id_from_str(acc, payment_id, addr_str))
     return API_RETURN_CODE_TRUE;
   else
     return API_RETURN_CODE_FALSE;
