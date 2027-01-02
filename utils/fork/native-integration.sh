@@ -24,14 +24,15 @@ GENESIS_TOTAL=10000000000000000000
 NATIVE=d6329b5b1f7c0805b5c345f4957554002a2f557845f64d7645dae0e051a6498a
 MODE="${1:---full}"
 case "$MODE" in
-  --smoke|--full|--self-test) ;;
-  --help|-h) echo "Usage: $0 [--full|--smoke|--self-test]"; exit 0 ;;
+  --smoke|--full|--security|--self-test) ;;
+  --help|-h) echo "Usage: $0 [--full|--smoke|--security|--self-test]"; exit 0 ;;
   *) echo "Unknown option: $MODE" >&2; exit 2 ;;
 esac
 [[ $# -le 1 ]] || exit 2
 
 die() { echo "FAIL: $*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null || die "Missing command: $1"; }
+source "$ROOT/utils/fork/native-security.sh"
 # Decimal addition without machine-word overflow or jq floating-point rounding.
 decimal_add() {
   local a="$1" b="$2" i j digit carry=0 out="" x y
@@ -178,6 +179,8 @@ if [[ "$MODE" == --self-test ]]; then
     busy=0
     same_tip || die "both ready peers rejected"
   )
+  for cmd in od sed; do need "$cmd"; done
+  security_self_test
   echo "Self-test PASS"; exit 0
 fi
 for cmd in ss mktemp cp sed sleep ctest; do need "$cmd"; done
@@ -196,8 +199,14 @@ grep -Fxq 'network=crypto-platform-devnet-native-v1' "$REPORT" || die "Wrong gen
 grep -Fxq "atomic_total=$GENESIS_TOTAL" "$REPORT" || die "Wrong genesis allocation"
 grep -Fxq 'matches_compiled_premine=yes' "$REPORT" || die "Premine does not match"
 grep -Fxq 'output_count=2' "$REPORT" || die "Expected two premine outputs"
+SOURCE_WALLETS="$DEVNET/wallets"
+if [[ "$MODE" == --security ]]; then
+  for cmd in od awk realpath find ps; do need "$cmd"; done
+  security_prepare_source
+  SOURCE_WALLETS="$SEC_BASE/wallets"
+fi
 for role in founder project; do
-  [[ -f "$DEVNET/wallets/$role.wallet" ]] || die "Missing premine wallet $role"
+  [[ -f "$SOURCE_WALLETS/$role.wallet" ]] || die "Missing premine wallet $role"
 done
 for port in "$P1" "$P2" "$D1" "$D2" "$W1" "$W2"; do
   [[ -z "$(ss -H -ltn "sport = :$port")" ]] || die "Port $port already occupied; set QA_PORT_BASE"
@@ -216,8 +225,8 @@ JWT_SECRET="$(openssl rand -hex 32)"
 mkdir -p "$RUN_ROOT"
 RUN="$(mktemp -d "$RUN_ROOT/native.XXXXXXXX")"
 mkdir -p "$RUN"/{wallets,node1,node2,logs}
-cp -- "$DEVNET/wallets/founder.wallet" "$RUN/wallets/"
-cp -- "$DEVNET/wallets/project.wallet" "$RUN/wallets/"
+cp -- "$SOURCE_WALLETS/founder.wallet" "$RUN/wallets/"
+cp -- "$SOURCE_WALLETS/project.wallet" "$RUN/wallets/"
 RESULT="$RUN/results.tsv"
 printf 'scenario\tstatus\tdetail\n' >"$RESULT"
 STAGE=setup
@@ -267,7 +276,7 @@ skip() { printf '%s\tSKIP\t%s\n' "$1" "$2" >>"$RESULT"; }
 stage() { STAGE="$1"; echo; echo "=== $STAGE ==="; }
 wait_for() {
   local duration="$1" label="$2"; shift 2
-  local until=$((SECONDS+duration))
+  local until=$((SECONDS+duration)) started=$SECONDS next_notice=$((SECONDS+30))
   echo "Waiting: $label"
   local last="$RUN/logs/wait-last.log"
   until "$@" >/dev/null 2>"$last"; do
@@ -275,13 +284,24 @@ wait_for() {
       [[ ! -s "$last" ]] || cat "$last" >&2
       die "Timeout: $label"
     fi
+    if (( SECONDS >= next_notice )); then
+      printf 'Still waiting (%ss): %s\n' "$((SECONDS-started))" "$label"
+      if [[ "$1" == at_height && -s "$last" ]]; then cat "$last"; fi
+      next_notice=$((SECONDS+30))
+    fi
     sleep 2
   done
 }
 height() { info "$1" | jq -er '.result.height'; }
 tip() { info "$1" | jq -er '.result.last_block_hash'; }
 rpc_listening() { info "$1" >/dev/null; }
-at_height() { local h; h="$(height "$1")" || return 1; (( h >= $2 )); }
+at_height() {
+  local h
+  h="$(height "$1")" || return 1
+  if (( h >= $2 )); then return 0; fi
+  printf '  Current chain size: %s / %s\n' "$h" "$2" >&2
+  return 1
+}
 start_node() {
   local name="$1" dir="$2" p2p="$3" rp="$4" mode="$5"
   local opts=()
@@ -381,6 +401,14 @@ ctest --test-dir "$BUILD_DIR" --output-on-failure -R '^native_' >"$RUN/logs/ctes
   die "Native CTest failed"
 }
 pass 'all discovered native CTest targets passed'
+if [[ "$MODE" == --security ]]; then
+  security_run
+  stage shutdown
+  stop_all
+  pass 'isolated processes stopped'
+  echo "Integration $MODE PASS. Results: $RESULT"
+  exit 0
+fi
 stage wallet_reset
 # Reset only the copied wallets' cached transfers, never their private keys.
 for role in founder project; do

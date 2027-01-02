@@ -53,6 +53,12 @@ Only the runner's child processes are stopped on normal exit/error/interrupt.
 Share `results.tsv` and relevant sanitized error lines, never the wallet
 copies, raw logs containing secrets, or the full run directory.
 
+## Security regression
+
+After a successful full run, run the separate `--security` mode on a
+copy of that run. See [NATIVE_SECURITY_RUNNER.md](NATIVE_SECURITY_RUNNER.md)
+for commands, exact consensus checks and remaining coverage.
+
 ## Limits
 
 Local Bash syntax and helper self-tests exercise JSON request construction,
