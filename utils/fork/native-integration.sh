@@ -109,6 +109,33 @@ assert_eq() { [[ "$1" == "$2" ]] || die "$3: got $1 expected $2"; }
 assert_hash() { [[ "$1" =~ ^[0-9a-f]{64}$ && "$1" != "$(printf '%064d' 0)" ]] || die "Invalid hash: $1"; }
 json_hash() { jq -er "$1 | select(type==\"string\" and test(\"^[0-9a-f]{64}$\"))"; }
 
+# getinfo is available even while core RPC is blocked. A synchronized
+# connection does not imply the separate core synchronization flag is set.
+# Native daemon_network_state_online == 2; 6 (offline) is not accepted here.
+same_tip_info() {
+  jq -en --argjson a "$1" --argjson b "$2" '
+    $a.result.protocol_version == 1 and $b.result.protocol_version == 1 and
+    $a.result.daemon_network_state == 2 and $b.result.daemon_network_state == 2 and
+    $a.result.synchronized_connections_count >= 1 and $b.result.synchronized_connections_count >= 1 and
+    ($a.result.height | type=="number" and .>=1) and
+    ($a.result.last_block_hash | type=="string" and test("^[0-9a-f]{64}$")) and
+    $a.result.height == $b.result.height and $a.result.last_block_hash == $b.result.last_block_hash' >/dev/null
+}
+info() { rpc "$1" getinfo '{"flags":1048575}'; }
+core_ready() { rpc "$1" getblockheaderbyheight '{"height":0}' >/dev/null; }
+same_tip() {
+  local a b
+  a="$(info "$D1")" || return 1; b="$(info "$D2")" || return 1
+  if ! same_tip_info "$a" "$b"; then
+    printf 'Node %s: %s\n' "$D1" "$(jq -c '.result | {protocol_version,daemon_network_state,synchronized_connections_count,height,last_block_hash}' <<<"$a")" >&2
+    printf 'Node %s: %s\n' "$D2" "$(jq -c '.result | {protocol_version,daemon_network_state,synchronized_connections_count,height,last_block_hash}' <<<"$b")" >&2
+    return 1
+  fi
+  # Exercise the actual readiness-gated RPC on both peers. Still return
+  # failure if either says Core is busy; wait_for will retry.
+  core_ready "$D1" && core_ready "$D2"
+}
+
 for cmd in jq openssl curl grep cut date tr; do need "$cmd"; done
 if [[ "$MODE" == --self-test ]]; then
   assert_eq "$(decimal_add 9000000000000000000 1000000000000000000)" "$GENESIS_TOTAL" decimal
@@ -124,6 +151,33 @@ if [[ "$MODE" == --self-test ]]; then
   tok="$(jwt "$b" ephemeral-test-key)"
   IFS=. read -r h p s <<<"$tok"
   assert_eq "$s" "$(printf '%s.%s' "$h" "$p" | openssl dgst -sha256 -hmac ephemeral-test-key -binary | b64url)" JWT
+  # Regression: same height, hash and synchronized peer count are not
+  # enough while either core is still synchronizing or gated RPC is busy.
+  (
+    D1=1 D2=2
+    online='{"result":{"protocol_version":1,"daemon_network_state":2,"synchronized_connections_count":1,"height":1,"last_block_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
+    syncing="$(jq -c '.result.daemon_network_state=1' <<<"$online")"
+    offline="$(jq -c '.result.daemon_network_state=6' <<<"$online")"
+    diverged="$(jq -c '.result.last_block_hash="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"' <<<"$online")"
+    same_tip_info "$online" "$online" || die "ready peers rejected"
+    if same_tip_info "$online" "$syncing" || same_tip_info "$syncing" "$online" ||
+       same_tip_info "$online" "$offline" || same_tip_info "$online" "$diverged"; then
+      die "unready or divergent peers accepted"
+    fi
+    busy=2
+    rpc() {
+      case "$2" in
+        getinfo) printf '%s\n' "$online" ;;
+        getblockheaderbyheight) [[ "$1" != "$busy" ]] ;;
+        *) return 1 ;;
+      esac
+    }
+    if same_tip; then die "busy peer accepted"; fi
+    busy=1
+    if same_tip; then die "busy listener accepted"; fi
+    busy=0
+    same_tip || die "both ready peers rejected"
+  )
   echo "Self-test PASS"; exit 0
 fi
 for cmd in ss mktemp cp sed sleep ctest; do need "$cmd"; done
@@ -215,24 +269,19 @@ wait_for() {
   local duration="$1" label="$2"; shift 2
   local until=$((SECONDS+duration))
   echo "Waiting: $label"
-  until "$@" >/dev/null 2>&1; do
-    (( SECONDS < until )) || die "Timeout: $label"
+  local last="$RUN/logs/wait-last.log"
+  until "$@" >/dev/null 2>"$last"; do
+    if (( SECONDS >= until )); then
+      [[ ! -s "$last" ]] || cat "$last" >&2
+      die "Timeout: $label"
+    fi
     sleep 2
   done
 }
-info() { rpc "$1" getinfo '{"flags":1048575}'; }
 height() { info "$1" | jq -er '.result.height'; }
 tip() { info "$1" | jq -er '.result.last_block_hash'; }
-is_ready() { info "$1" >/dev/null; }
+rpc_listening() { info "$1" >/dev/null; }
 at_height() { local h; h="$(height "$1")" || return 1; (( h >= $2 )); }
-same_tip() {
-  local a b
-  a="$(info "$D1")" || return 1; b="$(info "$D2")" || return 1
-  jq -en --argjson a "$a" --argjson b "$b" '
-    $a.result.protocol_version == 1 and $b.result.protocol_version == 1 and
-    $a.result.synchronized_connections_count >= 1 and $b.result.synchronized_connections_count >= 1 and
-    $a.result.height == $b.result.height and $a.result.last_block_hash == $b.result.last_block_hash' >/dev/null
-}
 start_node() {
   local name="$1" dir="$2" p2p="$3" rp="$4" mode="$5"
   local opts=()
@@ -245,12 +294,12 @@ start_node() {
   mkdir -p "$RUN/logs/$dir"
   "$DAEMON" --data-dir "$RUN/$dir" --p2p-bind-ip 127.0.0.1 --p2p-bind-port "$p2p"     --rpc-bind-ip 127.0.0.1 --rpc-bind-port "$rp" --allow-local-ip --no-console     --log-dir "$RUN/logs/$dir" "${opts[@]}" </dev/null >>"$RUN/logs/$dir.console.log" 2>&1 &
   printf -v "$name" '%s' "$!"
-  wait_for "$START_TIMEOUT" "$dir RPC" is_ready "$rp"
+  wait_for "$START_TIMEOUT" "$dir RPC listening" rpc_listening "$rp"
 }
 start_pair() {
   start_node N1 node1 "$P1" "$D1" listener
   start_node N2 node2 "$P2" "$D2" peer
-  wait_for "$START_TIMEOUT" 'two synchronized nodes with identical tip' same_tip
+  wait_for "$START_TIMEOUT" 'both cores ready, synchronized nodes with identical tip' same_tip
 }
 start_wallet() {
   local name="$1" role="$2" wp="$3" rp="$4" password="$5" stake="${6:-no}"
